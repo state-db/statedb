@@ -181,16 +181,16 @@ public class StackLockAcquirer {
     UUID returnedLeaseId = (UUID) row[0];
     Instant expiresAt = toInstant(row[1]);
 
-    Stack stack = Stack.findById(stackId);
-    UUID abandonedUpdateId = stack.activeUpdateId;
+    UUID abandonedUpdateId = Stack.<Stack>findById(stackId).activeUpdateId;
     if (abandonedUpdateId != null && !abandonedUpdateId.equals(updateId)) {
       // Takeover can beat AbandonedUpdateReaper to an update whose lease expired mid-run.
       StackUpdate abandoned = StackUpdate.findById(abandonedUpdateId);
       if (abandoned != null && stackId.equals(abandoned.stackId)) {
-        completer.failAbandoned(state, stack, abandoned);
+        completer.failAbandoned(state, abandoned);
       }
     }
-    stack.activeUpdateId = updateId;
+    // A targeted write, so a concurrent tag edit is not overwritten with this session's copy.
+    Stack.update("activeUpdateId = ?1 where id = ?2", updateId, stackId);
 
     if (journalVersion != null || tags != null) {
       StackUpdate u = StackUpdate.findById(updateId);

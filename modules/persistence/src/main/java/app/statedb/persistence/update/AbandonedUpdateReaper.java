@@ -2,7 +2,6 @@ package app.statedb.persistence.update;
 
 import app.statedb.persistence.lock.LockConfig;
 import app.statedb.persistence.lock.StackLock;
-import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackState;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.scheduler.Scheduled;
@@ -120,7 +119,7 @@ public class AbandonedUpdateReaper {
       return false;
     }
 
-    completer.failAbandoned(state, Stack.findById(stackId), u);
+    completer.failAbandoned(state, u);
     return true;
   }
 }

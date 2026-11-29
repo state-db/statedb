@@ -111,7 +111,9 @@ so this changes only what readers see.
 Takeover and the reaper end an abandoned update the way a failed completion does:
 under the `stack_state` lock they record `end_journal_seq`, count an applied
 update in `stacks.version`, clear `active_update_id`, and queue compaction. A
-versioned export can therefore still address a killed `up`. The reaper deletes
+versioned export can therefore still address a killed `up`. An update that never
+became the active update wrote no journal entries, so the reaper only marks it
+`failed`, as acquisition does when it refuses one. The reaper deletes
 the lease only while it is still expired, so a renewal that commits while the
 reaper waits keeps the lease and the update. Cancellation takes the same lock,
 so pods and cancels never act on a status another writer is changing.

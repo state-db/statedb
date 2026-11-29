@@ -90,22 +90,30 @@ public class StackUpdateCompleter {
 
   /**
    * Ends an update whose client is gone the way a failed completion would, so a versioned export
-   * can still address it. The caller holds the {@code stack_state} row lock {@code state} came
-   * from. No report is queued: the run may have ended long before anyone notices.
+   * can still address it. An update that never became the stack's active update wrote no journal
+   * entries, so it is only marked failed, as acquisition does when it refuses one. The caller holds
+   * the {@code stack_state} row lock {@code state} came from. No report is queued: the run may have
+   * ended long before anyone notices.
    */
-  public void failAbandoned(StackState state, Stack stack, StackUpdate u) {
+  public void failAbandoned(StackState state, StackUpdate u) {
     if (u.status != StackUpdate.Status.IN_PROGRESS) {
       return;
     }
     u.status = StackUpdate.Status.FAILED;
     u.endedAt = Instant.now();
-    u.endJournalSeq = state.journalSeq;
-    if (!u.dryRun) {
-      stack.version++;
+
+    int wasActive =
+        u.dryRun
+            ? Stack.update(
+                "activeUpdateId = null where id = ?1 and activeUpdateId = ?2", u.stackId, u.id)
+            : Stack.update(
+                "version = version + 1, activeUpdateId = null"
+                    + " where id = ?1 and activeUpdateId = ?2",
+                u.stackId,
+                u.id);
+    if (wasActive > 0) {
+      u.endJournalSeq = state.journalSeq;
+      compactionJobEnqueuer.enqueue(u.stackId);
     }
-    if (u.id.equals(stack.activeUpdateId)) {
-      stack.activeUpdateId = null;
-    }
-    compactionJobEnqueuer.enqueue(stack.id);
   }
 }

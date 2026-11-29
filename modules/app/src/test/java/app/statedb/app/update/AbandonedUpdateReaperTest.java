@@ -16,6 +16,7 @@ import app.statedb.persistence.lock.StackLockCanceller;
 import app.statedb.persistence.stack.CompactionJob;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackState;
+import app.statedb.persistence.stack.StackTagWriter;
 import app.statedb.persistence.update.AbandonedUpdateReaper;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.update.StackUpdateStarter;
@@ -45,6 +46,7 @@ class AbandonedUpdateReaperTest extends DatabaseTest {
   @Inject AbandonedUpdateReaper reaper;
   @Inject StackLockCanceller canceller;
   @Inject JournalAppender journalAppender;
+  @Inject StackTagWriter tagWriter;
 
   private UUID stackId;
 
@@ -75,6 +77,24 @@ class AbandonedUpdateReaperTest extends DatabaseTest {
     reaper.reapOnce();
 
     assertEquals(StackUpdate.Status.FAILED, update(updateId).status);
+    assertNull(update(updateId).endJournalSeq);
+  }
+
+  @Test
+  void unstartedApplyBesideARunningUpdateLeavesTheStackAlone() {
+    UUID orphanId = start(StackUpdate.Kind.UPDATE, "k-orphan");
+    backdate(orphanId);
+    UUID runningId = db.seedActiveUpdate(stackId, StackUpdate.Kind.UPDATE).updateId();
+
+    reaper.reapOnce();
+
+    StackUpdate orphan = update(orphanId);
+    assertEquals(StackUpdate.Status.FAILED, orphan.status);
+    // Stamping a boundary here would make `--version` export another update's state.
+    assertNull(orphan.endJournalSeq);
+    assertEquals(0, stack().version);
+    assertEquals(runningId, stack().activeUpdateId);
+    assertEquals(0L, compactionJobCount());
   }
 
   @Test
@@ -160,6 +180,23 @@ class AbandonedUpdateReaperTest extends DatabaseTest {
   }
 
   @Test
+  void tagEditCommittedWhileTheReaperWaitsIsKept() throws Exception {
+    UUID updateId = db.seedActiveUpdate(stackId, StackUpdate.Kind.UPDATE).updateId();
+    backdate(updateId);
+    expireLease();
+
+    Races.holdThenContend(
+        em,
+        () -> tagWriter.replaceTags(stackId, Map.of("team", "infra")),
+        "%update%stacks%set%",
+        () -> reaper.reapOnce());
+
+    assertEquals(StackUpdate.Status.FAILED, update(updateId).status);
+    assertEquals(Map.of("team", "infra"), stack().tags);
+    assertEquals(1, stack().version);
+  }
+
+  @Test
   void forcedCancelWaitingOnAReapLeavesTheUpdateFailed() throws Exception {
     UUID updateId = leasedPreview();
 
@@ -190,9 +227,13 @@ class AbandonedUpdateReaperTest extends DatabaseTest {
   }
 
   private UUID startPreview(String key) {
+    return start(StackUpdate.Kind.PREVIEW, key);
+  }
+
+  private UUID start(StackUpdate.Kind kind, String key) {
     StartUpdateRequest req =
         new StartUpdateRequest(Map.of(), Map.of(), Map.of(), "desc", "yaml", "v3.234.0", "msg");
-    return starter.start(stackId, StackUpdate.Kind.PREVIEW, null, null, key, req).updateId();
+    return starter.start(stackId, kind, null, null, key, req).updateId();
   }
 
   private void backdate(UUID updateId) {
