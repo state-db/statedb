@@ -38,6 +38,15 @@ body.
 
 - Helm chart `extraEnv` and `extraEnvFrom` values for settings the chart does not template.
 
+### Compatibility
+
+- Tested with Pulumi CLI `3.234.0` and `3.259.0`.
+- Requires PostgreSQL 14 or newer with LZ4; migrations are tested on PostgreSQL 14, 16, and 18.
+- No schema migrations since 0.1.0. Upgrading from 0.1.0 needs no configuration changes, and 0.1.0
+  and 0.2.0 replicas can serve together during a rolling upgrade.
+- Upgrading an existing Helm release turns on the recovery login unless `breakGlass.enabled=false`
+  is set. It stays off while an OIDC provider is enabled.
+
 ## 0.1.0 — 2026-11-20
 
 First public release. statedb is at version 0.x: a minor release can include breaking changes, and
