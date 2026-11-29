@@ -7,6 +7,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
+import jakarta.persistence.Tuple;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -204,31 +205,31 @@ public class RecentUpdatesFinder {
           """);
     }
 
-    Query query = em.createNativeQuery(sql.toString());
+    Query query = em.createNativeQuery(sql.toString(), Tuple.class);
     query.setParameter("userId", userId);
     query.setParameter("orgName", orgName);
     query.setParameter("limit", limit);
 
     @SuppressWarnings("unchecked")
-    List<Object[]> rows = query.getResultList();
+    List<Tuple> rows = query.getResultList();
     List<RawRow> results = new ArrayList<>(rows.size());
-    for (Object[] row : rows) {
+    for (Tuple row : rows) {
       results.add(
           new RawRow(
-              toUuid(row[0]),
-              (String) row[1],
-              (String) row[2],
-              (String) row[3],
-              Boolean.TRUE.equals(row[4]),
-              ((Number) row[5]).intValue(),
-              (String) row[6],
-              (String) row[7],
-              (String) row[8],
-              toUuid(row[9]),
-              toUuid(row[10]),
-              toInstant(row[11]),
-              toInstant(row[12]),
-              parsePositiveLong((String) row[13])));
+              toUuid(row.get("id")),
+              row.get("org_name", String.class),
+              row.get("project_name", String.class),
+              row.get("stack_name", String.class),
+              Boolean.TRUE.equals(row.get("dry_run")),
+              row.get("version", Number.class).intValue(),
+              row.get("kind", String.class),
+              row.get("status", String.class),
+              row.get("message", String.class),
+              toUuid(row.get("started_by_user_id")),
+              toUuid(row.get("started_by_api_token_id")),
+              toInstant(row.get("started_at")),
+              toInstant(row.get("ended_at")),
+              parsePositiveLong(row.get("pr_number", String.class))));
     }
     return results;
   }

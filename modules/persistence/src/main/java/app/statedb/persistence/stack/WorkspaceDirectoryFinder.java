@@ -4,6 +4,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
+import jakarta.persistence.Tuple;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -39,29 +40,28 @@ public class WorkspaceDirectoryFinder {
             (la.status = 'failed') AS is_failed,
             COALESCE(lu.started_at, s.updated_at) AS last_activity_at,
             CASE
-              WHEN NULLIF(BTRIM(s.tags->>'vcs:owner'), '') IS NOT NULL
-                AND NULLIF(BTRIM(s.tags->>'vcs:repo'), '') IS NOT NULL
-                THEN NULLIF(BTRIM(s.tags->>'vcs:kind'), '')
-              WHEN NULLIF(BTRIM(s.tags->>'gitHub:owner'), '') IS NOT NULL
-                AND NULLIF(BTRIM(s.tags->>'gitHub:repo'), '') IS NOT NULL
-                THEN 'github.com'
+              WHEN vcs.owner IS NOT NULL AND vcs.repo IS NOT NULL THEN vcs.kind
+              WHEN vcs.gh_owner IS NOT NULL AND vcs.gh_repo IS NOT NULL THEN 'github.com'
               ELSE NULL
             END AS vcs_kind,
-            COALESCE(
-              NULLIF(BTRIM(s.tags->>'vcs:owner'), ''),
-              NULLIF(BTRIM(s.tags->>'gitHub:owner'), '')
-            ) AS vcs_owner,
-            COALESCE(
-              NULLIF(BTRIM(s.tags->>'vcs:repo'), ''),
-              NULLIF(BTRIM(s.tags->>'gitHub:repo'), '')
-            ) AS vcs_repo,
-            NULLIF(BTRIM(s.tags->>'vcs:root'), '') AS vcs_root
+            COALESCE(vcs.owner, vcs.gh_owner) AS vcs_owner,
+            COALESCE(vcs.repo, vcs.gh_repo) AS vcs_repo,
+            vcs.root AS vcs_root
           FROM stacks s
           JOIN projects p ON p.id = s.project_id
           JOIN organizations o ON o.id = s.org_id
           LEFT JOIN stack_state ss ON ss.stack_id = s.id
           LEFT JOIN snapshots sn ON sn.id = ss.base_snapshot_id
           LEFT JOIN stack_locks l ON l.stack_id = s.id AND l.expires_at > now()
+          LEFT JOIN LATERAL (
+            SELECT
+              NULLIF(BTRIM(s.tags->>'vcs:kind'), '') AS kind,
+              NULLIF(BTRIM(s.tags->>'vcs:owner'), '') AS owner,
+              NULLIF(BTRIM(s.tags->>'vcs:repo'), '') AS repo,
+              NULLIF(BTRIM(s.tags->>'vcs:root'), '') AS root,
+              NULLIF(BTRIM(s.tags->>'gitHub:owner'), '') AS gh_owner,
+              NULLIF(BTRIM(s.tags->>'gitHub:repo'), '') AS gh_repo
+          ) vcs ON TRUE
           LEFT JOIN LATERAL (
             SELECT u.status, u.started_at
             FROM stack_updates u
@@ -125,12 +125,12 @@ public class WorkspaceDirectoryFinder {
           vs.project_name
         """;
 
-    Query query = em.createNativeQuery(sql);
+    Query query = em.createNativeQuery(sql, Tuple.class);
     query.setParameter("userId", userId);
     query.setParameter("orgName", orgName);
 
     @SuppressWarnings("unchecked")
-    List<Object[]> rows = query.getResultList();
+    List<Tuple> rows = query.getResultList();
 
     List<ProjectDirectoryEntry> entries = new ArrayList<>(rows.size());
     long totalStacks = 0;
@@ -138,19 +138,11 @@ public class WorkspaceDirectoryFinder {
     long totalRunning = 0;
     long totalFailed = 0;
 
-    for (Object[] row : rows) {
-      String org = (String) row[0];
-      String project = (String) row[1];
-      Instant projectCreatedAt = toInstant(row[2]);
-      String vcsKind = (String) row[3];
-      String vcsOwner = (String) row[4];
-      String vcsRepo = (String) row[5];
-      String vcsRoot = normalizeVcsRoot((String) row[6]);
-      long stackCount = ((Number) row[7]).longValue();
-      long resourceCount = ((Number) row[8]).longValue();
-      long runningCount = ((Number) row[9]).longValue();
-      long failedCount = ((Number) row[10]).longValue();
-      Instant lastActivityAt = toInstant(row[11]);
+    for (Tuple row : rows) {
+      long stackCount = row.get("stack_count", Number.class).longValue();
+      long resourceCount = row.get("resource_count", Number.class).longValue();
+      long runningCount = row.get("running_count", Number.class).longValue();
+      long failedCount = row.get("failed_count", Number.class).longValue();
 
       totalStacks += stackCount;
       totalResources += resourceCount;
@@ -159,18 +151,18 @@ public class WorkspaceDirectoryFinder {
 
       entries.add(
           new ProjectDirectoryEntry(
-              org,
-              project,
-              projectCreatedAt,
-              vcsKind,
-              vcsOwner,
-              vcsRepo,
-              vcsRoot,
+              row.get("org_name", String.class),
+              row.get("project_name", String.class),
+              toInstant(row.get("project_created_at")),
+              row.get("vcs_kind", String.class),
+              row.get("vcs_owner", String.class),
+              row.get("vcs_repo", String.class),
+              normalizeVcsRoot(row.get("vcs_root", String.class)),
               stackCount,
               resourceCount,
               runningCount,
               failedCount,
-              lastActivityAt));
+              toInstant(row.get("last_activity_at"))));
     }
 
     WorkspaceListFinder.WorkspaceOverview overview =
