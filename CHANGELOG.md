@@ -6,7 +6,25 @@ body.
 
 ## Unreleased
 
+### Changed
+
+- Console home and organization screens list projects as a repository explorer and show running
+  and recent updates across stacks.
+
+- A stack counts as failed in the console when its latest applied update failed. A failed preview
+  no longer marks the stack failed.
+
 ### Fixed
+
+- An update whose CLI stopped renewing its lease is marked failed within one lease TTL of its last
+  renewal, plus up to `statedb.lock.reap-interval` (default `5m`), instead of staying in progress
+  until the next update on the stack. Updates left in progress by an earlier version are failed on
+  the first pass after upgrade.
+
+- `pulumi login` from a signed-out browser goes to sign-in, through the default OIDC provider or the
+  console sign-in screen, instead of returning 401.
+
+- The console diffs JSON stored in string values structurally.
 
 - The Helm chart now gives a working first sign-in. It generates a recovery password into a Secret
   and accepts it through the Service and Ingress until you enable an OIDC provider. Set

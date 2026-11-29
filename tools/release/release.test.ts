@@ -5,6 +5,7 @@ import {
   parseOptions,
   ReleaseError,
   rollChangelog,
+  setChartVersion,
   UsageError,
   versionedCloudFormationPutArgs,
 } from "./release";
@@ -32,6 +33,12 @@ describe("release policy", () => {
     expect(rollChangelog(changelog, "0.2.0", "2026-08-22")).toBe(
       "Mention `## Unreleased` here.\n\n## Unreleased\n\n## 0.2.0 — 2026-08-22\n\n### Added\n\n- One thing\n",
     );
+  });
+  test("sets the chart version and the appVersion its image tag defaults to", () => {
+    const chart = 'name: statedb\nversion: 0.1.0\nappVersion: "0.1.0"\nhome: x\n';
+    expect(setChartVersion(chart, "0.2.0")).toBe('name: statedb\nversion: 0.2.0\nappVersion: "0.2.0"\nhome: x\n');
+    expect(() => setChartVersion("name: statedb\n", "0.2.0")).toThrow(ReleaseError);
+    expect(() => setChartVersion(chart, "0.2")).toThrow(ReleaseError);
   });
   test("annotates the release index so the registry can describe and link it", () => {
     const args = indexAnnotationArgs("1.2.3", "0123456789abcdef0123456789abcdef01234567");

@@ -18,6 +18,7 @@ const ROOT = resolve(import.meta.dir, "../..");
 const REGISTRY = process.env.STATEDB_REGISTRY ?? "ghcr.io/state-db/statedb";
 const CANDIDATES = process.env.STATEDB_CANDIDATE_REGISTRY ?? `${REGISTRY}-candidates`;
 const CFN_BUCKET = process.env.STATEDB_CFN_BUCKET;
+const CHART = resolve(ROOT, "examples/helm/statedb/Chart.yaml");
 const SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 export class ReleaseError extends Error {}
@@ -94,6 +95,17 @@ export function rollChangelog(changelog: string, version: string, date: string):
     throw new ReleaseError("CHANGELOG.md is missing '## Unreleased'");
   }
   return changelog.replace(/^## Unreleased$/m, `## Unreleased\n\n## ${version} — ${date}`);
+}
+
+// The chart's image.tag defaults to appVersion, so a checkout of a release tag deploys that release.
+export function setChartVersion(chart: string, version: string): string {
+  versionParts(version);
+  if (!/^version: .*$/m.test(chart) || !/^appVersion: .*$/m.test(chart)) {
+    throw new ReleaseError("Chart.yaml is missing version or appVersion");
+  }
+  return chart
+    .replace(/^version: .*$/m, `version: ${version}`)
+    .replace(/^appVersion: .*$/m, `appVersion: "${version}"`);
 }
 
 export function versionedCloudFormationPutArgs(
@@ -242,6 +254,11 @@ export function release(options: Options) {
 
     version = options.version ?? readFileSync(resolve(ROOT, ".version"), "utf8").trim();
     versionParts(version);
+    const chart = readFileSync(CHART, "utf8");
+    require(
+      setChartVersion(chart, version) === chart,
+      `examples/helm/statedb/Chart.yaml does not declare ${version}`,
+    );
     tag = `v${version}`;
     const localTag = command("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], {
       capture: true,
@@ -503,7 +520,7 @@ export function release(options: Options) {
       completedPhase = "latest CloudFormation promotion";
     }
 
-    step("Rolling the changelog and .version");
+    step("Rolling the changelog, .version, and Helm chart version");
     const [major, minorNumber] = minor.split(".").map(BigInt);
     const nextVersion = `${major}.${minorNumber + 1n}.0`;
     const changelogPath = resolve(ROOT, "CHANGELOG.md");
@@ -514,7 +531,8 @@ export function release(options: Options) {
     renameSync(temporaryPath, changelogPath);
     writeFileSync(resolve(ROOT, ".version"), `${nextVersion}\n`);
     writeFileSync(resolve(ROOT, "site/release-version"), `${version}\n`);
-    command("git", ["add", "CHANGELOG.md", ".version", "site/release-version"]);
+    writeFileSync(CHART, setChartVersion(readFileSync(CHART, "utf8"), nextVersion));
+    command("git", ["add", "CHANGELOG.md", ".version", "site/release-version", CHART]);
     command("git", ["commit", "-m", `Release ${version}`]);
     command("git", ["push", "origin", "main"]);
     completedPhase = "repository rollover";
