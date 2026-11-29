@@ -6,6 +6,8 @@ body.
 
 ## Unreleased
 
+## 0.2.0 — 2026-11-29
+
 ### Changed
 
 - Console home and organization screens list projects as a repository explorer and show running

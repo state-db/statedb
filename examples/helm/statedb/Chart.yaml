@@ -4,8 +4,8 @@ description: Self-hosted state backend for the Pulumi CLI, with a web console.
 type: application
 annotations:
   artifacthub.io/license: AGPL-3.0-only
-version: 0.2.0
-appVersion: "0.2.0"
+version: 0.3.0
+appVersion: "0.3.0"
 home: https://statedb.app
 sources:
   - https://github.com/state-db/statedb
