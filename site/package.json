@@ -11,6 +11,7 @@
     "generate:test-wall": "node scripts/generate-test-wall.mjs"
   },
   "dependencies": {
+    "@astrojs/markdown-remark": "^7.3.10",
     "@astrojs/starlight": "^0.41.7",
     "@fontsource-variable/bricolage-grotesque": "^5.2.0",
     "@fontsource-variable/jetbrains-mono": "^5.2.0",

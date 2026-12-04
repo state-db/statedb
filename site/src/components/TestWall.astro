@@ -1,0 +1,286 @@
+---
+import testWall from "../data/test-wall.json";
+
+interface Props {
+  github: string;
+}
+
+const { github } = Astro.props;
+
+/* Suite index generated from the compatibility test tree itself.
+   Run `bun run generate:test-wall` after adding a fixture, class, or scenario.
+   Static wrapping layout keeps every visible link on-screen and keyboard-focusable. */
+const PREVIEW_LIMIT = 8;
+
+const makeGroup = (title: string, items: { label: string; path: string }[]) => ({
+  title,
+  count: items.length,
+  chips: items.map(({ label, path }) => ({
+    label,
+    href: `${github}/blob/main/${path}`,
+  })),
+});
+
+const groups = [
+  makeGroup("Recorded command fixtures", testWall.sessions),
+  makeGroup("Java test suites", testWall.classes),
+  makeGroup("CLI & fault scenarios", testWall.scenarios),
+];
+
+const totalCount = groups.reduce((sum, g) => sum + g.count, 0);
+---
+
+<div class="testwall" data-testwall aria-label="Compatibility test suite index">
+  <div class="testwall-shell">
+    <div class="testwall-meta">
+      <div class="testwall-counts">
+        {groups.map((group) => (
+          <span class="count-pill">
+            <strong>{group.count}</strong> {group.title.toLowerCase()}
+          </span>
+        ))}
+      </div>
+      <div class="testwall-actions">
+        <p class="testwall-caption">Generated from the test tree; each item opens its source.</p>
+        <button
+          type="button"
+          class="testwall-toggle"
+          aria-expanded="false"
+          data-testwall-toggle
+          data-total={totalCount}
+        >
+          Show all {totalCount} links
+        </button>
+      </div>
+    </div>
+
+    <div class="testwall-groups">
+      {groups.map((group) => {
+        const overflow = group.chips.length - PREVIEW_LIMIT;
+        return (
+          <div class="testwall-group">
+            <span class="group-label">{group.title}</span>
+            <div class="chip-list">
+              {group.chips.map((chip, idx) => (
+                <a
+                  class="testwall-chip"
+                  href={chip.href}
+                  data-extra-chip={idx >= PREVIEW_LIMIT ? "" : undefined}
+                  hidden={idx >= PREVIEW_LIMIT}
+                >
+                  {chip.label}
+                </a>
+              ))}
+              {overflow > 0 && (
+                <button type="button" class="more-chip" data-testwall-more>
+                  +{overflow} more
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+</div>
+
+<script>
+  const wall = document.querySelector<HTMLElement>("[data-testwall]");
+  if (wall) {
+    const toggleBtn = wall.querySelector<HTMLButtonElement>("[data-testwall-toggle]");
+    const extraChips = Array.from(wall.querySelectorAll<HTMLElement>("[data-extra-chip]"));
+    const moreButtons = Array.from(wall.querySelectorAll<HTMLButtonElement>("[data-testwall-more]"));
+    const total = toggleBtn?.dataset.total ?? "all";
+    let expanded = false;
+
+    const setExpanded = (next: boolean, focusToggle = false) => {
+      expanded = next;
+      extraChips.forEach((chip) => {
+        chip.hidden = !expanded;
+      });
+      moreButtons.forEach((btn) => {
+        btn.hidden = expanded;
+      });
+      if (toggleBtn) {
+        toggleBtn.setAttribute("aria-expanded", String(expanded));
+        toggleBtn.textContent = expanded ? "Show fewer" : `Show all ${total} links`;
+        if (focusToggle) toggleBtn.focus();
+      }
+    };
+
+    toggleBtn?.addEventListener("click", () => {
+      setExpanded(!expanded);
+    });
+
+    moreButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setExpanded(true, true);
+      });
+    });
+  }
+</script>
+
+<style>
+  .testwall {
+    --focus: var(--biolume);
+    background: var(--abyss);
+    border-top: 1px solid rgba(219, 228, 242, 0.1);
+    border-bottom: 1px solid rgba(219, 228, 242, 0.1);
+    padding-block: 2.25rem 2.5rem;
+  }
+
+  .testwall-shell {
+    max-width: 74rem;
+    margin: 0 auto;
+    padding-inline: 1.5rem;
+  }
+
+  .testwall-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem 1.5rem;
+    padding-bottom: 1.35rem;
+    border-bottom: 1px solid rgba(219, 228, 242, 0.1);
+  }
+
+  .testwall-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+  }
+
+  .count-pill {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    color: var(--muted-on-ink);
+    background: rgba(23, 48, 74, 0.5);
+    border: 1px solid rgba(219, 228, 242, 0.12);
+    border-radius: 6px;
+    padding: 0.25rem 0.65rem;
+  }
+
+  .count-pill strong {
+    color: var(--biolume);
+    margin-right: 0.25rem;
+  }
+
+  .testwall-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 1rem;
+  }
+
+  .testwall-caption {
+    margin: 0;
+    font-size: 0.83rem;
+    color: var(--muted-on-ink);
+  }
+
+  .testwall-toggle {
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    font-weight: 600;
+    color: var(--text-on-ink);
+    background: rgba(37, 99, 235, 0.22);
+    border: 1px solid rgba(107, 166, 255, 0.4);
+    border-radius: 6px;
+    padding: 0.34rem 0.72rem;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .testwall-toggle:hover {
+    color: #ffffff;
+    background: rgba(37, 99, 235, 0.34);
+    border-color: var(--tide-lit);
+  }
+
+  .testwall-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+    margin-top: 1.25rem;
+  }
+
+  .testwall-group {
+    display: grid;
+    grid-template-columns: 13.5rem minmax(0, 1fr);
+    gap: 0.6rem 1.25rem;
+    align-items: baseline;
+  }
+
+  .group-label {
+    font-family: var(--mono);
+    font-size: 0.69rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: rgba(147, 170, 198, 0.82);
+  }
+
+  .chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+
+  .testwall-chip,
+  .more-chip {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    line-height: 1.4;
+    text-decoration: none;
+    border-radius: 999px;
+    padding: 0.28em 0.82em;
+    overflow-wrap: anywhere;
+    transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+  }
+
+  .testwall-chip {
+    color: var(--text-on-ink);
+    border: 1px solid rgba(219, 228, 242, 0.13);
+    background: rgba(18, 41, 63, 0.5);
+  }
+
+  .testwall-chip:hover,
+  .testwall-chip:focus-visible {
+    color: #ffffff;
+    border-color: var(--tide-lit);
+    background: rgba(37, 99, 235, 0.28);
+  }
+
+  .more-chip {
+    color: var(--biolume);
+    background: rgba(63, 211, 232, 0.08);
+    border: 1px dashed rgba(63, 211, 232, 0.32);
+    cursor: pointer;
+  }
+
+  .more-chip:hover {
+    color: #ffffff;
+    border-color: var(--biolume);
+    background: rgba(63, 211, 232, 0.18);
+  }
+
+  .testwall-chip[hidden],
+  .more-chip[hidden] {
+    display: none;
+  }
+
+  @media (max-width: 52rem) {
+    .testwall-group {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.45rem;
+    }
+  }
+
+  @media (max-width: 36rem) {
+    .testwall-shell {
+      padding-inline: 1.1rem;
+    }
+  }
+</style>

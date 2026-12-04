@@ -89,10 +89,6 @@
       "path": "modules/app/src/test/java/app/statedb/app/contract/ContractReplayTest.java"
     },
     {
-      "label": "21-stack-unselect",
-      "path": "modules/app/src/test/java/app/statedb/app/contract/ContractReplayTest.java"
-    },
-    {
       "label": "22-stack-graph",
       "path": "modules/app/src/test/java/app/statedb/app/contract/ContractReplayTest.java"
     },
@@ -191,6 +187,10 @@
       "path": "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/ForcedCancelFaultIT.java"
     },
     {
+      "label": "LeaseRenewalFaultIT",
+      "path": "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/LeaseRenewalFaultIT.java"
+    },
+    {
       "label": "SecretsDurabilityFaultIT",
       "path": "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/SecretsDurabilityFaultIT.java"
     }
@@ -215,6 +215,10 @@
     {
       "label": "secondCliCancelRevokesStuckLease",
       "path": "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/ForcedCancelFaultIT.java"
+    },
+    {
+      "label": "longRunningUpRenewsTheLeaseBeforeCompleting",
+      "path": "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/LeaseRenewalFaultIT.java"
     },
     {
       "label": "secretsSurviveCompactionAndFreshCliReload",

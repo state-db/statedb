@@ -1,0 +1,359 @@
+---
+/* Tabbed command block for local evaluation and stack migration (in and out).
+   Each terminal/step group has its own Copy button so multi-terminal or
+   two-backend flows copy cleanly, and lines wrap on narrow screens without
+   horizontal scrolling. */
+
+const tabs = [
+  {
+    id: "try",
+    label: "Try locally",
+    note: "Evaluation stack on localhost:8080 (sign in with password statedb). Hard-codes a local password and session secret, and sets STATEDB_LOCAL_GLASS_ALLOW_REMOTE=true for Docker port forwarding; use the install guides for shared deployments.",
+    groups: [
+      {
+        heading: "Terminal 1 · Start statedb + PostgreSQL",
+        cmds: [
+          "curl -O https://raw.githubusercontent.com/state-db/statedb/main/examples/compose.yml",
+          "docker compose -f compose.yml up",
+        ],
+      },
+      {
+        heading: "Terminal 2 · Connect any Pulumi project",
+        cmds: [
+          "pulumi login http://localhost:8080/pulumi",
+          "pulumi stack init acme/dev",
+          "pulumi preview",
+        ],
+      },
+    ],
+  },
+  {
+    id: "import",
+    label: "Move in",
+    note: "Passphrase and cloud KMS secrets travel with the checkpoint. If the source backend manages its own secret keys, run pulumi stack change-secrets-provider before exporting. Verify both preview and secret decryption before retiring the source.",
+    groups: [
+      {
+        heading: "1. Export from your current backend",
+        cmds: [
+          "pulumi stack select prod",
+          "pulumi stack export --file prod.checkpoint.json",
+        ],
+      },
+      {
+        heading: "2. Import into statedb and verify",
+        cmds: [
+          "export PULUMI_CONSOLE_DOMAIN=statedb.acme.internal",
+          "pulumi login https://statedb.acme.internal/pulumi",
+          "pulumi stack init acme/prod",
+          "pulumi stack import --file prod.checkpoint.json",
+          "pulumi preview",
+          "pulumi stack output --show-secrets",
+        ],
+      },
+    ],
+  },
+  {
+    id: "export",
+    label: "Move out",
+    note: "Standard Pulumi checkpoint JSON. If the stack uses statedb's service secrets provider, run pulumi stack change-secrets-provider before exporting, then confirm both preview and secret decryption on the destination.",
+    groups: [
+      {
+        heading: "1. Export from statedb",
+        cmds: [
+          "pulumi stack select acme/prod",
+          "pulumi stack export --file prod.checkpoint.json",
+        ],
+      },
+      {
+        heading: "2. Import into another backend and verify",
+        cmds: [
+          "pulumi login s3://your-bucket",
+          "pulumi stack init prod",
+          "pulumi stack import --file prod.checkpoint.json",
+          "pulumi preview",
+          "pulumi stack output --show-secrets",
+        ],
+      },
+    ],
+  },
+];
+---
+
+<div class="cmd-box" data-cmd-tabs>
+  <div class="cmd-head">
+    <div class="cmd-tablist" role="tablist" aria-label="Pulumi CLI workflows">
+      {tabs.map((tab, idx) => (
+        <button
+          type="button"
+          role="tab"
+          id={`cmd-tab-${tab.id}`}
+          aria-controls={`cmd-panel-${tab.id}`}
+          class={idx === 0 ? "is-active" : undefined}
+          aria-selected={idx === 0 ? "true" : "false"}
+          tabindex={idx === 0 ? 0 : -1}
+          data-cmd-tab={tab.id}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  </div>
+
+  {tabs.map((tab, idx) => (
+    <div
+      class="cmd-panel"
+      role="tabpanel"
+      id={`cmd-panel-${tab.id}`}
+      aria-labelledby={`cmd-tab-${tab.id}`}
+      data-cmd-panel={tab.id}
+      hidden={idx !== 0}
+    >
+      <div class="cmd-groups">
+        {tab.groups.map((group) => (
+          <div class="cmd-group">
+            <div class="cmd-group-head">
+              <span class="cmd-group-title">{group.heading}</span>
+              <button
+                type="button"
+                class="cmd-copy"
+                data-cmd-copy={group.cmds.join("\n")}
+                aria-label={`Copy commands for ${group.heading}`}
+              >
+                Copy
+              </button>
+            </div>
+            <div class="cmd-body">
+              {group.cmds.map((cmd) => (
+                <span class="c-line">
+                  <span class="c-prompt" aria-hidden="true">$</span>
+                  <span class="c-text">{cmd}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p class="cmd-note">{tab.note}</p>
+    </div>
+  ))}
+</div>
+
+<script>
+  const box = document.querySelector<HTMLElement>("[data-cmd-tabs]");
+  if (box) {
+    const buttons = Array.from(box.querySelectorAll<HTMLButtonElement>("[data-cmd-tab]"));
+    const panels = Array.from(box.querySelectorAll<HTMLElement>("[data-cmd-panel]"));
+    const copyButtons = Array.from(box.querySelectorAll<HTMLButtonElement>("[data-cmd-copy]"));
+    const timers = new WeakMap<HTMLButtonElement, number>();
+
+    const activate = (id: string, focusTab = false) => {
+      buttons.forEach((b) => {
+        const active = b.dataset.cmdTab === id;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-selected", String(active));
+        b.tabIndex = active ? 0 : -1;
+        if (active && focusTab) b.focus();
+      });
+      panels.forEach((p) => {
+        p.hidden = p.dataset.cmdPanel !== id;
+      });
+      copyButtons.forEach((b) => {
+        b.textContent = "Copy";
+      });
+    };
+
+    buttons.forEach((btn, idx) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.cmdTab;
+        if (id) activate(id);
+      });
+      btn.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        const delta = event.key === "ArrowRight" ? 1 : -1;
+        const next = buttons[(idx + delta + buttons.length) % buttons.length];
+        const nextId = next?.dataset.cmdTab;
+        if (nextId) activate(nextId, true);
+      });
+    });
+
+    copyButtons.forEach((copyBtn) => {
+      copyBtn.addEventListener("click", async () => {
+        const text = copyBtn.dataset.cmdCopy ?? "";
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          copyBtn.textContent = "Copied";
+          const prev = timers.get(copyBtn);
+          if (prev) window.clearTimeout(prev);
+          timers.set(
+            copyBtn,
+            window.setTimeout(() => {
+              copyBtn.textContent = "Copy";
+            }, 1800),
+          );
+        } catch {
+          copyBtn.textContent = "Failed";
+        }
+      });
+    });
+  }
+</script>
+
+<style>
+  .cmd-box {
+    border-radius: 12px;
+    border: 1px solid rgba(219, 228, 242, 0.16);
+    background: var(--abyss);
+    overflow: hidden;
+    box-shadow: 0 22px 55px rgba(8, 22, 37, 0.18);
+  }
+
+  .cmd-head {
+    display: flex;
+    align-items: center;
+    padding: 0.55rem 0.75rem;
+    background: rgba(12, 29, 49, 0.92);
+    border-bottom: 1px solid rgba(219, 228, 242, 0.12);
+  }
+
+  .cmd-tablist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .cmd-tablist button {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: var(--muted-on-ink);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 0.38rem 0.65rem;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .cmd-tablist button:hover {
+    color: #ffffff;
+  }
+
+  .cmd-tablist button.is-active {
+    color: #ffffff;
+    background: rgba(37, 99, 235, 0.26);
+    border-color: rgba(107, 166, 255, 0.42);
+  }
+
+  .cmd-panel[hidden] {
+    display: none;
+  }
+
+  .cmd-groups {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .cmd-group + .cmd-group {
+    border-top: 1px solid rgba(219, 228, 242, 0.1);
+  }
+
+  .cmd-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.55rem 1.15rem 0;
+  }
+
+  .cmd-group-title {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--haze-lit);
+  }
+
+  .cmd-copy {
+    font-family: var(--mono);
+    font-size: 0.69rem;
+    font-weight: 500;
+    color: var(--text-on-ink);
+    background: rgba(219, 228, 242, 0.08);
+    border: 1px solid rgba(219, 228, 242, 0.16);
+    border-radius: 5px;
+    padding: 0.22rem 0.58rem;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .cmd-copy:hover {
+    background: rgba(219, 228, 242, 0.16);
+    border-color: rgba(219, 228, 242, 0.3);
+  }
+
+  .cmd-body {
+    padding: 0.5rem 1.15rem 0.9rem;
+    font-family: var(--mono);
+    font-size: 0.79rem;
+    line-height: 1.66;
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+  }
+
+  .c-line {
+    display: grid;
+    grid-template-columns: 1.45ch minmax(0, 1fr);
+    align-items: baseline;
+    color: var(--text-on-ink);
+  }
+
+  .c-prompt {
+    color: var(--biolume);
+    user-select: none;
+  }
+
+  .c-text {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .cmd-note {
+    margin: 0;
+    padding: 0.75rem 1.15rem;
+    border-top: 1px solid rgba(219, 228, 242, 0.09);
+    background: rgba(12, 29, 49, 0.48);
+    font-size: 0.8rem;
+    line-height: 1.54;
+    color: var(--muted-on-ink);
+  }
+
+  @media (max-width: 36rem) {
+    .cmd-head {
+      padding: 0.5rem 0.65rem;
+    }
+
+    .cmd-tablist button {
+      font-size: 0.72rem;
+      padding: 0.36rem 0.52rem;
+    }
+
+    .cmd-group-head {
+      padding: 0.55rem 0.9rem 0;
+    }
+
+    .cmd-body {
+      padding: 0.45rem 0.9rem 0.8rem;
+      font-size: 0.74rem;
+    }
+
+    .cmd-note {
+      padding: 0.7rem 0.9rem;
+    }
+  }
+</style>

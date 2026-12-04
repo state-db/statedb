@@ -1,0 +1,518 @@
+---
+/* Interactive CLI preview for the hero. Plays once smoothly when visible and
+   stays readable on the final frame; clicking Replay rewinds the CSS timeline.
+   Under prefers-reduced-motion: reduce, renders the complete static transcript
+   with no clipped rows on desktop or mobile. */
+---
+
+<aside class="deploy-terminal" aria-label="Terminal showing a Pulumi preview against statedb">
+  <div class="terminal-chrome">
+    <div class="chrome-dots" aria-hidden="true">
+      <span></span>
+      <span></span>
+      <span></span>
+    </div>
+    <strong class="chrome-title">acme / payments-api / prod</strong>
+    <button type="button" class="chrome-replay" data-terminal-replay aria-label="Replay terminal session">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path
+          d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72M13.5 2.5v2.75h-2.75"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <span>Replay</span>
+    </button>
+  </div>
+
+  <div class="terminal-screen">
+    <div class="terminal-scrollback">
+      <span class="term-row term-command" style="--d: 80ms; --ch: 39; --hold: 200ms"
+        ><span class="t-prompt">$</span><span class="cmd"
+          >export PULUMI_CONSOLE_DOMAIN=state.acme</span
+        ></span
+      >
+      <span class="term-row term-command" style="--d: 680ms; --ch: 51; --hold: 200ms"
+        ><span class="t-prompt">$</span><span class="cmd"
+          >export PULUMI_BACKEND_URL=https://state.acme/pulumi</span
+        ></span
+      >
+      <span class="term-row term-command" style="--d: 1400ms; --ch: 34; --hold: 420ms"
+        ><span class="t-prompt">$</span><span class="cmd"
+          >pulumi login "$PULUMI_BACKEND_URL"</span
+        ></span
+      >
+      <span class="term-row t-out" style="--d: 2050ms"
+        >Logged in to https://state.acme/pulumi as platform-admin</span
+      >
+      <span class="term-row term-command" style="--d: 2300ms; --ch: 24; --hold: 180ms"
+        ><span class="t-prompt">$</span><span class="cmd"
+          >pulumi stack select prod</span
+        ></span
+      >
+      <span class="term-row term-command" style="--d: 2740ms; --ch: 14; --hold: 140ms"
+        ><span class="t-prompt">$</span><span class="cmd">pulumi preview</span></span
+      >
+      <span class="term-row t-blank" style="--d: 3000ms" aria-hidden="true"></span>
+      <span class="term-row t-heading" style="--d: 3080ms"
+        ><span class="spinner" aria-hidden="true"></span>Previewing update (prod)</span
+      >
+      <span class="term-row t-blank" style="--d: 3400ms" aria-hidden="true"></span>
+      <span class="term-row t-link" style="--d: 3480ms"
+        >View in Browser: https://state.acme/acme/payments-api/prod/previews/00000000-0000-4000-8000-000000000041</span
+      >
+      <span class="term-row t-blank" style="--d: 3640ms" aria-hidden="true"></span>
+      <span class="term-row t-table t-table-head" style="--d: 3720ms"
+        ><span>Type</span><span>Name</span><span>Plan</span></span
+      >
+      <span class="term-row t-table t-resource" style="--d: 3820ms"
+        ><span>+ pulumi:pulumi:Stack</span><span>payments-api-prod</span><span>create</span></span
+      >
+      <span class="term-row t-table t-resource" style="--d: 3920ms"
+        ><span>+ |- aws:rds:Cluster</span><span>payments-db</span><span>create</span></span
+      >
+      <span class="term-row t-table t-resource" style="--d: 4020ms"
+        ><span>+ |- aws:ecs:Service</span><span>api</span><span>create</span></span
+      >
+      <span class="term-row t-table t-resource" style="--d: 4120ms"
+        ><span>+ |- aws:sqs:Queue</span><span>billing-events</span><span>create</span></span
+      >
+      <span class="term-row t-table t-resource" style="--d: 4220ms"
+        ><span>+ |- aws:cloudwatch:LogGroup</span><span>api-logs</span><span>create</span></span
+      >
+      <span class="term-row t-table t-resource" style="--d: 4320ms"
+        ><span>+ `- random:index:RandomPassword</span><span>db-password</span><span>create</span></span
+      >
+      <span class="term-row t-blank" style="--d: 4420ms" aria-hidden="true"></span>
+      <span class="term-row t-section" style="--d: 4500ms">Resources:</span>
+      <span class="term-row t-summary" style="--d: 4620ms"
+        >+ 6 to create<span class="terminal-cursor" aria-hidden="true"></span></span
+      >
+    </div>
+  </div>
+</aside>
+
+<script>
+  const term = document.querySelector<HTMLElement>(".deploy-terminal");
+  const replayBtn = term?.querySelector<HTMLButtonElement>("[data-terminal-replay]");
+  const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  if (term && !stillMotion.matches) {
+    const replay = () => {
+      term.getAnimations({ subtree: true }).forEach((a) => {
+        const effect = a.effect;
+        if (
+          effect instanceof KeyframeEffect &&
+          effect.target === term &&
+          !effect.pseudoElement
+        ) {
+          return;
+        }
+        a.currentTime = 0;
+        a.play();
+      });
+    };
+
+    let playedOnce = false;
+    new IntersectionObserver(
+      ([entry], observer) => {
+        if (entry?.isIntersecting && !playedOnce) {
+          playedOnce = true;
+          replay();
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.25 },
+    ).observe(term);
+
+    replayBtn?.addEventListener("click", replay);
+  }
+</script>
+
+<style>
+  .deploy-terminal {
+    --rowfs: clamp(0.72rem, 0.88vw, 0.84rem);
+    --row: calc(var(--rowfs) * 1.62);
+    --total: 22;
+    --visible: 16;
+    --pad-block: clamp(0.9rem, 1.3vw, 1.1rem);
+    --pad-inline: clamp(1rem, 1.6vw, 1.25rem);
+    color: var(--text-on-ink);
+    width: 100%;
+    min-width: 0;
+    position: relative;
+    display: grid;
+    grid-template-rows: 2.6rem calc(var(--visible) * var(--row) + var(--pad-block) * 2);
+    border: 1px solid rgba(219, 228, 242, 0.18);
+    border-radius: 12px;
+    background: var(--abyss);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 2px 6px rgba(4, 12, 24, 0.4),
+      0 28px 70px rgba(4, 12, 24, 0.55);
+    overflow: hidden;
+    font-family: var(--mono);
+  }
+
+  .terminal-chrome {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 0;
+    padding: 0 0.9rem 0 1rem;
+    border-bottom: 1px solid rgba(219, 228, 242, 0.12);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015)),
+      rgba(12, 29, 49, 0.94);
+  }
+
+  .chrome-dots {
+    display: flex;
+    align-items: center;
+    gap: 0.42rem;
+    flex-shrink: 0;
+  }
+
+  .chrome-dots span {
+    width: 0.62rem;
+    height: 0.62rem;
+    border-radius: 50%;
+    background: rgba(219, 228, 242, 0.22);
+  }
+
+  .chrome-title {
+    color: var(--muted-on-ink);
+    font-size: 0.72rem;
+    font-weight: 500;
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chrome-replay {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    color: var(--muted-on-ink);
+    background: rgba(219, 228, 242, 0.06);
+    border: 1px solid rgba(219, 228, 242, 0.14);
+    border-radius: 6px;
+    padding: 0.24rem 0.55rem;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .chrome-replay:hover {
+    color: #ffffff;
+    background: rgba(219, 228, 242, 0.12);
+    border-color: rgba(219, 228, 242, 0.28);
+  }
+
+  .terminal-screen {
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    position: relative;
+    background:
+      radial-gradient(circle at 18% 0%, rgba(63, 211, 232, 0.08), transparent 36%),
+      linear-gradient(180deg, rgba(10, 24, 41, 0.96), var(--abyss));
+  }
+
+  .terminal-screen::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: calc(var(--pad-block) + 0.35rem);
+    background: linear-gradient(180deg, rgba(10, 24, 41, 1) 62%, rgba(10, 24, 41, 0));
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .terminal-screen::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: var(--pad-block);
+    background: linear-gradient(180deg, rgba(8, 22, 37, 0), rgba(8, 22, 37, 1) 60%);
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .terminal-scrollback {
+    display: grid;
+    align-content: start;
+    position: absolute;
+    inset: var(--pad-block) var(--pad-inline) auto;
+    z-index: 1;
+    will-change: transform;
+  }
+
+  .term-row {
+    --rows: 1;
+    display: block;
+    min-width: 0;
+    width: 100%;
+    height: calc(var(--rows) * var(--row));
+    color: var(--text-on-ink);
+    font-size: var(--rowfs);
+    line-height: var(--row);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    position: relative;
+    z-index: 1;
+  }
+
+  .t-prompt {
+    color: var(--biolume);
+    margin-right: 0.65ch;
+    user-select: none;
+  }
+
+  .t-out {
+    color: var(--muted-on-ink);
+  }
+
+  .term-command {
+    color: #ffffff;
+  }
+
+  .cmd {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: pre;
+    vertical-align: bottom;
+    border-right: 0.45ch solid transparent;
+  }
+
+  .spinner {
+    display: inline-block;
+    width: 2ch;
+    color: var(--tide-lit);
+    font-weight: 400;
+  }
+
+  .spinner::before {
+    content: "⠋";
+  }
+
+  .t-heading,
+  .t-section {
+    color: #ffffff;
+    font-weight: 700;
+  }
+
+  .t-table {
+    display: grid;
+    grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr) minmax(3.4rem, 0.34fr);
+    gap: 0.85rem;
+    align-items: baseline;
+  }
+
+  .t-table span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .t-table-head {
+    color: var(--tide-lit);
+    text-decoration: underline;
+    text-underline-offset: 0.18rem;
+  }
+
+  .t-resource {
+    color: var(--muted-on-ink);
+  }
+
+  .t-resource span:first-child,
+  .t-resource span:last-child {
+    color: var(--kelp-lit);
+  }
+
+  .t-resource span:nth-child(2) {
+    color: var(--text-on-ink);
+  }
+
+  .t-summary {
+    color: var(--kelp-lit);
+    font-weight: 700;
+    padding-left: 1.25rem;
+  }
+
+  .t-link {
+    --rows: 2;
+    max-width: 60ch;
+    color: var(--biolume);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+
+  .terminal-cursor {
+    display: inline-block;
+    width: 0.56rem;
+    height: 1em;
+    margin-left: 0.45rem;
+    vertical-align: -0.15em;
+    background: var(--biolume);
+    box-shadow: 0 0 14px rgba(63, 211, 232, 0.35);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .terminal-scrollback {
+      animation: terminal-scroll 1050ms cubic-bezier(0.33, 0.1, 0.2, 1) 4020ms both;
+    }
+
+    .terminal-scrollback .term-row {
+      opacity: 0;
+      animation: terminal-row-in 200ms ease-out var(--d) both;
+    }
+
+    .terminal-scrollback .term-command {
+      animation-duration: 85ms;
+    }
+
+    .term-command .cmd {
+      animation:
+        terminal-type calc(var(--ch) * 8.5ms) steps(22, end) var(--d) both,
+        caret-blink 820ms steps(2, jump-none) var(--d) infinite,
+        caret-off 1ms linear calc(var(--d) + var(--ch) * 8.5ms + var(--hold, 180ms)) forwards;
+    }
+
+    .spinner::before {
+      animation: spinner-frames 640ms steps(1, end) 3080ms infinite;
+    }
+
+    .spinner {
+      animation: spinner-done 140ms ease-out 3600ms forwards;
+    }
+
+    .t-resource span:first-child {
+      animation: marker-land 520ms ease-out var(--d) both;
+    }
+
+    .t-link {
+      animation:
+        terminal-row-in 200ms ease-out var(--d) both,
+        link-glow 1300ms ease-out calc(var(--d) + 220ms) both;
+    }
+
+    .terminal-cursor {
+      animation: cursor-blink 1s steps(2, jump-none) 5100ms infinite;
+    }
+
+    @keyframes terminal-scroll {
+      from { transform: translateY(0); }
+      to { transform: translateY(calc((var(--visible) - var(--total)) * var(--row))); }
+    }
+
+    @keyframes terminal-row-in {
+      from { opacity: 0; transform: translateY(0.25rem); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes terminal-type {
+      from { width: 0; }
+      to { width: calc(var(--ch) * 1ch + 1.1ch); }
+    }
+
+    @keyframes caret-blink {
+      from { border-right-color: var(--biolume); }
+      to { border-right-color: rgba(63, 211, 232, 0.12); }
+    }
+
+    @keyframes caret-off {
+      to { border-right-color: transparent; }
+    }
+
+    @keyframes spinner-frames {
+      0% { content: "⠋"; }
+      12.5% { content: "⠙"; }
+      25% { content: "⠹"; }
+      37.5% { content: "⠸"; }
+      50% { content: "⠼"; }
+      62.5% { content: "⠴"; }
+      75% { content: "⠦"; }
+      87.5% { content: "⠧"; }
+    }
+
+    @keyframes spinner-done {
+      to { opacity: 0; }
+    }
+
+    @keyframes marker-land {
+      0% { color: #ffffff; text-shadow: 0 0 12px rgba(52, 217, 162, 0.5); }
+      100% { color: var(--kelp-lit); text-shadow: none; }
+    }
+
+    @keyframes cursor-blink {
+      0%, 48% { opacity: 1; }
+      49%, 100% { opacity: 0.18; }
+    }
+
+    @keyframes link-glow {
+      0% { text-shadow: 0 0 0 rgba(63, 211, 232, 0); }
+      40% { text-shadow: 0 0 18px rgba(63, 211, 232, 0.4); }
+      100% { text-shadow: 0 0 0 rgba(63, 211, 232, 0); }
+    }
+  }
+
+  @media (max-width: 36rem) {
+    .deploy-terminal {
+      --rowfs: clamp(0.54rem, 2.4vw, 0.65rem);
+      --pad-block: 0.8rem;
+      --pad-inline: 0.75rem;
+    }
+
+    .chrome-title {
+      font-size: 0.65rem;
+    }
+
+    .t-table {
+      grid-template-columns: minmax(0, 1.48fr) minmax(0, 0.8fr) 2.85rem;
+      gap: 0.35rem;
+    }
+
+    .t-summary {
+      padding-left: 0.85rem;
+    }
+  }
+
+  @media (max-width: 36rem) and (prefers-reduced-motion: no-preference) {
+    .deploy-terminal {
+      --visible: 14;
+      grid-template-rows: 2.5rem calc(var(--visible) * var(--row) + var(--pad-block) * 2);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .deploy-terminal {
+      grid-template-rows: 2.5rem auto;
+    }
+
+    .terminal-screen::before,
+    .terminal-screen::after,
+    .chrome-replay,
+    .terminal-cursor {
+      display: none;
+    }
+
+    .terminal-scrollback {
+      position: static;
+      padding: var(--pad-block) var(--pad-inline);
+    }
+
+    .spinner {
+      visibility: hidden;
+    }
+  }
+</style>

@@ -1,0 +1,1785 @@
+---
+/* Interactive console preview modeled directly on modules/web (AppShell,
+   StacksTable, StackDetailPage, AdminOperationsPage, and MarkdownReportRenderer).
+   Preserves keyboard focus across panel transitions, includes the confirmation
+   step for force-unlock, and stacks rows cleanly on mobile without clipping. */
+
+const resources = [
+  { type: "pulumi:pulumi:Stack", name: "payments-api-prod", provider: "pulumi", depth: 0 },
+  { type: "aws:rds:Cluster", name: "payments-db", provider: "aws", depth: 1 },
+  { type: "aws:rds:ClusterInstance", name: "payments-db-0", provider: "aws", depth: 2 },
+  { type: "aws:ecs:Service", name: "api", provider: "aws", depth: 1 },
+  { type: "aws:sqs:Queue", name: "billing-events", provider: "aws", depth: 1 },
+  { type: "aws:sqs:Queue", name: "billing-events-dlq", provider: "aws", depth: 2 },
+  { type: "aws:cloudwatch:LogGroup", name: "api-logs", provider: "aws", depth: 1 },
+  { type: "random:index:RandomPassword", name: "db-password", provider: "random", depth: 1, secret: true },
+];
+---
+
+<div class="console-explorer" data-console-explorer>
+  <div class="explorer-tabs" role="tablist" aria-label="Console preview screens">
+    <button
+      type="button"
+      role="tab"
+      id="console-tab-stacks"
+      aria-controls="console-panel-stacks"
+      aria-selected="true"
+      tabindex="0"
+      class="is-active"
+      data-tab-btn="stacks"
+    >
+      <span class="tab-label">Stacks</span>
+      <span class="tab-hint">Inventory &amp; status</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      id="console-tab-resources"
+      aria-controls="console-panel-resources"
+      aria-selected="false"
+      tabindex="-1"
+      data-tab-btn="resources"
+    >
+      <span class="tab-label">Resources</span>
+      <span class="tab-hint">Filter &amp; tree view</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      id="console-tab-activity"
+      aria-controls="console-panel-activity"
+      aria-selected="false"
+      tabindex="-1"
+      data-tab-btn="activity"
+    >
+      <span class="tab-label">Activity &amp; PR</span>
+      <span class="tab-hint">Runs &amp; GitHub report</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      id="console-tab-operations"
+      aria-controls="console-panel-operations"
+      aria-selected="false"
+      tabindex="-1"
+      data-tab-btn="operations"
+    >
+      <span class="tab-label">Operations</span>
+      <span class="tab-hint">Leases &amp; compaction</span>
+    </button>
+  </div>
+
+  <div class="explorer-window">
+    <div class="window-chrome">
+      <div class="window-dots" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <div class="window-url">
+        <span class="url-lock" aria-hidden="true">https://</span>statedb.acme.internal<span data-url-path>/console</span>
+      </div>
+      <span class="window-badge">Interactive preview</span>
+    </div>
+
+    <div class="app-shell">
+      <aside class="app-sidebar" aria-label="Simulated console sidebar">
+        <div class="sidebar-brand">
+          <img src="/favicon.svg" alt="" width="22" height="20" aria-hidden="true" />
+          <span>state<em class="brand-db">db</em></span>
+        </div>
+
+        <div class="sidebar-nav">
+          <button type="button" class="side-item is-active" data-side-nav="stacks" data-jump-tab="stacks">
+            Stacks
+          </button>
+          <span class="side-item side-item-static" aria-hidden="true">Tokens</span>
+
+          <span class="side-heading" aria-hidden="true">Manage</span>
+          <span class="side-item side-item-static" aria-hidden="true">Integrations</span>
+          <span class="side-item side-item-static" aria-hidden="true">Providers</span>
+          <span class="side-item side-item-static" aria-hidden="true">Orgs</span>
+          <span class="side-item side-item-static" aria-hidden="true">Users</span>
+          <span class="side-item side-item-static" aria-hidden="true">Service tokens</span>
+          <button type="button" class="side-item" data-side-nav="operations" data-jump-tab="operations">
+            Operations
+          </button>
+        </div>
+
+        <div class="sidebar-foot" aria-hidden="true">
+          <span class="org-pill">Acme</span>
+          <span class="org-caret">&darr;</span>
+        </div>
+      </aside>
+
+      <div class="app-stage">
+        <div class="stage-bar">
+          <span class="stage-crumb" data-stage-crumb>console</span>
+          <div class="stage-user" aria-hidden="true">
+            <span class="avatar">PA</span>
+            <span class="user-email">platform@acme.internal</span>
+          </div>
+        </div>
+
+        <!-- PANEL 1: STACKS -->
+        <div
+          class="stage-panel"
+          role="tabpanel"
+          id="console-panel-stacks"
+          aria-labelledby="console-tab-stacks"
+          data-tab-panel="stacks"
+        >
+          <div class="panel-head">
+            <div>
+              <h3>Stacks</h3>
+              <p class="panel-sub">3 projects &middot; 6 stacks in <code>acme</code></p>
+            </div>
+            <div class="stat-strip">
+              <div class="stat-cell"><span>Resources</span><strong>128</strong></div>
+              <div class="stat-cell"><span>Active updates</span><strong class="stat-warn">1</strong></div>
+              <div class="stat-cell"><span>Failed</span><strong>0</strong></div>
+            </div>
+          </div>
+
+          <div class="data-table">
+            <div class="d-row d-head d-stacks">
+              <span>Stack</span>
+              <span>Last update</span>
+              <span class="num">Resources</span>
+              <span>Status</span>
+            </div>
+
+            <div class="d-row d-group d-stacks">
+              <span>acme / payments-api</span>
+              <span></span>
+              <span class="num">30</span>
+              <span>3 stacks</span>
+            </div>
+            <button type="button" class="d-row d-stacks d-clickable" data-jump-tab="resources">
+              <span class="stack-name">prod <em class="jump-hint">Inspect &rarr;</em></span>
+              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 2h ago &middot; <code>v41</code></span>
+              <span class="num stack-res-count">8 <em class="mobile-unit">resources</em></span>
+              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
+            </button>
+            <div class="d-row d-stacks">
+              <span class="stack-name">staging</span>
+              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 5h ago &middot; <code>v38</code></span>
+              <span class="num stack-res-count">12 <em class="mobile-unit">resources</em></span>
+              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
+            </div>
+            <button type="button" class="d-row d-stacks d-clickable" data-jump-tab="operations">
+              <span class="stack-name">dev <em class="jump-hint">View lease &rarr;</em></span>
+              <span class="stack-meta"><span class="chip chip-run">in-progress</span> now &middot; <code>v112</code></span>
+              <span class="num stack-res-count">10 <em class="mobile-unit">resources</em></span>
+              <span class="stack-status"><span class="chip chip-run">updating</span></span>
+            </button>
+
+            <div class="d-row d-group d-stacks">
+              <span>acme / identity</span>
+              <span></span>
+              <span class="num">6</span>
+              <span>1 stack</span>
+            </div>
+            <div class="d-row d-stacks">
+              <span class="stack-name">prod</span>
+              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 3d ago &middot; <code>v17</code></span>
+              <span class="num stack-res-count">6 <em class="mobile-unit">resources</em></span>
+              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
+            </div>
+
+            <div class="d-row d-group d-stacks">
+              <span>acme / data-platform</span>
+              <span></span>
+              <span class="num">92</span>
+              <span>2 stacks</span>
+            </div>
+            <div class="d-row d-stacks">
+              <span class="stack-name">prod</span>
+              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 1d ago &middot; <code>v26</code></span>
+              <span class="num stack-res-count">48 <em class="mobile-unit">resources</em></span>
+              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
+            </div>
+            <div class="d-row d-stacks">
+              <span class="stack-name">staging</span>
+              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 1d ago &middot; <code>v25</code></span>
+              <span class="num stack-res-count">44 <em class="mobile-unit">resources</em></span>
+              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL 2: RESOURCES -->
+        <div
+          class="stage-panel"
+          role="tabpanel"
+          id="console-panel-resources"
+          aria-labelledby="console-tab-resources"
+          data-tab-panel="resources"
+          hidden
+        >
+          <div class="panel-head">
+            <div>
+              <h3>acme / payments-api / prod</h3>
+              <p class="panel-sub">
+                <code>v41</code> &middot; 8 resources &middot; <span class="chip chip-ok">succeeded</span> 2h ago &middot; Pulumi 3.259.0
+              </p>
+            </div>
+            <div class="stack-subtabs" aria-label="Stack detail sections">
+              <span class="subtab is-active">Resources</span>
+              <span class="subtab subtab-muted" aria-hidden="true">Outputs</span>
+              <button type="button" class="subtab subtab-btn" data-jump-tab="activity">Activity</button>
+              <span class="subtab subtab-muted" aria-hidden="true">Settings</span>
+            </div>
+          </div>
+
+          <div class="res-toolbar">
+            <label class="sr-only" for="console-resource-filter">Filter resources by type or name</label>
+            <input
+              id="console-resource-filter"
+              class="res-search"
+              type="search"
+              placeholder="Filter by type or name (e.g. rds, sqs)…"
+              autocomplete="off"
+              data-res-filter
+            />
+            <div class="res-toolbar-right">
+              <span class="res-count" data-res-count>Showing 8 of 8 resources</span>
+              <div class="seg-toggle" role="group" aria-label="Resource view mode">
+                <button type="button" class="is-active" data-res-mode="flat">Flat</button>
+                <button type="button" data-res-mode="tree">Tree</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="data-table" data-res-table data-mode="flat">
+            <div class="d-row d-head d-res">
+              <span>Type</span>
+              <span>Name</span>
+              <span>Provider</span>
+            </div>
+            {resources.map((r) => (
+              <div
+                class="d-row d-res"
+                data-res-row
+                data-depth={r.depth}
+                data-search={`${r.type} ${r.name} ${r.provider}`.toLowerCase()}
+              >
+                <span class="res-type">
+                  <span class="tree-branch" aria-hidden="true">{r.depth === 1 ? "├─ " : r.depth === 2 ? "│  └─ " : ""}</span><code>{r.type}</code>
+                </span>
+                <span class="res-name">
+                  {r.name}
+                  {r.secret && <span class="chip chip-secret" title="Secret outputs stay masked in the console">secret</span>}
+                </span>
+                <span class="res-provider">{r.provider}</span>
+              </div>
+            ))}
+            <div class="res-empty" data-res-empty hidden>
+              No resources match that filter.
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL 3: ACTIVITY & GITHUB PR REPORT -->
+        <div
+          class="stage-panel"
+          role="tabpanel"
+          id="console-panel-activity"
+          aria-labelledby="console-tab-activity"
+          data-tab-panel="activity"
+          hidden
+        >
+          <div class="panel-head">
+            <div>
+              <h3>acme / payments-api / prod</h3>
+              <p class="panel-sub">Engine events per run; finished runs compressed in PostgreSQL</p>
+            </div>
+            <div class="stack-subtabs" aria-label="Stack detail sections">
+              <button type="button" class="subtab subtab-btn" data-jump-tab="resources">Resources</button>
+              <span class="subtab subtab-muted" aria-hidden="true">Outputs</span>
+              <span class="subtab is-active">Activity</span>
+              <span class="subtab subtab-muted" aria-hidden="true">Settings</span>
+            </div>
+          </div>
+
+          <div class="activity-split">
+            <div class="data-table">
+              <div class="d-row d-head d-act">
+                <span>Version</span>
+                <span>Status</span>
+                <span>Message</span>
+                <span>Changes</span>
+                <span class="num">Duration</span>
+              </div>
+              <div class="d-row d-act is-highlighted">
+                <code class="act-ver">v41</code>
+                <span class="act-status"><span class="chip chip-ok">succeeded</span></span>
+                <span class="act-msg">Scale api service and add read replica</span>
+                <span class="act-diff diff-pair"><span class="chip chip-ok">+1</span> <span class="chip chip-run">~1</span></span>
+                <span class="num act-dur">34s</span>
+              </div>
+              <div class="d-row d-act">
+                <code class="act-ver">v40</code>
+                <span class="act-status"><span class="chip chip-ok">succeeded</span></span>
+                <span class="act-msg">Rotate db-password</span>
+                <span class="act-diff"><span class="chip chip-run">~1</span></span>
+                <span class="num act-dur">12s</span>
+              </div>
+              <div class="d-row d-act">
+                <code class="act-ver">v39</code>
+                <span class="act-status"><span class="chip chip-ok">succeeded</span></span>
+                <span class="act-msg">Scheduled drift check</span>
+                <span class="act-diff muted-cell">no changes</span>
+                <span class="num act-dur">8s</span>
+              </div>
+              <div class="d-row d-act">
+                <code class="act-ver">v38</code>
+                <span class="act-status"><span class="chip chip-ok">succeeded</span></span>
+                <span class="act-msg">Add billing-events DLQ</span>
+                <span class="act-diff"><span class="chip chip-ok">+1</span></span>
+                <span class="num act-dur">26s</span>
+              </div>
+            </div>
+
+            <div class="pr-card" aria-label="Example GitHub pull request comment posted by statedb">
+              <div class="pr-head">
+                <span class="pr-author"><strong>statedb[bot]</strong> commented on PR #418</span>
+                <code>pull_requests: write</code>
+              </div>
+              <div class="pr-body">
+                <p class="pr-title">
+                  <strong>Pulumi <code>update</code> v41 &mdash; <code>acme/payments-api/prod</code></strong>
+                </p>
+                <p class="pr-summary">
+                  <strong>Succeeded</strong> &middot; Resources: <code>+1</code> created &middot; <code>~1</code> updated
+                </p>
+                <div class="pr-diff">
+                  <span class="diff-add">+  aws:rds:ClusterInstance payments-db-0</span>
+                  <span class="diff-mod">! ~  aws:ecs:Service api  [desiredCount, environment (secret)]</span>
+                </div>
+                <p class="pr-foot">
+                  <span>Property values are omitted from PR comments &middot; prior preview collapsed as <code>OUTDATED</code></span>
+                  <span class="pr-link" aria-hidden="true">View full run in state-db &rarr;</span>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL 4: OPERATIONS -->
+        <div
+          class="stage-panel"
+          role="tabpanel"
+          id="console-panel-operations"
+          aria-labelledby="console-tab-operations"
+          data-tab-panel="operations"
+          hidden
+        >
+          <div class="panel-head">
+            <div>
+              <h3>Operations</h3>
+              <p class="panel-sub">Diagnose active stack locks and compaction queue health</p>
+            </div>
+          </div>
+
+          <div class="ops-stack">
+            <div class="ops-box">
+              <div class="ops-box-head">
+                <strong>Active locks</strong>
+                <span>Live Pulumi update leases (5m TTL; expired leases excluded)</span>
+              </div>
+              <div class="data-table">
+                <div class="d-row d-head d-locks">
+                  <span>Stack</span>
+                  <span>Locked by</span>
+                  <span>Expires</span>
+                  <span>Update</span>
+                  <span class="num">Action</span>
+                </div>
+                <div class="d-row d-locks" data-lock-row>
+                  <code class="lock-stack">acme/payments-api/dev</code>
+                  <span class="lock-holder">ci-deploy <span class="chip chip-idle">service</span></span>
+                  <span class="mono-cell lock-exp"><em class="mobile-label">Expires in </em>4m 18s</span>
+                  <span class="lock-upd">Update #112</span>
+                  <span class="num lock-act">
+                    <button type="button" class="unlock-btn" data-unlock-btn>Force unlock</button>
+                  </span>
+                </div>
+                <div class="lock-confirm" data-lock-confirm hidden>
+                  <div class="confirm-copy">
+                    <strong>Force-unlock <code>acme/payments-api/dev</code>?</strong>
+                    <p>
+                      This cancels Update #112 and releases its lease. A Pulumi process that is
+                      still running will fail on its next request.
+                    </p>
+                  </div>
+                  <div class="confirm-actions">
+                    <button type="button" class="cancel-btn" data-unlock-cancel>Cancel</button>
+                    <button type="button" class="unlock-btn" data-unlock-confirm>Force unlock</button>
+                  </div>
+                </div>
+                <div class="lock-cleared" data-lock-cleared hidden>
+                  <span>Lease removed and Update #112 cancelled.</span>
+                  <button type="button" class="reset-btn" data-lock-reset>Reset demo</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ops-box">
+              <div class="ops-box-head">
+                <strong>Compaction</strong>
+                <span>Folds journal entries into LZ4 snapshots under <code>stack_state</code> row lock</span>
+              </div>
+              <div class="data-table">
+                <div class="d-row d-head d-comp">
+                  <span>Stack</span>
+                  <span>Status</span>
+                  <span class="num">Attempts</span>
+                  <span class="num">Completed</span>
+                </div>
+                <div class="d-row d-comp">
+                  <code class="comp-stack">acme/payments-api/prod</code>
+                  <span class="comp-status"><span class="chip chip-ok">completed</span></span>
+                  <span class="num comp-att">1 <em class="mobile-unit">attempt</em></span>
+                  <span class="num comp-time">2m ago</span>
+                </div>
+                <div class="d-row d-comp">
+                  <code class="comp-stack">acme/data-platform/prod</code>
+                  <span class="comp-status"><span class="chip chip-ok">completed</span></span>
+                  <span class="num comp-att">1 <em class="mobile-unit">attempt</em></span>
+                  <span class="num comp-time">4m ago</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const explorer = document.querySelector<HTMLElement>("[data-console-explorer]");
+  if (explorer) {
+    const tabButtons = Array.from(explorer.querySelectorAll<HTMLButtonElement>("[data-tab-btn]"));
+    const sideNavButtons = Array.from(explorer.querySelectorAll<HTMLButtonElement>("[data-side-nav]"));
+    const panels = Array.from(explorer.querySelectorAll<HTMLElement>("[data-tab-panel]"));
+    const urlPath = explorer.querySelector<HTMLElement>("[data-url-path]");
+    const crumb = explorer.querySelector<HTMLElement>("[data-stage-crumb]");
+
+    const meta: Record<string, { url: string; crumb: string; side: string }> = {
+      stacks: {
+        url: "/console",
+        crumb: "console",
+        side: "stacks",
+      },
+      resources: {
+        url: "/console/acme/payments-api/prod",
+        crumb: "console › acme › payments-api › prod",
+        side: "stacks",
+      },
+      activity: {
+        url: "/console/acme/payments-api/prod?tab=activity",
+        crumb: "console › acme › payments-api › prod",
+        side: "stacks",
+      },
+      operations: {
+        url: "/console/admin/operations",
+        crumb: "console › admin › operations",
+        side: "operations",
+      },
+    };
+
+    const activate = (id: string, focusTab = false) => {
+      tabButtons.forEach((btn) => {
+        const active = btn.dataset.tabBtn === id;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
+        btn.tabIndex = active ? 0 : -1;
+        if (active && focusTab) btn.focus();
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.tabPanel !== id;
+      });
+      const m = meta[id];
+      if (m) {
+        if (urlPath) urlPath.textContent = m.url;
+        if (crumb) crumb.textContent = m.crumb;
+        sideNavButtons.forEach((btn) => {
+          btn.classList.toggle("is-active", btn.dataset.sideNav === m.side);
+        });
+      }
+    };
+
+    tabButtons.forEach((btn, idx) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.tabBtn;
+        if (id) activate(id);
+      });
+      btn.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        const delta = event.key === "ArrowRight" ? 1 : -1;
+        const next = tabButtons[(idx + delta + tabButtons.length) % tabButtons.length];
+        const nextId = next?.dataset.tabBtn;
+        if (nextId) activate(nextId, true);
+      });
+    });
+
+    explorer.querySelectorAll<HTMLButtonElement>("[data-jump-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.jumpTab;
+        if (!target) return;
+        const insidePanel = Boolean(btn.closest("[data-tab-panel]"));
+        activate(target, insidePanel);
+      });
+    });
+
+    // Resources live filter + flat/tree toggle
+    const filterInput = explorer.querySelector<HTMLInputElement>("[data-res-filter]");
+    const resTable = explorer.querySelector<HTMLElement>("[data-res-table]");
+    const resRows = Array.from(explorer.querySelectorAll<HTMLElement>("[data-res-row]"));
+    const resEmpty = explorer.querySelector<HTMLElement>("[data-res-empty]");
+    const resCount = explorer.querySelector<HTMLElement>("[data-res-count]");
+    const modeButtons = Array.from(explorer.querySelectorAll<HTMLButtonElement>("[data-res-mode]"));
+    const totalRes = resRows.length;
+
+    filterInput?.addEventListener("input", () => {
+      const q = filterInput.value.trim().toLowerCase();
+      let visible = 0;
+      resRows.forEach((row) => {
+        const hay = row.dataset.search ?? "";
+        const match = !q || hay.includes(q);
+        row.hidden = !match;
+        if (match) visible += 1;
+      });
+      if (resEmpty) resEmpty.hidden = visible > 0;
+      if (resCount) resCount.textContent = `Showing ${visible} of ${totalRes} resources`;
+    });
+
+    modeButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.resMode ?? "flat";
+        if (resTable) resTable.dataset.mode = mode;
+        modeButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
+      });
+    });
+
+    // Operations force-unlock confirmation & demo reset with focus preservation
+    const lockRow = explorer.querySelector<HTMLElement>("[data-lock-row]");
+    const lockConfirm = explorer.querySelector<HTMLElement>("[data-lock-confirm]");
+    const lockCleared = explorer.querySelector<HTMLElement>("[data-lock-cleared]");
+    const unlockBtn = explorer.querySelector<HTMLButtonElement>("[data-unlock-btn]");
+    const cancelBtn = explorer.querySelector<HTMLButtonElement>("[data-unlock-cancel]");
+    const confirmBtn = explorer.querySelector<HTMLButtonElement>("[data-unlock-confirm]");
+    const resetBtn = explorer.querySelector<HTMLButtonElement>("[data-lock-reset]");
+
+    unlockBtn?.addEventListener("click", () => {
+      if (lockRow) lockRow.hidden = true;
+      if (lockConfirm) lockConfirm.hidden = false;
+      confirmBtn?.focus();
+    });
+
+    cancelBtn?.addEventListener("click", () => {
+      if (lockConfirm) lockConfirm.hidden = true;
+      if (lockRow) lockRow.hidden = false;
+      unlockBtn?.focus();
+    });
+
+    confirmBtn?.addEventListener("click", () => {
+      if (lockConfirm) lockConfirm.hidden = true;
+      if (lockCleared) lockCleared.hidden = false;
+      resetBtn?.focus();
+    });
+
+    resetBtn?.addEventListener("click", () => {
+      if (lockCleared) lockCleared.hidden = true;
+      if (lockRow) lockRow.hidden = false;
+      unlockBtn?.focus();
+    });
+  }
+</script>
+
+<style>
+  .console-explorer {
+    margin-top: 2rem;
+  }
+
+  .explorer-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.55rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .explorer-tabs button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.12rem;
+    text-align: left;
+    color: var(--muted-on-ink);
+    background: rgba(18, 41, 63, 0.55);
+    border: 1px solid rgba(219, 228, 242, 0.13);
+    border-radius: 9px;
+    padding: 0.62rem 0.85rem;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .explorer-tabs button:hover {
+    color: #ffffff;
+    background: rgba(23, 48, 74, 0.78);
+    border-color: rgba(219, 228, 242, 0.24);
+  }
+
+  .explorer-tabs button.is-active {
+    color: #ffffff;
+    background: rgba(37, 99, 235, 0.28);
+    border-color: rgba(107, 166, 255, 0.58);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .tab-label {
+    font-family: var(--display);
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: inherit;
+  }
+
+  .tab-hint {
+    font-family: var(--mono);
+    font-size: 0.69rem;
+    color: var(--muted-on-ink);
+  }
+
+  .explorer-tabs button.is-active .tab-hint {
+    color: var(--text-on-ink);
+  }
+
+  .explorer-window {
+    border: 1px solid rgba(219, 228, 242, 0.18);
+    border-radius: 12px;
+    overflow: hidden;
+    background: #071320;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 26px 70px rgba(3, 10, 20, 0.55);
+  }
+
+  .window-chrome {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.62rem 1rem;
+    border-bottom: 1px solid rgba(219, 228, 242, 0.12);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01)),
+      rgba(12, 29, 49, 0.94);
+  }
+
+  .window-dots {
+    display: flex;
+    gap: 0.42rem;
+    flex-shrink: 0;
+  }
+
+  .window-dots span {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 50%;
+    background: rgba(219, 228, 242, 0.22);
+  }
+
+  .window-url {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    color: var(--text-on-ink);
+    background: rgba(8, 22, 37, 0.7);
+    border: 1px solid rgba(219, 228, 242, 0.1);
+    border-radius: 6px;
+    padding: 0.25rem 0.75rem;
+    min-width: 0;
+    flex: 1 1 auto;
+    max-width: 32rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-inline: auto;
+  }
+
+  .url-lock {
+    color: var(--muted-on-ink);
+  }
+
+  .window-badge {
+    font-family: var(--mono);
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--biolume);
+    background: rgba(63, 211, 232, 0.1);
+    border: 1px solid rgba(63, 211, 232, 0.24);
+    border-radius: 999px;
+    padding: 0.18rem 0.6rem;
+    flex-shrink: 0;
+  }
+
+  .app-shell {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    min-height: 29.5rem;
+  }
+
+  .app-sidebar {
+    display: flex;
+    flex-direction: column;
+    background: var(--abyss);
+    border-right: 1px solid rgba(219, 228, 242, 0.1);
+  }
+
+  /* Continuous top rule matching modules/web AppShell.tsx */
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    height: 2.75rem;
+    padding-inline: 1rem;
+    border-bottom: 1px solid rgba(219, 228, 242, 0.09);
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 0.98rem;
+    color: #ffffff;
+  }
+
+  .brand-db {
+    font-style: normal;
+    color: var(--tide-lit);
+  }
+
+  .sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.14rem;
+    padding: 0.65rem 0.65rem;
+  }
+
+  .side-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+    font-family: var(--body);
+    font-size: 0.83rem;
+    font-weight: 500;
+    color: var(--muted-on-ink);
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    padding: 0.42rem 0.7rem;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  button.side-item:hover {
+    color: #ffffff;
+    background: rgba(219, 228, 242, 0.07);
+  }
+
+  button.side-item.is-active {
+    color: #ffffff;
+    background: rgba(37, 99, 235, 0.22);
+  }
+
+  button.side-item.is-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.32rem;
+    bottom: 0.32rem;
+    width: 2.5px;
+    border-radius: 2px;
+    background: var(--tide-lit);
+  }
+
+  .side-item-static {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .side-heading {
+    margin: 0.75rem 0 0.2rem;
+    padding-inline: 0.7rem;
+    font-family: var(--mono);
+    font-size: 0.63rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: rgba(147, 170, 198, 0.55);
+  }
+
+  .sidebar-foot {
+    margin-top: auto;
+    margin-inline: 0.65rem;
+    margin-bottom: 0.65rem;
+    padding: 0.45rem 0.65rem;
+    border-radius: 6px;
+    border: 1px solid rgba(219, 228, 242, 0.1);
+    background: rgba(12, 29, 49, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    color: var(--text-on-ink);
+  }
+
+  .org-caret {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--muted-on-ink);
+  }
+
+  .app-stage {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(180deg, rgba(12, 29, 49, 0.68), rgba(8, 22, 37, 0.96));
+  }
+
+  .stage-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    height: 2.75rem;
+    padding-inline: 1.35rem;
+    border-bottom: 1px solid rgba(219, 228, 242, 0.09);
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--muted-on-ink);
+  }
+
+  .stage-crumb {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .stage-user {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-shrink: 0;
+  }
+
+  .avatar {
+    width: 1.45rem;
+    height: 1.45rem;
+    border-radius: 50%;
+    background: rgba(37, 99, 235, 0.25);
+    border: 1px solid rgba(107, 166, 255, 0.35);
+    color: #ffffff;
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .user-email {
+    font-family: var(--body);
+    font-size: 0.75rem;
+    color: var(--muted-on-ink);
+  }
+
+  .stage-panel {
+    padding: 1.2rem 1.35rem 1.4rem;
+    font-size: 0.85rem;
+    color: var(--text-on-ink);
+  }
+
+  .stage-panel[hidden] {
+    display: none;
+  }
+
+  .panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.85rem 1rem;
+    margin-bottom: 1rem;
+  }
+
+  .panel-head h3 {
+    font-family: var(--display);
+    font-size: 1.18rem;
+    font-weight: 650;
+    color: #ffffff;
+    margin: 0 0 0.22rem;
+    overflow-wrap: anywhere;
+  }
+
+  .panel-sub {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--muted-on-ink);
+  }
+
+  .panel-sub code {
+    color: var(--text-on-ink);
+    font-size: 0.77rem;
+  }
+
+  .stack-subtabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+    background: rgba(8, 22, 37, 0.78);
+    border: 1px solid rgba(219, 228, 242, 0.12);
+    border-radius: 7px;
+    padding: 0.18rem;
+  }
+
+  .subtab {
+    font-family: var(--body);
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--muted-on-ink);
+    padding: 0.24rem 0.62rem;
+    border-radius: 5px;
+    border: 0;
+    background: transparent;
+  }
+
+  .subtab.is-active {
+    color: #ffffff;
+    background: rgba(37, 99, 235, 0.3);
+  }
+
+  .subtab-btn {
+    cursor: pointer;
+    transition: color 120ms ease, background-color 120ms ease;
+  }
+
+  .subtab-btn:hover {
+    color: #ffffff;
+    background: rgba(219, 228, 242, 0.08);
+  }
+
+  .subtab-muted {
+    opacity: 0.48;
+  }
+
+  .stat-strip {
+    display: flex;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .stat-cell {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0.42rem 0.78rem;
+    border-radius: 7px;
+    background: rgba(23, 48, 74, 0.42);
+    border: 1px solid rgba(219, 228, 242, 0.1);
+  }
+
+  .stat-cell span {
+    font-size: 0.74rem;
+    color: var(--muted-on-ink);
+  }
+
+  .stat-cell strong {
+    font-family: var(--mono);
+    font-size: 0.92rem;
+    color: #ffffff;
+  }
+
+  .stat-cell strong.stat-warn {
+    color: var(--gold-lit);
+  }
+
+  /* Data tables inside console */
+  .data-table {
+    border: 1px solid rgba(219, 228, 242, 0.11);
+    border-radius: 8px;
+    overflow: hidden;
+    background: rgba(8, 22, 37, 0.62);
+  }
+
+  .d-row {
+    display: grid;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.55rem 0.95rem;
+    border-top: 1px solid rgba(219, 228, 242, 0.07);
+    font-size: 0.82rem;
+    width: 100%;
+    text-align: left;
+    color: var(--text-on-ink);
+  }
+
+  .d-row:first-child {
+    border-top: 0;
+  }
+
+  .d-row > span,
+  .d-row > code {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .d-row code {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+  }
+
+  .mobile-unit,
+  .mobile-label {
+    display: none;
+    font-style: normal;
+  }
+
+  .d-head {
+    background: rgba(12, 29, 49, 0.82);
+  }
+
+  .d-head > span {
+    font-family: var(--mono);
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: rgba(147, 170, 198, 0.78);
+  }
+
+  .d-group {
+    background: rgba(23, 48, 74, 0.34);
+    font-size: 0.78rem;
+    color: var(--muted-on-ink);
+  }
+
+  .d-group > span:first-child {
+    color: #ffffff;
+    font-weight: 600;
+    font-family: var(--mono);
+  }
+
+  .d-clickable {
+    background: transparent;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color 110ms ease;
+  }
+
+  .d-clickable:hover {
+    background: rgba(37, 99, 235, 0.14);
+  }
+
+  .stack-name {
+    padding-left: 0.55rem;
+  }
+
+  .jump-hint {
+    font-style: normal;
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    color: var(--tide-lit);
+    margin-left: 0.5rem;
+    opacity: 0.88;
+  }
+
+  .num {
+    font-family: var(--mono);
+    text-align: right;
+  }
+
+  .mono-cell {
+    font-family: var(--mono);
+    font-size: 0.76rem;
+  }
+
+  .d-stacks {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) 5.5rem 5.6rem;
+  }
+
+  .d-res {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1.1fr) 5rem;
+  }
+
+  .d-act {
+    grid-template-columns: 3.8rem 6.2rem minmax(0, 1.35fr) 5.2rem 4.5rem;
+  }
+
+  .d-locks {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.05fr) 4.8rem 5.6rem 6.6rem;
+  }
+
+  .d-comp {
+    grid-template-columns: minmax(0, 1.6fr) 6.4rem 5rem 5.4rem;
+  }
+
+  .chip {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1.45;
+    padding: 0.1rem 0.52rem;
+    border-radius: 999px;
+    vertical-align: 0.04em;
+  }
+
+  .chip-ok {
+    color: var(--kelp-lit);
+    background: rgba(52, 217, 162, 0.13);
+  }
+
+  .chip-idle {
+    color: var(--haze-lit);
+    background: rgba(147, 170, 198, 0.13);
+  }
+
+  .chip-run {
+    color: var(--gold-lit);
+    background: rgba(242, 180, 87, 0.15);
+  }
+
+  .chip-secret {
+    color: var(--gold-lit);
+    background: rgba(242, 180, 87, 0.12);
+    margin-left: 0.45rem;
+  }
+
+  .diff-pair {
+    display: inline-flex;
+    gap: 0.25rem;
+  }
+
+  /* Resources panel controls & tree mode */
+  .res-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+  }
+
+  .res-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .res-count {
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    color: var(--muted-on-ink);
+  }
+
+  .res-search {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: #ffffff;
+    background: rgba(8, 22, 37, 0.82);
+    border: 1px solid rgba(219, 228, 242, 0.18);
+    border-radius: 6px;
+    padding: 0.4rem 0.7rem;
+    min-width: 17rem;
+  }
+
+  .res-search::placeholder {
+    color: rgba(147, 170, 198, 0.65);
+  }
+
+  .seg-toggle {
+    display: inline-flex;
+    background: rgba(8, 22, 37, 0.8);
+    border: 1px solid rgba(219, 228, 242, 0.14);
+    border-radius: 6px;
+    padding: 0.15rem;
+  }
+
+  .seg-toggle button {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--muted-on-ink);
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    padding: 0.25rem 0.65rem;
+    cursor: pointer;
+  }
+
+  .seg-toggle button.is-active {
+    color: #ffffff;
+    background: rgba(37, 99, 235, 0.34);
+  }
+
+  .tree-branch {
+    display: none;
+    font-family: var(--mono);
+    color: rgba(147, 170, 198, 0.6);
+    white-space: pre;
+  }
+
+  [data-res-table][data-mode="tree"] .tree-branch {
+    display: inline;
+  }
+
+  .res-provider {
+    font-family: var(--mono);
+    font-size: 0.76rem;
+    color: var(--muted-on-ink);
+  }
+
+  .res-empty {
+    padding: 1.5rem 1rem;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--muted-on-ink);
+  }
+
+  /* Activity + GitHub PR report */
+  .activity-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.95rem;
+  }
+
+  .activity-split > * {
+    min-width: 0;
+  }
+
+  .is-highlighted {
+    background: rgba(37, 99, 235, 0.1);
+  }
+
+  .muted-cell {
+    font-family: var(--mono);
+    color: var(--muted-on-ink);
+    font-size: 0.74rem;
+  }
+
+  .pr-card {
+    border: 1px solid rgba(107, 166, 255, 0.28);
+    border-radius: 8px;
+    overflow: hidden;
+    background: rgba(12, 29, 49, 0.55);
+  }
+
+  .pr-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.52rem 0.9rem;
+    background: rgba(23, 48, 74, 0.65);
+    border-bottom: 1px solid rgba(219, 228, 242, 0.1);
+    font-size: 0.77rem;
+    color: var(--muted-on-ink);
+  }
+
+  .pr-head strong {
+    color: #ffffff;
+  }
+
+  .pr-head code {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    color: var(--biolume);
+  }
+
+  .pr-body {
+    padding: 0.78rem 0.9rem;
+  }
+
+  .pr-title {
+    margin: 0 0 0.25rem;
+    font-size: 0.83rem;
+    color: #ffffff;
+  }
+
+  .pr-title code,
+  .pr-summary code {
+    font-family: var(--mono);
+    font-size: 0.77rem;
+    background: rgba(219, 228, 242, 0.1);
+    padding: 0.08rem 0.34rem;
+    border-radius: 4px;
+  }
+
+  .pr-summary {
+    margin: 0 0 0.55rem;
+    font-size: 0.78rem;
+    color: var(--text-on-ink);
+  }
+
+  .pr-diff {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    padding: 0.52rem 0.75rem;
+    border-radius: 6px;
+    background: rgba(8, 22, 37, 0.82);
+    border: 1px solid rgba(219, 228, 242, 0.08);
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    overflow-wrap: anywhere;
+  }
+
+  .diff-add {
+    color: var(--kelp-lit);
+  }
+
+  .diff-mod {
+    color: var(--gold-lit);
+  }
+
+  .pr-foot {
+    margin: 0.55rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+    font-size: 0.74rem;
+    color: var(--muted-on-ink);
+  }
+
+  .pr-foot code {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--text-on-ink);
+  }
+
+  .pr-link {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--tide-lit);
+  }
+
+  /* Operations panel */
+  .ops-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .ops-box {
+    min-width: 0;
+  }
+
+  .ops-box-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+    margin-bottom: 0.45rem;
+  }
+
+  .ops-box-head strong {
+    font-family: var(--display);
+    font-size: 0.94rem;
+    color: #ffffff;
+  }
+
+  .ops-box-head span {
+    font-size: 0.76rem;
+    color: var(--muted-on-ink);
+  }
+
+  .ops-box-head code {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--text-on-ink);
+  }
+
+  .unlock-btn,
+  .cancel-btn,
+  .reset-btn {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    border-radius: 5px;
+    padding: 0.26rem 0.58rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .unlock-btn {
+    color: var(--coral-lit);
+    background: rgba(196, 64, 47, 0.18);
+    border: 1px solid rgba(255, 123, 98, 0.38);
+  }
+
+  .unlock-btn:hover {
+    background: rgba(196, 64, 47, 0.32);
+  }
+
+  .cancel-btn {
+    color: var(--text-on-ink);
+    background: rgba(219, 228, 242, 0.08);
+    border: 1px solid rgba(219, 228, 242, 0.2);
+  }
+
+  .cancel-btn:hover {
+    background: rgba(219, 228, 242, 0.15);
+  }
+
+  .reset-btn {
+    color: var(--tide-lit);
+    background: rgba(37, 99, 235, 0.16);
+    border: 1px solid rgba(107, 166, 255, 0.32);
+  }
+
+  .lock-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding: 0.8rem 0.95rem;
+    background: rgba(196, 64, 47, 0.09);
+  }
+
+  .confirm-copy {
+    max-width: 36rem;
+  }
+
+  .confirm-copy strong {
+    display: block;
+    font-size: 0.82rem;
+    color: #ffffff;
+    margin-bottom: 0.18rem;
+  }
+
+  .confirm-copy code {
+    font-family: var(--mono);
+    font-size: 0.77rem;
+  }
+
+  .confirm-copy p {
+    margin: 0;
+    font-size: 0.76rem;
+    line-height: 1.48;
+    color: var(--muted-on-ink);
+  }
+
+  .confirm-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .lock-cleared {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.7rem 0.95rem;
+    font-size: 0.8rem;
+    color: var(--kelp-lit);
+  }
+
+  .lock-confirm[hidden],
+  .lock-cleared[hidden],
+  .d-row[hidden] {
+    display: none;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  @media (max-width: 54rem) {
+    .explorer-tabs {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .app-shell {
+      grid-template-columns: minmax(0, 1fr);
+      min-height: 0;
+    }
+
+    .app-sidebar {
+      display: none;
+    }
+
+    .window-badge {
+      display: none;
+    }
+  }
+
+  /* Stacked mobile rows: zero clipped resource types, messages, or lock fields */
+  @media (max-width: 44rem) {
+    .tab-hint {
+      display: none;
+    }
+
+    .explorer-tabs button {
+      align-items: center;
+      text-align: center;
+      padding: 0.56rem 0.65rem;
+    }
+
+    .tab-label {
+      font-size: 0.8rem;
+    }
+
+    .stage-bar {
+      padding-inline: 0.9rem;
+      height: 2.4rem;
+    }
+
+    .user-email,
+    .stack-subtabs {
+      display: none;
+    }
+
+    .stage-panel {
+      padding: 1rem 0.85rem 1.1rem;
+    }
+
+    .stat-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      width: 100%;
+      gap: 0.45rem;
+    }
+
+    .stat-cell {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.1rem;
+      padding: 0.45rem 0.6rem;
+    }
+
+    .stat-cell span {
+      font-size: 0.68rem;
+    }
+
+    .d-head {
+      display: none;
+    }
+
+    .d-row {
+      padding: 0.62rem 0.75rem;
+      gap: 0.3rem 0.65rem;
+      font-size: 0.78rem;
+    }
+
+    .d-row > span,
+    .d-row > code {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      overflow-wrap: anywhere;
+    }
+
+    .mobile-unit,
+    .mobile-label {
+      display: inline;
+      color: var(--muted-on-ink);
+      font-family: var(--body);
+      font-size: 0.73rem;
+    }
+
+    .stack-name {
+      padding-left: 0;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    /* Stacks: 2-line card per stack */
+    .d-stacks:not(.d-group) {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .d-stacks:not(.d-group) .stack-name {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .d-stacks:not(.d-group) .stack-status {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    .d-stacks:not(.d-group) .stack-meta {
+      grid-column: 1;
+      grid-row: 2;
+      font-size: 0.75rem;
+      color: var(--muted-on-ink);
+    }
+
+    .d-stacks:not(.d-group) .stack-res-count {
+      grid-column: 2;
+      grid-row: 2;
+      font-size: 0.74rem;
+    }
+
+    .d-group.d-stacks {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .d-group.d-stacks > :nth-child(2),
+    .d-group.d-stacks > :nth-child(3) {
+      display: none;
+    }
+
+    /* Resources: name + provider on row 1, full type on row 2, indented in tree mode */
+    .d-res {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    [data-res-table][data-mode="tree"] .d-res[data-depth="1"] {
+      padding-left: 1.45rem;
+    }
+
+    [data-res-table][data-mode="tree"] .d-res[data-depth="2"] {
+      padding-left: 2.25rem;
+    }
+
+    .d-res .res-name {
+      grid-column: 1;
+      grid-row: 1;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .d-res .res-provider {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    .d-res .res-type {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      color: var(--muted-on-ink);
+    }
+
+    /* Activity: version + status + changes + duration on row 1, full message on row 2 */
+    .d-act {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.32rem 0.55rem;
+    }
+
+    .d-act .act-dur {
+      margin-left: auto;
+      font-size: 0.74rem;
+      color: var(--muted-on-ink);
+    }
+
+    .d-act .act-msg {
+      flex: 1 0 100%;
+      order: 2;
+      color: var(--text-on-ink);
+    }
+
+    /* Operations locks: stack + action on row 1, holder + expiry + update on row 2 */
+    .d-locks {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem 0.65rem;
+    }
+
+    .d-locks .lock-stack {
+      flex: 1 1 auto;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .d-locks .lock-act {
+      margin-left: auto;
+    }
+
+    .d-locks .lock-holder,
+    .d-locks .lock-exp,
+    .d-locks .lock-upd {
+      order: 2;
+      font-size: 0.74rem;
+      color: var(--muted-on-ink);
+    }
+
+    /* Compaction: stack + status on row 1, attempts + completed on row 2 */
+    .d-comp {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .d-comp .comp-stack {
+      grid-column: 1;
+      grid-row: 1;
+      color: #ffffff;
+    }
+
+    .d-comp .comp-status {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    .d-comp .comp-att {
+      grid-column: 1;
+      grid-row: 2;
+      text-align: left;
+      font-size: 0.74rem;
+      color: var(--muted-on-ink);
+    }
+
+    .d-comp .comp-time {
+      grid-column: 2;
+      grid-row: 2;
+      font-size: 0.74rem;
+      color: var(--muted-on-ink);
+    }
+
+    .res-toolbar {
+      align-items: stretch;
+    }
+
+    .res-toolbar-right {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    /* 16px prevents iOS Safari from zooming the viewport on focus */
+    .res-search {
+      min-width: 0;
+      width: 100%;
+      font-size: 1rem;
+    }
+  }
+
+  .lock-confirm[hidden],
+  .lock-cleared[hidden],
+  .d-row[hidden] {
+    display: none;
+  }
+</style>
