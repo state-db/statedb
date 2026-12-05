@@ -1,0 +1,328 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { Button } from "@ui-sdk/react/button";
+import { Activity, ArrowUpRight, Filter, LoaderCircle, RefreshCw, X } from "lucide-react";
+
+import { EmptyState } from "@/components/console/EmptyState";
+import { StackLoadError } from "@/components/stack/StackLoadError";
+import {
+  SdkInfoTooltip,
+  SdkOptionSelect,
+  SdkPagination,
+  SdkStatusPill,
+  SdkTimestamp,
+  SdkToneBadge,
+} from "@/components/sdk/controls";
+import { focusRing, sdkButtonClass } from "@/components/sdk/styles";
+import {
+  calculateChangeSummary,
+  formatDuration,
+  lastUpdateActorLabel,
+} from "@/components/stack/stack-model";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  api,
+  type ActivityActor,
+  type UpdateHistoryPage,
+  type UpdateHistoryRow,
+} from "@/lib/api";
+
+const KIND_OPTIONS = [
+  { value: "all", label: "All kinds" },
+  { value: "update", label: "update" },
+  { value: "preview", label: "preview" },
+  { value: "refresh", label: "refresh" },
+  { value: "destroy", label: "destroy" },
+  { value: "import", label: "import" },
+  { value: "rename", label: "rename" },
+];
+
+const STATUS_OPTIONS = [
+  { value: "all", label: "All statuses" },
+  { value: "in-progress", label: "in-progress" },
+  { value: "succeeded", label: "succeeded" },
+  { value: "failed", label: "failed" },
+  { value: "cancelled", label: "cancelled" },
+];
+
+export function StackActivityPanel({
+  org,
+  project,
+  stack,
+}: {
+  org: string;
+  project: string;
+  stack: string;
+}) {
+  const navigate = useNavigate();
+  const [page, setPage] = useState(1);
+  const [kind, setKind] = useState("all");
+  const [status, setStatus] = useState("all");
+
+  const history = useQuery({
+    queryKey: ["stack-updates", org, project, stack, page, kind, status],
+    queryFn: () =>
+      api.workspaces.updates(org, project, stack, {
+        page,
+        kind: kind === "all" ? undefined : kind,
+        status: status === "all" ? undefined : status,
+      }),
+    refetchInterval: (query) =>
+      query.state.data?.updates.some((update) => update.status === "in-progress")
+        ? 3_000
+        : false,
+  });
+
+  function openRun(update: UpdateHistoryRow) {
+    if (update.version == null) {
+      void navigate({
+        to: "/console/$org/$project/$stack/previews/$updateId",
+        params: { org, project, stack, updateId: update.id },
+      });
+    } else {
+      void navigate({
+        to: "/console/$org/$project/$stack/updates/$version",
+        params: { org, project, stack, version: String(update.version) },
+      });
+    }
+  }
+
+  return (
+    <StackActivityView
+      data={history.data}
+      isLoading={history.isLoading}
+      error={history.error}
+      page={page}
+      kind={kind}
+      status={status}
+      onPageChange={setPage}
+      onKindChange={(next) => {
+        setKind(next);
+        setPage(1);
+      }}
+      onStatusChange={(next) => {
+        setStatus(next);
+        setPage(1);
+      }}
+      onRetry={() => void history.refetch()}
+      onRefresh={() => history.refetch()}
+      onOpenRun={openRun}
+    />
+  );
+}
+
+export function StackActivityView({
+  data,
+  isLoading,
+  error,
+  page,
+  kind,
+  status,
+  onPageChange,
+  onKindChange,
+  onStatusChange,
+  onRetry,
+  onRefresh,
+  onOpenRun,
+}: {
+  data?: UpdateHistoryPage;
+  isLoading: boolean;
+  error: unknown;
+  page: number;
+  kind: string;
+  status: string;
+  onPageChange: (page: number) => void;
+  onKindChange: (kind: string) => void;
+  onStatusChange: (status: string) => void;
+  onRetry: () => void;
+  onRefresh?: () => Promise<unknown> | void;
+  onOpenRun: (update: UpdateHistoryRow) => void;
+}) {
+  const hasFilters = kind !== "all" || status !== "all";
+
+  if (isLoading) {
+    return (
+      <div className="flex flex-col gap-2">
+        {Array.from({ length: 5 }, (_, index) => (
+          <Skeleton key={index} className="h-11 w-full rounded-lg" />
+        ))}
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <StackLoadError
+        title="Could not load activity"
+        error={error}
+        onRetry={onRetry}
+      />
+    );
+  }
+
+  const pageCount = Math.max(1, Math.ceil(data.total / data.pageSize));
+
+  return (
+    <section aria-label="Stack activity" className="flex flex-col gap-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <SdkOptionSelect
+            label="Filter activity by kind"
+            icon={Filter}
+            options={KIND_OPTIONS}
+            value={kind}
+            onValueChange={onKindChange}
+            className="w-40"
+          />
+          <SdkOptionSelect
+            label="Filter activity by status"
+            options={STATUS_OPTIONS}
+            value={status}
+            onValueChange={onStatusChange}
+            className="w-40"
+          />
+          {hasFilters && (
+            <Button
+              onClick={() => {
+                onKindChange("all");
+                onStatusChange("all");
+              }}
+              className={sdkButtonClass("ghost", "sm")}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+              Clear activity filters
+            </Button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {data.total.toLocaleString()} {data.total === 1 ? "run" : "runs"}
+          </span>
+          {onRefresh && (
+            <Button
+              onClick={onRefresh}
+              pendingAnnouncement="Refreshing activity"
+              className={sdkButtonClass("outline", "xs")}
+            >
+              <RefreshCw data-show="idle" className="size-3" aria-hidden="true" />
+              <LoaderCircle data-show="pending" className="size-3 animate-spin" aria-hidden="true" />
+              Refresh activity
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {data.updates.length === 0 ? (
+        <EmptyState
+          icon={Activity}
+          title={hasFilters ? "No matching runs" : "No updates yet"}
+          description={
+            hasFilters
+              ? "Try broadening the kind or status filters."
+              : "Update and preview runs for this stack will appear here."
+          }
+          action={
+            hasFilters && (
+              <Button
+                onClick={() => {
+                  onKindChange("all");
+                  onStatusChange("all");
+                }}
+                className={sdkButtonClass("outline", "sm")}
+              >
+                Reset activity filters
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <ol aria-label="Stack runs" className="divide-y rounded-xl border bg-card">
+          {data.updates.map((update) => {
+            const runLabel = update.version == null
+              ? "Preview"
+              : `${update.kind.charAt(0).toUpperCase()}${update.kind.slice(1)} v${update.version}`;
+            const duration = formatDuration(update.startedAt, update.endedAt);
+
+            return (
+              <li key={update.id} className="grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <Button
+                      aria-label={`Open run ${runLabel}`}
+                      onClick={() => onOpenRun(update)}
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded text-sm font-semibold text-primary hover:underline ${focusRing}`}
+                    >
+                      {runLabel}
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                    </Button>
+                    <SdkStatusPill status={update.status} />
+                    <ChangeSummary summary={update.summary} />
+                  </div>
+                  {update.message && <p className="mt-1 wrap-anywhere text-sm">{update.message}</p>}
+                </div>
+                <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground sm:flex-col sm:items-end sm:gap-1">
+                  <ActivityActorCell actor={update.actor} />
+                  <span className="flex flex-wrap items-center gap-2">
+                    <SdkTimestamp value={update.startedAt} />
+                    {update.endedAt && <span className="font-mono tabular-nums">{duration}</span>}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      <SdkPagination
+        label="Activity pagination"
+        jumpLabel="Jump to activity page"
+        noun="runs"
+        totalItems={data.total}
+        page={page}
+        pageCount={pageCount}
+        pageSize={data.pageSize}
+        onPageChange={onPageChange}
+      />
+    </section>
+  );
+}
+
+function ActivityActorCell({ actor }: { actor: ActivityActor | null }) {
+  if (!actor) return <span className="text-muted-foreground">Unknown</span>;
+  const label = lastUpdateActorLabel(actor);
+  const hasDetails = Boolean(actor.principalId || actor.credentialId || actor.accessProfile);
+  if (!hasDetails) return <span className="text-foreground">{label}</span>;
+
+  return (
+    <SdkInfoTooltip
+      label={`Actor details for ${label}`}
+      content={
+        <div className="flex flex-col gap-0.5 font-mono text-[11px]">
+          {actor.principalId && <span>Principal: {actor.principalId}</span>}
+          {actor.credentialId && <span>Credential: {actor.credentialId}</span>}
+          {actor.accessProfile && <span>Access: {actor.accessProfile}</span>}
+        </div>
+      }
+    >
+      <span className="text-foreground">{label}</span>
+    </SdkInfoTooltip>
+  );
+}
+
+function ChangeSummary({ summary }: { summary: UpdateHistoryRow["summary"] }) {
+  const changes = summary?.resourceChanges;
+  if (!changes) return null;
+  const { added, changed, deleted } = calculateChangeSummary(changes);
+  if (added + changed + deleted === 0) {
+    return <span className="text-xs text-muted-foreground">No changes</span>;
+  }
+  return (
+    <span className="flex items-center gap-1 font-mono">
+      {added > 0 && <SdkToneBadge tone="success">+{added}</SdkToneBadge>}
+      {changed > 0 && <SdkToneBadge tone="warning">~{changed}</SdkToneBadge>}
+      {deleted > 0 && <SdkToneBadge tone="destructive">-{deleted}</SdkToneBadge>}
+    </span>
+  );
+}
