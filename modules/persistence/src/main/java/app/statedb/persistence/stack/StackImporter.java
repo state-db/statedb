@@ -30,13 +30,14 @@ public class StackImporter {
     // checkpoint, gets an updateId, then polls that already-completed update. Since there is no
     // cloud work between start and finish, the backend protects the operation with row locks and an
     // active-update guard instead of requiring an update-token lease.
+    // stack_state before stacks, the order lease acquisition and deletion use.
+    StackState state =
+        StackState.find("stackId", stackId).withLock(LockModeType.PESSIMISTIC_WRITE).singleResult();
     Stack stack =
         Stack.<Stack>find("id", stackId).withLock(LockModeType.PESSIMISTIC_WRITE).singleResult();
     if (stack.activeUpdateId != null) {
       throw new StackLockedException(stackId);
     }
-    StackState state =
-        StackState.find("stackId", stackId).withLock(LockModeType.PESSIMISTIC_WRITE).singleResult();
 
     int nextUpdateVersion = StackUpdate.nextAppliedVersionForLockedStack(stackId);
     Instant now = Instant.now();

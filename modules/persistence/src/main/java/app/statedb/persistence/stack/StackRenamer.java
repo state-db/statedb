@@ -33,9 +33,9 @@ import java.util.UUID;
  *       operation with no lease/poll, so the update is inserted already {@code SUCCEEDED}.
  * </ol>
  *
- * <p>Like {@link StackImporter}, this is a lease-less write: it takes a {@code PESSIMISTIC_WRITE}
- * row lock and refuses to run while an update is in progress so it can't race a live {@code up}.
- * Owner cannot change via a rename — the org is fixed by the request path — so only the project is
+ * <p>Like {@link StackImporter}, this is a lease-less write: it takes {@code PESSIMISTIC_WRITE} row
+ * locks and refuses to run while an update is in progress so it can't race a live {@code up}. Owner
+ * cannot change via a rename — the org is fixed by the request path — so only the project is
  * upserted (a rename into a not-yet-existing project succeeds like a first {@code init} would).
  */
 @ApplicationScoped
@@ -72,6 +72,11 @@ public class StackRenamer {
       return null;
     }
 
+    // stack_state before stacks, the order lease acquisition and deletion use.
+    StackState state =
+        StackState.<StackState>find("stackId", ref.stackId())
+            .withLock(LockModeType.PESSIMISTIC_WRITE)
+            .firstResult();
     Stack stack =
         Stack.<Stack>find("id", ref.stackId())
             .withLock(LockModeType.PESSIMISTIC_WRITE)
@@ -106,10 +111,6 @@ public class StackRenamer {
       throw e;
     }
 
-    StackState state =
-        StackState.<StackState>find("stackId", ref.stackId())
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .firstResult();
     Integer installedSnapshotVersion = null;
     if (state != null && (state.baseSnapshotId != null || state.journalSeq != 0)) {
       installedSnapshotVersion = rewriteCheckpoint(state, ref.stackId(), targetName, targetProject);

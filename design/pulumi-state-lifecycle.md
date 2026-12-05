@@ -21,7 +21,9 @@ completion read its journal boundary after every in-flight batch has committed.
 
 Paths that also touch the lease row lock `stack_state` first and `stack_locks`
 second. `JournalAppender` and `StackUpdateCompleter` share that order, so they
-cannot deadlock.
+cannot deadlock. Paths that lock or write the `stacks` row as well take
+`stack_state` before `stacks`: lease acquisition, completion, cancellation,
+deletion, import, and rename.
 
 Engine events take no `stack_state` lock. They carry no ordering invariant
 against state, so event writes and archiving never contend with updates or compaction.
