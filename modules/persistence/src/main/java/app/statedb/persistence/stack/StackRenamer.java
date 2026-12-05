@@ -7,12 +7,12 @@ import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -72,18 +72,12 @@ public class StackRenamer {
       return null;
     }
 
-    // stack_state before stacks, the order lease acquisition and deletion use.
-    StackState state =
-        StackState.<StackState>find("stackId", ref.stackId())
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .firstResult();
-    Stack stack =
-        Stack.<Stack>find("id", ref.stackId())
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .firstResult();
-    if (stack == null) {
+    Optional<StackRowLocks.Locked> locked = StackRowLocks.lockStateThenStack(ref.stackId());
+    if (locked.isEmpty()) {
       return null;
     }
+    StackState state = locked.get().state();
+    Stack stack = locked.get().stack();
     if (stack.activeUpdateId != null
         || StackUpdate.count(
                 "stackId = ?1 and status = ?2", ref.stackId(), StackUpdate.Status.IN_PROGRESS)
@@ -112,7 +106,7 @@ public class StackRenamer {
     }
 
     Integer installedSnapshotVersion = null;
-    if (state != null && (state.baseSnapshotId != null || state.journalSeq != 0)) {
+    if (state.baseSnapshotId != null || state.journalSeq != 0) {
       installedSnapshotVersion = rewriteCheckpoint(state, ref.stackId(), targetName, targetProject);
     }
 
@@ -153,7 +147,6 @@ public class StackRenamer {
       Integer installedSnapshotVersion,
       UUID startedByUserId,
       UUID startedByApiTokenId) {
-    long journalSeq = state == null ? 0L : state.journalSeq;
     Instant now = Instant.now();
 
     StackUpdate update = new StackUpdate();
@@ -161,8 +154,8 @@ public class StackRenamer {
     update.kind = StackUpdate.Kind.RENAME;
     update.status = StackUpdate.Status.SUCCEEDED;
     update.version = StackUpdate.nextAppliedVersionForLockedStack(stack.id);
-    update.startJournalSeq = journalSeq;
-    update.endJournalSeq = journalSeq;
+    update.startJournalSeq = state.journalSeq;
+    update.endJournalSeq = state.journalSeq;
     // Lineage fence for historical export: the rewritten snapshot supersedes the stale-URN
     // journal rows behind it, so versioned assembly of earlier versions must not use it.
     update.baseSnapshotVersion = installedSnapshotVersion;

@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import jakarta.transaction.Transactional;
 import java.util.UUID;
 
@@ -23,11 +22,7 @@ public class StackDeleter {
     // Stack deletion cascades through snapshots and every other state table. Serialize it at the
     // same row used by lease acquisition and compaction, then inspect active_update_id while that
     // lock is held so a new update cannot start between the guard and the workspace delete.
-    StackState state =
-        StackState.<StackState>find("stackId", ref.stackId())
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .firstResult();
-    if (state == null) {
+    if (StackRowLocks.lockState(ref.stackId()).isEmpty()) {
       return;
     }
 
