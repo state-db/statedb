@@ -1,0 +1,513 @@
+---
+/* Architectural boundary diagram: shows what stays on laptops and CI runners
+   (programs, providers, cloud credentials) versus what runs inside your network
+   (2+ stateless statedb replicas behind a load balancer + PostgreSQL). */
+---
+
+<div class="arch" role="region" aria-label="Architecture boundary diagram">
+  <div class="arch-zone arch-zone-caller">
+    <div class="zone-header">
+      <span class="zone-tag">Your laptops &amp; CI runners</span>
+      <span class="zone-sub">Programs and cloud credentials stay here</span>
+    </div>
+
+    <div class="caller-stack">
+      <div class="node node-cli">
+        <div class="node-head">
+          <strong>Unmodified Pulumi CLI</strong>
+          <code>preview · up · refresh · destroy</code>
+        </div>
+        <p>Executes your Pulumi program locally or in GitHub Actions, GitLab CI, Buildkite, or any runner.</p>
+      </div>
+
+      <div class="flow-down" aria-hidden="true">
+        <span class="flow-line"></span>
+        <span class="flow-pill">Provider plugins &amp; cloud APIs (direct)</span>
+        <span class="flow-arrow">&darr;</span>
+      </div>
+
+      <div class="node node-cloud">
+        <div class="node-head">
+          <strong>Your cloud accounts</strong>
+          <code>AWS · GCP · Azure · Kubernetes</code>
+        </div>
+        <p>Cloud credentials, repository keys, and provider API traffic never pass through statedb.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="arch-bridge" aria-hidden="true">
+    <div class="bridge-pipe">
+      <span class="bridge-label">CLI &middot; HTTPS</span>
+      <span class="bridge-path">/pulumi/api/*</span>
+      <span class="bridge-meta">API &amp; lease tokens</span>
+    </div>
+    <div class="bridge-pipe bridge-pipe-secondary">
+      <span class="bridge-label">Browser &middot; HTTPS</span>
+      <span class="bridge-path">/console/* &middot; /api/*</span>
+      <span class="bridge-meta">OIDC session cookie</span>
+    </div>
+  </div>
+
+  <div class="arch-zone arch-zone-network">
+    <div class="zone-header">
+      <span class="zone-tag zone-tag-accent">Your network</span>
+      <span class="zone-sub">Load-balanced replicas + PostgreSQL</span>
+    </div>
+
+    <div class="network-stack">
+      <div class="lb-strip">
+        <span class="lb-title">HTTPS load balancer / ingress</span>
+        <code>routes to any healthy replica on :8080</code>
+      </div>
+
+      <div class="node node-service">
+        <div class="node-head">
+          <strong>statedb</strong>
+          <code>2+ stateless replicas &middot; :8080</code>
+        </div>
+        <ul class="node-specs">
+          <li><span>Pulumi HTTP API</span><code>/pulumi/api/*</code></li>
+          <li><span>Web console &amp; API</span><code>/console/*, /api/*</code></li>
+          <li><span>Authorization</span><code>Cedar policies</code></li>
+          <li><span>Health &amp; Prometheus</span><code>:9000 private</code></li>
+        </ul>
+      </div>
+
+      <div class="network-deps">
+        <div class="node node-pg">
+          <div class="node-head">
+            <strong>PostgreSQL 14+</strong>
+            <code>built with LZ4</code>
+          </div>
+          <p>
+            Update leases, ordered journal batches, compacted snapshots, compressed run events,
+            orgs and users, token hashes, and the Tink keyset.
+          </p>
+        </div>
+
+        <div class="dep-side">
+          <div class="node node-ext">
+            <div class="node-head">
+              <strong>Your OIDC provider</strong>
+            </div>
+            <p>Okta, Entra ID, Keycloak, Google, or any standard OpenID Connect issuer.</p>
+          </div>
+          <div class="node node-ext node-ext-opt">
+            <div class="node-head">
+              <strong>GitHub App</strong>
+              <code>optional</code>
+            </div>
+            <p>Posts completed PR change reports using <code>pull_requests: write</code> only.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .arch {
+    display: grid;
+    grid-template-columns: minmax(0, 0.92fr) auto minmax(0, 1.25fr);
+    gap: 1.15rem;
+    align-items: stretch;
+    margin-top: 2.25rem;
+  }
+
+  .arch-zone {
+    min-width: 0;
+    border-radius: 12px;
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .arch-zone-caller {
+    background: linear-gradient(180deg, #f8fbff 0%, #f1f6fc 100%);
+    border: 1px solid var(--edge);
+  }
+
+  .arch-zone-network {
+    background: var(--deep);
+    border: 1px solid rgba(219, 228, 242, 0.16);
+    color: var(--text-on-ink);
+    box-shadow: 0 20px 50px rgba(8, 22, 37, 0.14);
+  }
+
+  .zone-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--edge);
+  }
+
+  .arch-zone-network .zone-header {
+    border-bottom-color: rgba(219, 228, 242, 0.12);
+  }
+
+  .zone-tag {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink);
+  }
+
+  .zone-tag-accent {
+    color: var(--biolume);
+  }
+
+  .zone-sub {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  .arch-zone-network .zone-sub {
+    color: var(--muted-on-ink);
+  }
+
+  .caller-stack,
+  .network-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .lb-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+    padding: 0.55rem 0.9rem;
+    border-radius: 8px;
+    background: rgba(18, 41, 63, 0.72);
+    border: 1px solid rgba(63, 211, 232, 0.25);
+  }
+
+  .lb-title {
+    font-family: var(--display);
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: #ffffff;
+  }
+
+  .lb-strip code {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--biolume);
+  }
+
+  .node {
+    min-width: 0;
+    border-radius: 9px;
+    padding: 0.95rem 1.05rem;
+  }
+
+  .node-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.3rem 0.75rem;
+    margin-bottom: 0.4rem;
+  }
+
+  .node-head strong {
+    font-family: var(--display);
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .node-head code {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    padding: 0.14rem 0.45rem;
+    border-radius: 4px;
+  }
+
+  .node p {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.52;
+  }
+
+  .node-cli {
+    background: #ffffff;
+    border: 1px solid var(--edge);
+    box-shadow: 0 1px 2px rgba(12, 29, 49, 0.04);
+  }
+
+  .node-cli .node-head code {
+    color: var(--blue);
+    background: rgba(37, 99, 235, 0.08);
+  }
+
+  .node-cli p,
+  .node-cloud p {
+    color: var(--muted);
+  }
+
+  .node-cloud {
+    background: var(--sand);
+    border: 1px solid #e2dac6;
+    margin-top: auto;
+  }
+
+  .node-cloud .node-head code {
+    color: var(--gold);
+    background: rgba(143, 90, 14, 0.1);
+  }
+
+  .flow-down {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+    padding-block: 0.15rem;
+    color: var(--muted);
+  }
+
+  .flow-line {
+    width: 1px;
+    height: 0.75rem;
+    background: #9fb6d3;
+  }
+
+  .flow-pill {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--ink);
+    background: #ffffff;
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    padding: 0.2rem 0.68rem;
+    text-align: center;
+  }
+
+  .flow-arrow {
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    line-height: 1;
+    color: #6d86a8;
+  }
+
+  /* Bridge between caller and network */
+  .arch-bridge {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.85rem;
+    min-width: 9.25rem;
+  }
+
+  .bridge-pipe {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 0.55rem 0.7rem;
+    border-radius: 8px;
+    background: var(--foam);
+    border: 1px solid #bfd0e4;
+  }
+
+  .bridge-pipe::before,
+  .bridge-pipe::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: 1.2rem;
+    height: 1px;
+    background: #8ea8c8;
+  }
+
+  .bridge-pipe::before {
+    left: -1.2rem;
+  }
+
+  .bridge-pipe::after {
+    right: -1.2rem;
+  }
+
+  .bridge-label {
+    font-family: var(--mono);
+    font-size: 0.63rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+
+  .bridge-path {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--ink);
+    margin-block: 0.08rem;
+  }
+
+  .bridge-meta {
+    font-size: 0.71rem;
+    color: var(--muted);
+  }
+
+  .bridge-pipe-secondary .bridge-label {
+    color: var(--lagoon);
+  }
+
+  /* Inside your network */
+  .node-service {
+    background: rgba(23, 48, 74, 0.72);
+    border: 1px solid rgba(107, 166, 255, 0.34);
+  }
+
+  .node-service .node-head strong {
+    color: #ffffff;
+  }
+
+  .node-service .node-head code {
+    color: var(--tide-lit);
+    background: rgba(37, 99, 235, 0.22);
+  }
+
+  .node-specs {
+    list-style: none;
+    margin: 0.6rem 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem 0.85rem;
+  }
+
+  .node-specs li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid rgba(219, 228, 242, 0.09);
+    color: var(--text-on-ink);
+    min-width: 0;
+  }
+
+  .node-specs code {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--muted-on-ink);
+    white-space: nowrap;
+  }
+
+  .network-deps {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 0.85rem;
+    flex: 1;
+  }
+
+  .node-pg {
+    background: rgba(8, 22, 37, 0.85);
+    border: 1px solid rgba(52, 217, 162, 0.32);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .node-pg .node-head strong {
+    color: #ffffff;
+  }
+
+  .node-pg .node-head code {
+    color: var(--kelp-lit);
+    background: rgba(52, 217, 162, 0.14);
+  }
+
+  .node-pg p {
+    color: var(--muted-on-ink);
+  }
+
+  .dep-side {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+
+  .node-ext {
+    background: rgba(18, 41, 63, 0.65);
+    border: 1px solid rgba(219, 228, 242, 0.14);
+    flex: 1;
+  }
+
+  .node-ext .node-head strong {
+    color: #ffffff;
+    font-size: 0.92rem;
+  }
+
+  .node-ext .node-head code {
+    color: var(--muted-on-ink);
+    background: rgba(219, 228, 242, 0.09);
+  }
+
+  .node-ext p {
+    color: var(--muted-on-ink);
+    font-size: 0.8rem;
+  }
+
+  .node-ext p code {
+    font-size: 0.74rem;
+    color: var(--text-on-ink);
+  }
+
+  .node-ext-opt {
+    border-style: dashed;
+  }
+
+  @media (max-width: 64rem) {
+    .arch {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.85rem;
+    }
+
+    .arch-bridge {
+      flex-direction: row;
+      min-width: 0;
+    }
+
+    .bridge-pipe {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .bridge-pipe::before,
+    .bridge-pipe::after {
+      display: none;
+    }
+  }
+
+  @media (max-width: 38rem) {
+    .arch-zone {
+      padding: 1rem;
+    }
+
+    .node-specs,
+    .network-deps {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .arch-bridge {
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+  }
+</style>
