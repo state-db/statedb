@@ -1,7 +1,6 @@
 package app.statedb.persistence.stack;
 
 import app.statedb.persistence.RequestValidationException;
-import app.statedb.persistence.lock.StackLockedException;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -29,12 +28,9 @@ public class StackImporter {
     // checkpoint, gets an updateId, then polls that already-completed update. Since there is no
     // cloud work between start and finish, the backend protects the operation with row locks and an
     // active-update guard instead of requiring an update-token lease.
-    StackRowLocks.Locked locked = StackRowLocks.lockStateThenStack(stackId).orElseThrow();
+    StackRowLocks.Locked locked = StackRowLocks.lockIdle(stackId).orElseThrow();
     StackState state = locked.state();
     Stack stack = locked.stack();
-    if (stack.activeUpdateId != null) {
-      throw new StackLockedException(stackId);
-    }
 
     int nextUpdateVersion = StackUpdate.nextAppliedVersionForLockedStack(stackId);
     Instant now = Instant.now();

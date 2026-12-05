@@ -1,5 +1,7 @@
 package app.statedb.persistence.stack;
 
+import app.statedb.persistence.lock.StackLockedException;
+import app.statedb.persistence.update.StackUpdate;
 import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import java.util.UUID;
@@ -43,5 +45,21 @@ public final class StackRowLocks {
                     Stack.<Stack>find("id", stackId)
                         .withLock(LockModeType.PESSIMISTIC_WRITE)
                         .singleResult()));
+  }
+
+  /**
+   * {@link #lockStateThenStack}, rejecting a stack with an update that is active or started but not
+   * yet leased.
+   */
+  public static Optional<Locked> lockIdle(UUID stackId) {
+    Optional<Locked> locked = lockStateThenStack(stackId);
+    if (locked.isPresent()
+        && (locked.get().stack().activeUpdateId != null
+            || StackUpdate.count(
+                    "stackId = ?1 and status = ?2", stackId, StackUpdate.Status.IN_PROGRESS)
+                > 0)) {
+      throw new StackLockedException(stackId);
+    }
+    return locked;
   }
 }

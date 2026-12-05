@@ -72,18 +72,12 @@ public class StackRenamer {
       return null;
     }
 
-    Optional<StackRowLocks.Locked> locked = StackRowLocks.lockStateThenStack(ref.stackId());
+    Optional<StackRowLocks.Locked> locked = StackRowLocks.lockIdle(ref.stackId());
     if (locked.isEmpty()) {
       return null;
     }
     StackState state = locked.get().state();
     Stack stack = locked.get().stack();
-    if (stack.activeUpdateId != null
-        || StackUpdate.count(
-                "stackId = ?1 and status = ?2", ref.stackId(), StackUpdate.Status.IN_PROGRESS)
-            > 0) {
-      throw new StackLockedException(ref.stackId());
-    }
 
     UUID projectId = projectUpserter.upsert(ref.orgId(), targetProject);
     stack.projectId = projectId;

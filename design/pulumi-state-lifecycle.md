@@ -162,9 +162,9 @@ boundary. Those operations stamp `stack_updates.base_snapshot_version`, and the
 earliest stamp after the requested version fences the lookup: only older
 snapshot versions are candidates.
 
-Import and rename are lease-less server-side operations. Each locks the `stacks`
-and `stack_state` rows, refuses to run while `active_update_id` is set, installs a
-new base snapshot, and records an already-succeeded update of kind `import` or
+Import and rename are lease-less server-side operations. Each locks the
+`stack_state` and `stacks` rows, refuses to run while `active_update_id` is set or
+an update is in progress, installs a new base snapshot, and records an already-succeeded update of kind `import` or
 `rename`. Import accepts a version-3 deployment without feature flags and checks
 the envelope, not full resource-graph integrity. Rename rewrites the URNs and
 `service` secrets-provider state baked into the checkpoint, so decryption and the
