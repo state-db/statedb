@@ -79,6 +79,7 @@
   --success: var(--kelp);
   --warning: var(--gold);
   --info: var(--tide);
+  --replace: #0b7591;
   --border: var(--edge);
   --input: var(--edge);
   /* Fields are the surface you type into. They read as white paper in the
@@ -122,6 +123,7 @@
   --success: var(--kelp-lit);
   --warning: var(--gold-lit);
   --info: var(--tide-lit);
+  --replace: var(--biolume);
   --border: #263a52;
   --input: #34506d;
   --field: #142238;
@@ -159,6 +161,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-info: var(--info);
+  --color-replace: var(--replace);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-field: var(--field);

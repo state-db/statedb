@@ -14,7 +14,7 @@ import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
 import { OrgStacksPage, ProjectStacksPage } from "@/routes/scoped-stacks";
 import { StackDetailPage, type StackTab } from "@/routes/stack-detail";
-import { RunDetailPage, prefetchRun } from "@/routes/run-detail";
+import { RunDetailPage, prefetchRun, validateRunTab, type RunTab } from "@/routes/run-detail";
 import { AdminProvidersPage } from "@/routes/admin-providers";
 import { AdminOrganizationsPage } from "@/routes/admin-orgs";
 import { AdminUsersPage } from "@/routes/admin-users";
@@ -78,16 +78,23 @@ const stackRedirectRoute = createRoute({
   },
 });
 
+function validateRunSearch(search: Record<string, unknown>): { tab?: RunTab } {
+  const tab = validateRunTab(search.tab);
+  return tab ? { tab } : {};
+}
+
 const updateRedirectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$org/$project/$stack/updates/$version",
-  beforeLoad: ({ params }) => {
+  validateSearch: validateRunSearch,
+  beforeLoad: ({ params, search }) => {
     if (!/^\d+$/.test(params.version)) {
       throw notFound();
     }
     throw redirect({
       to: "/console/$org/$project/$stack/updates/$version",
       params,
+      search: search.tab ? { tab: search.tab } : {},
       replace: true,
     });
   },
@@ -96,13 +103,15 @@ const updateRedirectRoute = createRoute({
 const previewRedirectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$org/$project/$stack/previews/$updateId",
-  beforeLoad: ({ params }) => {
+  validateSearch: validateRunSearch,
+  beforeLoad: ({ params, search }) => {
     if (!isUuid(params.updateId)) {
       throw notFound();
     }
     throw redirect({
       to: "/console/$org/$project/$stack/previews/$updateId",
       params,
+      search: search.tab ? { tab: search.tab } : {},
       replace: true,
     });
   },
@@ -189,6 +198,7 @@ function StackDetailRoute() {
 const updateRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "$org/$project/$stack/updates/$version",
+  validateSearch: validateRunSearch,
   beforeLoad: ({ params }) => {
     if (!/^\d+$/.test(params.version)) throw notFound();
   },
@@ -201,12 +211,29 @@ const updateRoute = createRoute({
 
 function UpdateDetailRoute() {
   const { org, project, stack, version } = updateRoute.useParams();
-  return <RunDetailPage org={org} project={project} stack={stack} locator={{ version: Number(version) }} />;
+  const { tab } = updateRoute.useSearch();
+  const navigate = updateRoute.useNavigate();
+  return (
+    <RunDetailPage
+      org={org}
+      project={project}
+      stack={stack}
+      locator={{ version: Number(version) }}
+      tab={tab}
+      onTabChange={(nextTab) =>
+        void navigate({
+          search: { tab: nextTab },
+          replace: true,
+        })
+      }
+    />
+  );
 }
 
 const previewRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "$org/$project/$stack/previews/$updateId",
+  validateSearch: validateRunSearch,
   beforeLoad: ({ params }) => {
     if (!isUuid(params.updateId)) throw notFound();
   },
@@ -219,7 +246,23 @@ const previewRoute = createRoute({
 
 function PreviewDetailRoute() {
   const { org, project, stack, updateId } = previewRoute.useParams();
-  return <RunDetailPage org={org} project={project} stack={stack} locator={{ previewId: updateId }} />;
+  const { tab } = previewRoute.useSearch();
+  const navigate = previewRoute.useNavigate();
+  return (
+    <RunDetailPage
+      org={org}
+      project={project}
+      stack={stack}
+      locator={{ previewId: updateId }}
+      tab={tab}
+      onTabChange={(nextTab) =>
+        void navigate({
+          search: { tab: nextTab },
+          replace: true,
+        })
+      }
+    />
+  );
 }
 
 const accountTokensRoute = createRoute({

@@ -1,0 +1,750 @@
+import type { ToneVariant } from "@/components/sdk/controls";
+import {
+  maskConfig,
+  sanitizeNestedSecrets,
+  SECRET,
+} from "@/components/run/run-values";
+import { lastUpdateActorLabel } from "@/components/stack/stack-model";
+import type {
+  ActivityActor,
+  RunChanges,
+  RunDetail,
+  RunEvent,
+  RunOutputChange,
+  RunPropertyChange,
+  RunResourceChange,
+  UpdateHistoryPage,
+  UpdateHistoryRow,
+} from "@/lib/api";
+import {
+  jsonDiffLines as computeJsonDiffLines,
+  type DiffOptions,
+  type JsonDiffLine,
+} from "@/lib/json-diff";
+import { cn } from "@/lib/utils";
+
+export { maskConfig, SECRET };
+
+export type RunTab = "changes" | "log" | "configuration";
+export type RunLocator = { version: number } | { previewId: string };
+export type OperationFilter =
+  | "all"
+  | "create"
+  | "update"
+  | "delete"
+  | "replace"
+  | "refresh"
+  | "same"
+  | "other";
+
+export type ResourceChange = {
+  sequence: number;
+  urn: string;
+  op: string;
+  type: string;
+  name: string;
+  detail: unknown;
+};
+
+export type ResourceDisplayRow = ResourceChange & {
+  urn: string;
+  parent: string;
+  marker: string;
+  status: string;
+  info: string;
+  done: boolean;
+  failed: boolean;
+  startTimestamp?: number;
+  seconds?: number;
+  diffs: string[];
+};
+
+export interface RunEventFeedState {
+  events: RunEvent[];
+  phase: "loading" | "streaming" | "ready" | "error";
+  error: unknown;
+}
+
+export interface RunAttribution {
+  label: string;
+  actor: ActivityActor | null;
+}
+
+export interface RunSummaryCounts {
+  created: number;
+  updated: number;
+  deleted: number;
+  replaced: number;
+  unchanged: number;
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Event payloads are untyped JSON from the CLI, so a field that is normally a
+// string can arrive as an object or array. Coerce only primitives here.
+export function asText(value: unknown, fallback = ""): string {
+  return typeof value === "string"
+    ? value
+    : typeof value === "number" || typeof value === "boolean"
+      ? String(value)
+      : fallback;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function capitalize(value: string): string {
+  return value.length > 0 ? `${value[0].toUpperCase()}${value.slice(1)}` : value;
+}
+
+export function validateRunTab(value: unknown): RunTab | undefined {
+  return value === "changes" || value === "log" || value === "configuration"
+    ? value
+    : undefined;
+}
+
+export function defaultRunTab(status: string): RunTab {
+  return status === "succeeded" ? "changes" : "log";
+}
+
+export function runTitle(run: Pick<RunDetail, "kind" | "version">): string {
+  return run.version === null ? "Preview" : `${capitalize(run.kind)} v${run.version}`;
+}
+
+export function computeUniqueIdPrefixes(ids: string[], minLength = 8): Map<string, string> {
+  const uniqueIds = Array.from(new Set(ids));
+  const result = new Map<string, string>();
+  for (const id of uniqueIds) {
+    let length = Math.min(minLength, id.length);
+    while (length < id.length) {
+      const candidate = id.slice(0, length);
+      const collides = uniqueIds.some((other) => other !== id && other.startsWith(candidate));
+      if (!collides) break;
+      length += 4;
+    }
+    result.set(id, id.slice(0, Math.min(length, id.length)));
+  }
+  return result;
+}
+
+export function runMenuItemLabel(
+  row: UpdateHistoryRow,
+  previewPrefixes: Map<string, string>,
+): string {
+  if (row.version === null) {
+    return `Open preview (${previewPrefixes.get(row.id) ?? row.id})`;
+  }
+  return `Open ${capitalize(row.kind)} (v${row.version})`;
+}
+
+export function resolveRunAttribution(
+  run: RunDetail,
+  history?: UpdateHistoryPage,
+): RunAttribution {
+  const match = history?.updates.find((item) => item.id === run.id);
+  if (match?.actor) {
+    return {
+      label: lastUpdateActorLabel(match.actor),
+      actor: match.actor,
+    };
+  }
+  const env = isRecord(run.metadata.environment) ? run.metadata.environment : {};
+  const gitAuthor = nonEmptyString(env["git.author"]) ?? nonEmptyString(env["git.author.email"]);
+  if (gitAuthor) {
+    return { label: `Git author · ${gitAuthor}`, actor: null };
+  }
+  const execSource = nonEmptyString(env["exec.agent"]) ?? nonEmptyString(env["exec.kind"]);
+  if (execSource) {
+    return { label: `Execution · ${execSource}`, actor: null };
+  }
+  return { label: "Actor not recorded", actor: null };
+}
+
+export function resolveRunRuntimeInfo(run: RunDetail): {
+  pulumiVersion: string | null;
+  runtime: string | null;
+} {
+  const env = isRecord(run.metadata.environment) ? run.metadata.environment : {};
+  return {
+    pulumiVersion: nonEmptyString(run.pulumiVersion) ?? nonEmptyString(env["pulumi.version"]),
+    runtime:
+      nonEmptyString(run.runtime) ??
+      nonEmptyString(env["runtime.name"]) ??
+      nonEmptyString(env["exec.runtime"]),
+  };
+}
+
+export function formatRunDuration(
+  startedAt: string,
+  endedAt: string | null,
+  now = Date.now(),
+): string {
+  const seconds = Math.max(
+    0,
+    Math.floor(((endedAt ? new Date(endedAt).getTime() : now) - new Date(startedAt).getTime()) / 1000),
+  );
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return minutes ? `${minutes}m ${rest}s` : `${rest}s`;
+}
+
+export function displayRunDuration(
+  run: Pick<RunDetail, "status" | "startedAt" | "endedAt">,
+  now: number,
+): string {
+  if (run.status !== "in-progress" && !run.endedAt) return "—";
+  return formatRunDuration(run.startedAt, run.endedAt, now);
+}
+
+export function formatSeconds(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return minutes > 0 ? `${minutes}m ${rest}s` : `${seconds}s`;
+}
+
+export function changeSummary(run: RunDetail): RunSummaryCounts {
+  const counts = conceptualSummaryCounts(run.summary?.resourceChanges ?? {});
+  return {
+    created: counts.create,
+    updated: counts.update,
+    deleted: counts.delete,
+    replaced: counts.replace,
+    unchanged: counts.same,
+  };
+}
+
+export function resolveRunSummary(run: RunDetail): {
+  counts: RunSummaryCounts;
+  label: string;
+} {
+  if (run.summary?.resourceChanges) {
+    return {
+      counts: changeSummary(run),
+      label: run.changesTruncated ? "Resource totals · partial" : "Resource totals",
+    };
+  }
+  const counts: RunSummaryCounts = {
+    created: 0,
+    updated: 0,
+    deleted: 0,
+    replaced: 0,
+    unchanged: run.changes.unchanged.length,
+  };
+  for (const item of run.changes.changed) {
+    const category = canonicalOperationCategory(item.op);
+    if (category === "create") counts.created += 1;
+    else if (category === "update" || category === "refresh") counts.updated += 1;
+    else if (category === "delete") counts.deleted += 1;
+    else if (category === "replace") counts.replaced += 1;
+  }
+  const baseLabel = run.status === "in-progress" ? "Recorded so far" : "Recorded totals";
+  return {
+    counts,
+    label: run.changesTruncated ? `${baseLabel} · partial` : baseLabel,
+  };
+}
+
+export function canonicalOperationCategory(op: string): Exclude<OperationFilter, "all"> {
+  if (op === "create") return "create";
+  if (op === "update") return "update";
+  if (op === "delete") return "delete";
+  if (
+    op === "replace" ||
+    op === "create-replacement" ||
+    op === "delete-replaced" ||
+    op === "discard-replaced"
+  ) {
+    return "replace";
+  }
+  if (op === "refresh") return "refresh";
+  if (op === "same") return "same";
+  return "other";
+}
+
+export function operationTone(op: string): ToneVariant {
+  const category = canonicalOperationCategory(op);
+  if (category === "create") return "success";
+  if (category === "delete") return "destructive";
+  if (category === "update" || category === "refresh") return "warning";
+  if (category === "replace") return "replace";
+  return "muted";
+}
+
+export function countChangedOutputs(outputs: RunOutputChange[]): number {
+  return outputs.filter((output) => output.kind !== "same").length;
+}
+
+export function formatSequenceToken(
+  prefix: "R" | "E",
+  sequence: number,
+  width: number,
+): string {
+  return `${prefix}${String(Math.max(0, sequence)).padStart(Math.max(4, width), "0")}`;
+}
+
+export function sequenceTokenWidth(sequences: number[]): number {
+  let max = 0;
+  for (const seq of sequences) {
+    if (seq > max) max = seq;
+  }
+  return Math.max(4, String(max).length);
+}
+
+// Strips both real ANSI escape sequences and Pulumi's internal colorization
+// tokens (`<{%fg 3%}>`, `<{%reset%}>`, …) that the CLI embeds in event payloads.
+export function stripAnsi(value: string): string {
+  return value
+    .replace(
+      // eslint-disable-next-line no-control-regex -- ESC/CSI/BEL are the delimiters being stripped
+      /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*)?\u0007)|(?:(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g,
+      "",
+    )
+    .replace(/<\{%.*?%\}>/g, "");
+}
+
+export function isDisplayableDiagnostic(event: RunEvent): boolean {
+  if (event.kind === "error") return true;
+  if (event.kind !== "diagnostic") return false;
+  const body = isRecord(event.payload.diagnosticEvent) ? event.payload.diagnosticEvent : {};
+  return body.ephemeral !== true && event.severity !== "debug";
+}
+
+export function isDisplayableMessage(event: RunEvent): boolean {
+  return event.kind === "stdout" || isDisplayableDiagnostic(event);
+}
+
+export function formatEventLine(
+  event: RunEvent,
+  preview: boolean,
+): { marker: string; text: string } | null {
+  const envelope = event.payload[`${event.kind}Event`];
+  const body = isRecord(envelope) ? envelope : {};
+  if (typeof body.message === "string") {
+    const prefix =
+      event.kind === "diagnostic" && typeof body.prefix === "string" ? body.prefix : "";
+    return {
+      marker: event.kind === "diagnostic" ? "! " : "  ",
+      text: stripAnsi(`${prefix}${body.message}`),
+    };
+  }
+  if (event.kind === "error" && typeof body.error === "string") {
+    return { marker: "!", text: stripAnsi(body.error) };
+  }
+  if (["resourcePre", "resOutputs", "resOpFailed"].includes(event.kind)) {
+    const metadata = isRecord(body.metadata) ? body.metadata : {};
+    const op = asText(metadata.op, "read");
+    const urn = asText(metadata.urn);
+    const parts = urn.split("::");
+    const name = parts[parts.length - 1] || "resource";
+    const type = asText(metadata.type, urnType(urn));
+    if (op === "same" || isReadOperation(op)) return null;
+    const phase = preview
+      ? previewOperation(op)
+      : event.kind === "resourcePre"
+        ? operationVerb(op, false)
+        : event.kind === "resOpFailed"
+          ? `${operationVerb(op, false)} failed`
+          : operationVerb(op, true);
+    return {
+      marker: event.kind === "resOpFailed" ? "!" : operationMarker(op),
+      text: `${type} ${name} ${phase}`,
+    };
+  }
+  if (event.kind === "prelude") return { marker: "›", text: "Preparing update" };
+  if (event.kind === "summary") {
+    const changes = isRecord(body.resourceChanges) ? body.resourceChanges : {};
+    const counts = conceptualSummaryCounts(changes);
+    const pieces = Object.entries(counts)
+      .filter(([, count]) => count > 0)
+      .map(([op, count]) => `${count} ${summaryLabel(op, count, preview)}`);
+    if (!preview && typeof body.durationSeconds === "number") {
+      pieces.push(formatSeconds(body.durationSeconds));
+    }
+    return {
+      marker: "✓ ",
+      text: [preview ? "Preview complete" : "Update complete", ...pieces].join(" · "),
+    };
+  }
+  if (["cancel", "policyLoad"].includes(event.kind)) return null;
+  return { marker: "·", text: friendlyKey(event.kind) };
+}
+
+export function mergeEvents(current: RunEvent[], incoming: RunEvent[]): RunEvent[] {
+  return [
+    ...new Map([...current, ...incoming].map((event) => [event.sequence, event])).values(),
+  ].sort((a, b) => a.sequence - b.sequence);
+}
+
+export function resourceRows(
+  events: RunEvent[],
+  preview: boolean,
+  changes: RunChanges,
+): ResourceDisplayRow[] {
+  const rows = new Map<string, ResourceDisplayRow>();
+  const canonicalChanges = new Map(
+    [...changes.changed, ...changes.unchanged, ...changes.activity].map((change) => [
+      change.urn,
+      change,
+    ]),
+  );
+  const diagnostics = diagnosticCounts(events);
+  for (const event of events) {
+    if (!["resourcePre", "resOutputs", "resOpFailed"].includes(event.kind)) continue;
+    const body = isRecord(event.payload[`${event.kind}Event`])
+      ? (event.payload[`${event.kind}Event`] as Record<string, unknown>)
+      : {};
+    const metadata = isRecord(body.metadata) ? body.metadata : {};
+    const rawOp = asText(metadata.op, "read");
+    const type = asText(metadata.type, "unknown");
+    const urn = asText(metadata.urn);
+    const root = type === "pulumi:pulumi:Stack";
+    if (!root && !diagnostics.has(urn) && (rawOp === "same" || isReadOperation(rawOp))) {
+      continue;
+    }
+    const canonical = canonicalChanges.get(urn);
+    const op = canonical?.op ?? rawOp;
+    const current = rows.get(urn);
+    const done = event.kind !== "resourcePre";
+    const failed = event.kind === "resOpFailed";
+    const state = isRecord(metadata.new)
+      ? metadata.new
+      : isRecord(metadata.old)
+        ? metadata.old
+        : {};
+    const status =
+      root && rawOp === "same"
+        ? done
+          ? "done"
+          : "running"
+        : preview
+          ? previewOperation(op)
+          : failed
+            ? `${operationVerb(op, false)} failed`
+            : operationVerb(op, done);
+    const nameParts = urn.split("::");
+    const rawTimestamp = event.payload.timestamp;
+    const timestamp =
+      typeof rawTimestamp === "number" && Number.isFinite(rawTimestamp)
+        ? rawTimestamp
+        : undefined;
+    const startTimestamp = event.kind === "resourcePre" ? timestamp : current?.startTimestamp;
+    const diffs = canonical?.properties.map((property) => property.path) ?? [];
+    const seconds =
+      done &&
+      startTimestamp !== undefined &&
+      timestamp !== undefined &&
+      timestamp >= startTimestamp
+        ? timestamp - startTimestamp
+        : current?.seconds;
+    rows.set(urn, {
+      sequence: current?.sequence ?? event.sequence,
+      urn,
+      parent: asText(state.parent),
+      op,
+      marker: root && rawOp === "same" ? "  " : operationMarker(op),
+      type,
+      name: nameParts[nameParts.length - 1] || "resource",
+      status,
+      info: diagnosticInfo(diagnostics.get(urn)),
+      done,
+      failed,
+      startTimestamp,
+      seconds,
+      diffs: diffs.length > 0 ? diffs : current?.diffs ?? [],
+      detail: body,
+    });
+  }
+  return [...rows.values()].sort((a, b) => a.sequence - b.sequence);
+}
+
+export function jsonDiffLines(
+  properties: RunPropertyChange[],
+  options?: DiffOptions,
+): JsonDiffLine[] {
+  return computeJsonDiffLines(
+    properties.map((property) => ({
+      path: property.path,
+      oldValue: property.oldPresent ? sanitizeNestedSecrets(property.oldValue) : undefined,
+      newValue: property.newPresent ? sanitizeNestedSecrets(property.newValue) : undefined,
+    })),
+    options,
+  );
+}
+
+export function matchesResourceQuery(change: RunResourceChange, needle: string): boolean {
+  if (!needle) return true;
+  if (
+    change.name.toLowerCase().includes(needle) ||
+    change.type.toLowerCase().includes(needle) ||
+    change.urn.toLowerCase().includes(needle)
+  ) {
+    return true;
+  }
+  return change.properties.some(
+    (property) => !property.internal && property.path.toLowerCase().includes(needle),
+  );
+}
+
+export function changesEmptyState({
+  refresh,
+  live,
+  status,
+  truncated,
+  groups,
+  changedOutputsCount,
+}: {
+  refresh: boolean;
+  live: boolean;
+  status: string;
+  truncated: boolean;
+  groups: RunChanges;
+  changedOutputsCount: number;
+}): { title: string; description: string } {
+  if (live) {
+    return refresh
+      ? {
+          title: "Checking for drift",
+          description:
+            "No state changes found yet. Refresh results will appear here as they arrive.",
+        }
+      : {
+          title: "No changes yet",
+          description:
+            "No state changes have arrived yet. This view updates while the run is in progress.",
+        };
+  }
+  if (
+    refresh &&
+    status === "succeeded" &&
+    !truncated &&
+    changedOutputsCount === 0 &&
+    groups.activity.length === 0 &&
+    groups.unchanged.length > 0
+  ) {
+    return {
+      title: "No drift detected",
+      description: `Pulumi checked ${resourceCount(groups.unchanged.length)} and found no state changes.`,
+    };
+  }
+  if (truncated || status !== "succeeded") {
+    const reason = truncated
+      ? "The event stream was truncated before all changes could be derived."
+      : `The run ended with status ${status} before recording resource state changes.`;
+    return {
+      title: "No state changes recorded",
+      description: reason,
+    };
+  }
+  if (groups.activity.length > 0 || groups.unchanged.length > 0) {
+    return {
+      title: "No state changes",
+      description: `${resourceCount(groups.activity.length + groups.unchanged.length)} were checked without a displayable state change.`,
+    };
+  }
+  return {
+    title: "No resource changes recorded",
+    description: "This run did not record any resource changes.",
+  };
+}
+
+export function formatChangeCounts(groups: RunChanges, live: boolean): string {
+  const changes = `${groups.changed.length} ${groups.changed.length === 1 ? "state change" : "state changes"}${live ? " so far" : ""}`;
+  const parts = [changes, `${groups.unchanged.length} unchanged`];
+  if (groups.activity.length > 0) {
+    parts.push(
+      `${groups.activity.length} refresh ${groups.activity.length === 1 ? "visit" : "visits"}`,
+    );
+  }
+  return parts.join(" · ");
+}
+
+export function propertyDetailLabel(propertyCount: number, hiddenInternal: number): string {
+  if (propertyCount > 0) {
+    return `${propertyCount} ${propertyCount === 1 ? "property" : "properties"}`;
+  }
+  if (hiddenInternal > 0) {
+    return `${hiddenInternal} internal ${hiddenInternal === 1 ? "property" : "properties"} hidden`;
+  }
+  return "No property-level diff";
+}
+
+export function diagnosticClass(event: RunEvent): string {
+  return cn(
+    event.severity === "error" && "text-coral-lit",
+    event.severity === "warning" && "text-gold-lit",
+  );
+}
+
+export function diagnosticUrn(event: RunEvent): string {
+  if (event.kind === "stdout") return "";
+  const body = isRecord(event.payload.diagnosticEvent) ? event.payload.diagnosticEvent : {};
+  return asText(body.urn);
+}
+
+export function resourceDepth(row: ResourceDisplayRow, rows: ResourceDisplayRow[]): number {
+  const byUrn = new Map(rows.map((candidate) => [candidate.urn, candidate]));
+  let parent = row.parent;
+  let depth = 0;
+  while (parent && byUrn.has(parent) && depth < 8) {
+    depth += 1;
+    parent = byUrn.get(parent)?.parent ?? "";
+  }
+  return depth;
+}
+
+export function formatDiffKeys(diffs: string[]): string {
+  const shown = diffs.slice(0, 4);
+  const more = diffs.length - shown.length;
+  return more > 0 ? `${shown.join(", ")}, +${more} more` : shown.join(", ");
+}
+
+export function markerClass(marker: string): string {
+  return cn(
+    marker.startsWith("+") && "text-kelp-lit",
+    marker.startsWith("~") && "text-gold-lit",
+    marker.startsWith("-") && "text-coral-lit",
+    marker.startsWith("!") && "text-coral-lit",
+    marker.startsWith("✓") && "text-kelp-lit",
+    marker.trim() === "" && "text-haze-lit",
+  );
+}
+
+export function pickEntries(
+  values: Record<string, unknown>,
+  keys: string[],
+): Record<string, unknown> {
+  return Object.fromEntries(keys.filter((key) => key in values).map((key) => [key, values[key]]));
+}
+
+export function friendlyKey(value: string): string {
+  return value
+    .replace(/^pulumi\./, "")
+    .replace(/[._-]/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function resourceCount(count: number): string {
+  return `${count} ${count === 1 ? "resource" : "resources"}`;
+}
+
+function urnType(urn: string): string {
+  const parts = urn.split("::");
+  const types = parts[parts.length - 2]?.split("$") ?? [];
+  return types[types.length - 1] ?? "unknown";
+}
+
+function operationMarker(op: string): string {
+  const markers: Record<string, string> = {
+    same: "  ",
+    create: "+ ",
+    delete: "- ",
+    update: "~ ",
+    replace: "+-",
+    "create-replacement": "++",
+    "delete-replaced": "--",
+    read: "> ",
+    "read-replacement": ">>",
+    refresh: "~ ",
+    "read-discard": "< ",
+    "discard-replaced": "<<",
+    import: "= ",
+    "import-replacement": "=>",
+  };
+  return markers[op] ?? "› ";
+}
+
+function operationVerb(op: string, complete: boolean): string {
+  const verbs: Record<string, [string, string]> = {
+    create: ["creating", "created"],
+    "create-replacement": ["creating replacement", "replacement created"],
+    update: ["updating", "updated"],
+    delete: ["deleting", "deleted"],
+    "delete-replaced": ["deleting replaced resource", "replaced resource deleted"],
+    replace: ["replacing", "replaced"],
+    read: ["reading", "read"],
+    refresh: ["refreshing", "refreshed"],
+    import: ["importing", "imported"],
+    same: ["unchanged", "unchanged"],
+  };
+  return (verbs[op] ?? [op, op])[complete ? 1 : 0];
+}
+
+function previewOperation(op: string): string {
+  const operations: Record<string, string> = {
+    create: "create",
+    update: "update",
+    delete: "delete",
+    replace: "replace",
+    "create-replacement": "replace",
+    "delete-replaced": "replace",
+    read: "read",
+    refresh: "refresh",
+    import: "import",
+  };
+  return operations[op] ?? op.split("-").join(" ");
+}
+
+function summaryLabel(op: string, count: number, preview: boolean): string {
+  const labels: Record<string, string> = {
+    create: "created",
+    update: "updated",
+    delete: "deleted",
+    same: "unchanged",
+    replace: "replaced",
+  };
+  if (preview && op !== "same") return `to ${previewOperation(op)}`;
+  const label = labels[op] ?? op.split("-").join(" ");
+  return count === 1 && label.endsWith("s") ? label.slice(0, -1) : label;
+}
+
+function conceptualSummaryCounts(changes: Record<string, unknown>) {
+  const replacementSubsteps = Math.max(
+    Number(changes["create-replacement"] ?? 0),
+    Number(changes["delete-replaced"] ?? 0),
+    Number(changes["discard-replaced"] ?? 0),
+  );
+  return {
+    create: Number(changes.create ?? 0),
+    update: Number(changes.update ?? 0),
+    delete: Number(changes.delete ?? 0),
+    replace: Number(changes.replace ?? replacementSubsteps),
+    same: Number(changes.same ?? 0),
+  };
+}
+
+function isReadOperation(op: string): boolean {
+  return op === "read" || op.includes("read-");
+}
+
+function diagnosticCounts(events: RunEvent[]) {
+  const counts = new Map<string, { errors: number; warnings: number; messages: number }>();
+  for (const event of events) {
+    if (!isDisplayableDiagnostic(event) || event.kind !== "diagnostic") continue;
+    const body = isRecord(event.payload.diagnosticEvent) ? event.payload.diagnosticEvent : {};
+    const urn = asText(body.urn);
+    const count = counts.get(urn) ?? { errors: 0, warnings: 0, messages: 0 };
+    if (event.severity === "error") count.errors += 1;
+    else if (event.severity === "warning") count.warnings += 1;
+    else count.messages += 1;
+    counts.set(urn, count);
+  }
+  return counts;
+}
+
+function diagnosticInfo(count?: { errors: number; warnings: number; messages: number }): string {
+  if (!count) return "";
+  return [
+    [count.errors, "error"],
+    [count.warnings, "warning"],
+    [count.messages, "message"],
+  ]
+    .filter(([value]) => Number(value) > 0)
+    .map(([value, label]) => `${value} ${label}${value === 1 ? "" : "s"}`)
+    .join(", ");
+}

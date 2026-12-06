@@ -103,3 +103,9 @@ export const sdkDrawerBackdropClass =
 
 export const sdkDrawerContentRightClass =
   "flex h-dvh w-[min(46rem,94vw)] flex-col border-l border-border bg-card text-card-foreground shadow-2xl outline-none";
+
+export const sdkCheckboxClass = cn(
+  "inline-flex size-4 shrink-0 items-center justify-center rounded border border-input bg-field text-primary-foreground shadow-2xs transition-colors cursor-pointer",
+  "hover:border-primary/70 data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:opacity-50",
+  focusRing,
+);

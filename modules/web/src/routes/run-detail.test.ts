@@ -1,9 +1,15 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  classifyPropertyChange,
+  countPropertyInternalDiffs,
+  stripInternalKeys,
+} from "@/components/run/change-diff";
+import {
   changeSummary,
   formatEventLine,
   formatRunDuration,
+  jsonDiffLines,
   maskConfig,
   resourceRows,
   stripAnsi,
@@ -144,5 +150,130 @@ describe("run detail presentation", () => {
       },
     } as never;
     expect(changeSummary(decomposed)).toMatchObject({ created: 1, replaced: 1 });
+  });
+
+  test("preserves non-secret sibling diffs inside partially secret containers while redacting secret wrappers", () => {
+    const lines = jsonDiffLines([
+      {
+        path: "keepers",
+        kind: "update",
+        internal: false,
+        secret: true,
+        oldPresent: true,
+        oldValue: {
+          policy: '{"Effect":"Deny"}',
+          credentials: { secure: "v1:never-show-old" },
+        },
+        newPresent: true,
+        newValue: {
+          policy: '{"Effect":"Allow"}',
+          credentials: { secure: "v1:never-show-new" },
+        },
+      },
+    ]);
+    const text = lines.map((line) => line.text).join("\n");
+    expect(text).toContain("policy: (json) {");
+    expect(text).toContain('Effect: "Deny" → "Allow"');
+    expect(text).not.toContain("never-show-old");
+    expect(text).not.toContain("never-show-new");
+  });
+
+  test("classifies replacement causes only on replace ops, strips nested internal keys, and formats string-to-JSON swaps", () => {
+    const replaceProp = {
+      path: "labels[0].value",
+      kind: "update-replace",
+      internal: false,
+      secret: false,
+      oldPresent: true,
+      oldValue: "prod",
+      newPresent: true,
+      newValue: "staging",
+    };
+
+    expect(
+      classifyPropertyChange(replaceProp, { op: "replace", showInternal: false }),
+    ).toMatchObject({
+      kind: "inline",
+      action: "update",
+      oldText: '"prod"',
+      newText: '"staging"',
+      forcesReplacement: true,
+    });
+
+    expect(
+      classifyPropertyChange(replaceProp, { op: "update", showInternal: false }),
+    ).toMatchObject({
+      kind: "inline",
+      forcesReplacement: false,
+    });
+
+    const nestedInternal = {
+      path: "labels[1]",
+      kind: "update",
+      internal: false,
+      secret: false,
+      oldPresent: true,
+      oldValue: { label: "policy", value: '{"Effect":"Allow"}' },
+      newPresent: true,
+      newValue: { label: "hotfix", value: "manual-override", __defaults: [] },
+    };
+    expect(stripInternalKeys(nestedInternal.newValue)).toEqual({
+      value: { label: "hotfix", value: "manual-override" },
+      dropped: 1,
+    });
+    expect(countPropertyInternalDiffs(nestedInternal)).toBe(1);
+
+    const hiddenView = classifyPropertyChange(nestedInternal, {
+      op: "update",
+      showInternal: false,
+    });
+    expect(hiddenView.kind).toBe("lines");
+    if (hiddenView.kind === "lines") {
+      expect(hiddenView.lines.map((l) => l.text).join("\n")).not.toContain("__defaults");
+    }
+
+    const shownView = classifyPropertyChange(nestedInternal, {
+      op: "update",
+      showInternal: true,
+    });
+    expect(shownView.kind).toBe("lines");
+    if (shownView.kind === "lines") {
+      expect(shownView.lines.map((l) => l.text).join("\n")).toContain("__defaults");
+    }
+
+    const swapView = classifyPropertyChange(
+      {
+        path: "labels[2].value",
+        kind: "update",
+        internal: false,
+        secret: false,
+        oldPresent: true,
+        oldValue: "core",
+        newPresent: true,
+        newValue: '{"Version":"2012-10-17"}',
+      },
+      { op: "update", showInternal: false },
+    );
+    expect(swapView.kind).toBe("lines");
+    if (swapView.kind === "lines") {
+      expect(swapView.hint).toBe("text → JSON");
+      expect(swapView.lines[0]).toMatchObject({ sign: "-", text: '"core"' });
+      expect(swapView.lines.some((l) => l.sign === "+" && l.text.includes('"Version"'))).toBe(true);
+    }
+
+    const formattingView = classifyPropertyChange(
+      {
+        path: "policy",
+        kind: "update",
+        internal: false,
+        secret: false,
+        oldPresent: true,
+        oldValue: '{"a":1,"b":2}',
+        newPresent: true,
+        newValue: '{\n  "b": 2,\n  "a": 1\n}',
+      },
+      { op: "update", showInternal: false },
+    );
+    expect(formattingView).toMatchObject({ kind: "formatting", hint: "JSON document" });
   });
 });

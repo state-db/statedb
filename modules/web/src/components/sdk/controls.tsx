@@ -2,6 +2,8 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { Button } from "@ui-sdk/react/button";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import {
   Pagination,
@@ -42,6 +44,7 @@ import { toast } from "sonner";
 import {
   focusRing,
   sdkButtonClass,
+  sdkCheckboxClass,
   sdkInputClass,
   sdkInputGroupClass,
   sdkSegmentedClass,
@@ -405,6 +408,7 @@ export type ToneVariant =
   | "success"
   | "warning"
   | "destructive"
+  | "replace"
   | "info"
   | "primary"
   | "secondary"
@@ -415,6 +419,7 @@ const toneStyles: Record<ToneVariant, string> = {
   success: "border-success/30 bg-success/12 text-success",
   warning: "border-warning/35 bg-warning/12 text-warning",
   destructive: "border-destructive/35 bg-destructive/12 text-destructive",
+  replace: "border-replace/30 bg-replace/12 text-replace",
   info: "border-info/30 bg-info/12 text-info",
   primary: "border-primary/30 bg-primary/12 text-primary",
   secondary: "border-border/80 bg-secondary text-secondary-foreground",
@@ -473,4 +478,72 @@ export function SdkStatusPill({ status }: { status: string }) {
     return <SdkToneBadge tone="muted">cancelled</SdkToneBadge>;
   }
   return <SdkToneBadge tone="outline">{status}</SdkToneBadge>;
+}
+
+export function SdkCheckbox({
+  label,
+  checked,
+  onCheckedChange,
+  count,
+  disabled,
+  className,
+}: {
+  label: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  count?: number;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <Field className={cn("inline-flex flex-row items-center gap-2", className)}>
+      <Checkbox
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={(next) => onCheckedChange(next === true)}
+        className={sdkCheckboxClass}
+      >
+        <CheckboxIndicator className="flex items-center justify-center">
+          <Check className="size-3" strokeWidth={2.5} aria-hidden="true" />
+        </CheckboxIndicator>
+      </Checkbox>
+      <FieldLabel className="cursor-pointer select-none text-xs font-medium text-foreground">
+        {label}
+      </FieldLabel>
+      {count !== undefined && (
+        <span
+          aria-hidden="true"
+          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums text-muted-foreground"
+        >
+          {count.toLocaleString()}
+        </span>
+      )}
+    </Field>
+  );
+}
+
+export function SdkLoadError({
+  title,
+  error,
+  onRetry,
+  retryLabel = "Retry",
+}: {
+  title: string;
+  error: unknown;
+  onRetry: () => void;
+  retryLabel?: string;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-card p-4">
+      <div role="alert">
+        <p className="text-sm font-semibold text-destructive">{title}</p>
+        {error instanceof Error && (
+          <p className="mt-1 text-sm text-muted-foreground">{error.message}</p>
+        )}
+      </div>
+      <Button onClick={onRetry} className={sdkButtonClass("outline")}>
+        {retryLabel}
+      </Button>
+    </div>
+  );
 }
