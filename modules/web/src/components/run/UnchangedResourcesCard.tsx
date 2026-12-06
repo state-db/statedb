@@ -24,6 +24,7 @@ export function UnchangedResourcesCard({
   onOpenChange,
   page,
   onPageChange,
+  spaced,
 }: {
   unchanged: RunResourceChange[];
   activity: RunResourceChange[];
@@ -32,6 +33,7 @@ export function UnchangedResourcesCard({
   onOpenChange: (open: boolean) => void;
   page: number;
   onPageChange: (page: number) => void;
+  spaced: boolean;
 }) {
   const allItems = useMemo<BackgroundItem[]>(() => {
     const items: BackgroundItem[] = [
@@ -68,93 +70,80 @@ export function UnchangedResourcesCard({
     <Collapsible
       open={open}
       onOpenChange={onOpenChange}
-      className="overflow-hidden rounded-xl border bg-card"
+      className={cn("col-span-6 grid grid-cols-subgrid", spaced && "mt-3")}
     >
       <CollapsibleTrigger
         aria-label={open ? "Hide unchanged resources" : "Show unchanged resources"}
         className={cn(
-          "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-accent/40 data-open:[&_[data-chevron]]:rotate-90",
+          "col-span-6 grid cursor-pointer grid-cols-subgrid rounded-sm text-left hover:bg-shelf/50 data-open:[&_[data-chevron]]:rotate-90",
           focusRing,
         )}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <ChevronRight
-            data-chevron=""
-            className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150"
-            aria-hidden="true"
-          />
-          <span className="truncate text-sm font-medium text-foreground">
-            {needle ? (
-              <>
-                {filtered.length.toLocaleString()} of {allItems.length.toLocaleString()}{" "}
-                {unchanged.length > 0 ? "unchanged" : "refreshed without changes"}
-              </>
-            ) : unchanged.length > 0 ? (
-              <>
-                {unchanged.length.toLocaleString()} unchanged
-                {activity.length > 0 && (
-                  <span className="font-normal text-muted-foreground">
-                    {" "}
-                    · {activity.length.toLocaleString()} refreshed without changes
-                  </span>
-                )}
-              </>
-            ) : (
-              <>{activity.length.toLocaleString()} refreshed without changes</>
-            )}
-          </span>
-        </div>
-
-        <span className="shrink-0 text-xs text-muted-foreground">{open ? "Hide" : "Show"}</span>
-      </CollapsibleTrigger>
-
-      <CollapsiblePanel>
-        <div className="border-t">
-          {filtered.length === 0 ? (
-            <p className="px-4 py-3 text-xs text-muted-foreground">
-              No unchanged resources match.
-            </p>
-          ) : (
+        <ChevronRight
+          data-chevron=""
+          aria-hidden="true"
+          className="mt-[3px] size-3.5 text-haze-lit transition-transform duration-150"
+        />
+        <span />
+        <span className="col-span-4 text-haze-lit">
+          {needle ? (
             <>
-              <ul className="divide-y divide-border/70">
-                {pageItems.map((item) => (
-                  <li
-                    key={`${item.kind}-${item.change.sequence}-${item.change.urn}`}
-                    className="flex items-center justify-between gap-3 px-4 py-2"
-                  >
-                    <div className="min-w-0">
-                      <span className="block truncate text-sm font-medium text-foreground">
-                        {item.change.name}
-                      </span>
-                      <span
-                        className="block truncate font-mono text-xs text-muted-foreground"
-                        title={item.change.urn}
-                      >
-                        {item.change.type}
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-xs text-muted-foreground">{item.kind}</span>
-                  </li>
-                ))}
-              </ul>
-
-              {pageCount > 1 && (
-                <div className="border-t px-4 py-2">
-                  <SdkPagination
-                    label="Unchanged resources pagination"
-                    jumpLabel="Jump to unchanged resources page"
-                    noun="resources"
-                    totalItems={filtered.length}
-                    page={safePage}
-                    pageCount={pageCount}
-                    pageSize={UNCHANGED_PAGE_SIZE}
-                    onPageChange={onPageChange}
-                  />
-                </div>
+              {filtered.length.toLocaleString()} of {allItems.length.toLocaleString()}{" "}
+              {unchanged.length > 0 ? "unchanged" : "refreshed without changes"}
+            </>
+          ) : unchanged.length > 0 ? (
+            <>
+              {unchanged.length.toLocaleString()} unchanged
+              {activity.length > 0 && (
+                <span className="text-haze">
+                  {" "}
+                  · {activity.length.toLocaleString()} refreshed without changes
+                </span>
               )}
             </>
+          ) : (
+            <>{activity.length.toLocaleString()} refreshed without changes</>
           )}
-        </div>
+        </span>
+      </CollapsibleTrigger>
+
+      <CollapsiblePanel className="col-span-6 grid grid-cols-subgrid">
+        {filtered.length === 0 ? (
+          <div className="col-span-5 col-start-2 text-haze-lit">
+            {"    No unchanged resources match."}
+          </div>
+        ) : (
+          <>
+            {pageItems.map((item) => (
+              <div
+                key={`${item.kind}-${item.change.sequence}-${item.change.urn}`}
+                className="col-span-6 grid grid-cols-subgrid"
+              >
+                <span />
+                <span />
+                <span title={item.change.urn}>{item.change.type}</span>
+                <span>{item.change.name}</span>
+                <span className="text-haze-lit">{item.kind}</span>
+                <span />
+              </div>
+            ))}
+
+            {pageCount > 1 && (
+              <div className="col-span-5 col-start-2 py-2 font-sans whitespace-normal">
+                <SdkPagination
+                  label="Unchanged resources pagination"
+                  jumpLabel="Jump to unchanged resources page"
+                  noun="resources"
+                  totalItems={filtered.length}
+                  page={safePage}
+                  pageCount={pageCount}
+                  pageSize={UNCHANGED_PAGE_SIZE}
+                  onPageChange={onPageChange}
+                />
+              </div>
+            )}
+          </>
+        )}
       </CollapsiblePanel>
     </Collapsible>
   );

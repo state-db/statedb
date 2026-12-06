@@ -25,6 +25,15 @@ const RAW_PREFIX: Record<string, string> = {
   "import-replacement": "=>",
 };
 
+export const OP_TONE_CLASS: Record<OpTone, string> = {
+  create: "text-kelp-lit",
+  update: "text-gold-lit",
+  delete: "text-coral-lit",
+  replace: "text-biolume",
+  read: "text-(--tide-lit)",
+  same: "text-mist",
+};
+
 export function opPrefix(op: string): string {
   return RAW_PREFIX[op] ?? "  ";
 }

@@ -13,13 +13,13 @@ import {
 import {
   cliValue,
   infoCounts,
+  OP_TONE_CLASS,
   opPrefix,
   opTone,
   shortDiff,
   stepStatus,
   summaryBlock,
   treeOrder,
-  type OpTone,
 } from "@/components/run/run-log-format";
 import {
   asText,
@@ -55,14 +55,6 @@ export function createInitialLogState(live: boolean): RunLogViewState {
   };
 }
 
-const toneClass: Record<OpTone, string> = {
-  create: "text-kelp-lit",
-  update: "text-gold-lit",
-  delete: "text-coral-lit",
-  replace: "text-biolume",
-  read: "text-(--tide-lit)",
-  same: "text-mist",
-};
 
 type Severity = "error" | "warning" | "info";
 
@@ -427,7 +419,7 @@ function TraceRow({
   expanded: boolean;
   onExpandedChange: (open: boolean) => void;
 }) {
-  const tone = toneClass[opTone(row.op)];
+  const tone = OP_TONE_CLASS[opTone(row.op)];
   const interrupted = status.endsWith("(interrupted)");
   return (
     <Collapsible
@@ -490,7 +482,7 @@ function TraceDetail({ row }: { row: ResourceDisplayRow }) {
   const provider = asText(metadata.provider) || asText(state.provider);
   return (
     <div className="pb-1 text-haze-lit">
-      <div className={toneClass[opTone(row.op)]}>
+      <div className={OP_TONE_CLASS[opTone(row.op)]}>
         {`${opPrefix(row.op)}${row.type}: (${row.op})`}
       </div>
       {id && <div>{`    [id=${id}]`}</div>}
@@ -577,7 +569,7 @@ function SummaryLines({
           <div key={line.text} className={cn(line.tone === "error" && "text-coral-lit")}>
             {"    "}
             {line.op ? (
-              <span className={toneClass[opTone(line.op)]}>
+              <span className={OP_TONE_CLASS[opTone(line.op)]}>
                 {line.prefix}
                 {line.text}
               </span>

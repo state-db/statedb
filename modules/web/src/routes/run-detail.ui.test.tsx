@@ -774,7 +774,7 @@ describe("Run detail workspace", () => {
     expect(screen.getByText("No state changes recorded")).toBeTruthy();
     expect(screen.queryByText("No drift detected")).toBeNull();
 
-    // Output-only run still renders Stack outputs
+    // Output-only run still renders the outputs block
     cleanup();
     const outputOnly = makeRun({
       changes: {
@@ -794,11 +794,12 @@ describe("Run detail workspace", () => {
       },
     });
     await renderRun({ run: outputOnly, initialTab: "changes" });
-    expect(screen.getByRole("heading", { name: "Stack outputs" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Stack outputs" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Outputs:" })).toBeTruthy();
     expect(screen.getByText("added")).toBeTruthy();
     expect(screen.getByText("null")).toBeTruthy();
 
-    // >25 changed resources paginate at 25, >10 creates collapse by default, and >50 unchanged paginate at 50
+    // >25 changed resources paginate at 25, small diffs start open, and >50 unchanged paginate at 50
     cleanup();
     const manyChanges = Array.from({ length: 30 }, (_, i) => ({
       sequence: i + 1,
@@ -836,7 +837,7 @@ describe("Run detail workspace", () => {
     const firstCreateTrigger = screen.getByRole("button", {
       name: "Toggle bucket-1 (aws:s3/bucket:Bucket) changes",
     });
-    expect(firstCreateTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(firstCreateTrigger.getAttribute("aria-expanded")).toBe("true");
     expect(
       screen.queryByRole("button", { name: "Toggle bucket-30 (aws:s3/bucket:Bucket) changes" }),
     ).toBeNull();
@@ -892,6 +893,12 @@ describe("Run detail workspace", () => {
     await renderRun({ run, initialTab: "changes" });
 
     assertEveryControlNamed();
+    // A diff longer than the small-diff limit starts collapsed
+    const toggleLabel = "Toggle assets (aws:s3/bucketPolicy:BucketPolicy) changes";
+    const toggle = screen.getByRole("button", { name: toggleLabel });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const openResource = await agentAct([{ ref: toggleLabel, action: "press" }]);
+    expect(openResource.ok, openResource.error?.message).toBe(true);
     expect(screen.getByText("text → JSON")).toBeTruthy();
     expect(screen.queryByText(/"Stmt10"/)).toBeNull();
     const showAllBtn = screen.getByRole("button", { name: /Show all \d+ lines/ });

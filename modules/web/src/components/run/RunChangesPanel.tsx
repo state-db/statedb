@@ -11,7 +11,7 @@ import { useMemo } from "react";
 
 import { EmptyState } from "@/components/console/EmptyState";
 import { countPropertyInternalDiffs } from "@/components/run/change-diff";
-import { ResourceChangeCard } from "@/components/run/ResourceChangeCard";
+import { classifyChange, ResourceChangeCard } from "@/components/run/ResourceChangeCard";
 import {
   sortChangedResources,
   type ResourceEventStatus,
@@ -34,7 +34,8 @@ import { sdkButtonClass } from "@/components/sdk/styles";
 import type { RunChanges, RunResourceChange } from "@/lib/api";
 
 const PAGE_SIZE = 25;
-const AUTO_EXPAND_CREATES_MAX = 10;
+// Resources whose rendered diff fits in this many lines start open.
+const SMALL_DIFF_LINES = 40;
 
 export type ChangeOperationTab = "all" | "replace" | "delete" | "update" | "create";
 
@@ -169,6 +170,11 @@ export function RunChangesPanel({
     [filteredChanged, safePage],
   );
 
+  const classifiedPage = useMemo(
+    () => new Map(pageItems.map((change) => [change.urn, classifyChange(change, state.showInternal)])),
+    [pageItems, state.showInternal],
+  );
+
   const internalCount = useMemo(
     () =>
       filteredChanged.reduce(
@@ -191,11 +197,7 @@ export function RunChangesPanel({
     if (state.expandMode === "none") return false;
     const ev = eventStatuses.get(change.urn);
     if (ev?.failed || ev?.inFlight) return true;
-    const cat = canonicalOperationCategory(change.op);
-    if (cat === "replace" || cat === "update" || cat === "refresh") return true;
-    if (cat === "delete") return change.properties.length === 0;
-    if (cat === "create") return categoryCounts.create <= AUTO_EXPAND_CREATES_MAX;
-    return true;
+    return (classifiedPage.get(change.urn)?.lineCount ?? 0) <= SMALL_DIFF_LINES;
   }
 
   const allPageOpen = pageItems.length > 0 && pageItems.every(isCardOpen);
@@ -347,66 +349,83 @@ export function RunChangesPanel({
           }
         />
       ) : (
-        <>
-          <div className="flex flex-col gap-3">
-            {pageItems.map((change) => (
-              <ResourceChangeCard
-                key={`${change.sequence}-${change.urn}`}
-                change={change}
-                eventStatus={eventStatuses.get(change.urn)}
-                open={isCardOpen(change)}
-                onOpenChange={(nextOpen) =>
-                  onStateChange((current) => ({
-                    ...current,
-                    expanded: { ...current.expanded, [change.urn]: nextOpen },
-                  }))
-                }
-                showInternal={state.showInternal}
-                onShowInternal={() =>
-                  onStateChange((current) => ({ ...current, showInternal: true }))
-                }
-                refresh={refresh}
-                preview={preview}
-              />
-            ))}
-          </div>
-
-          {pageCount > 1 && (
-            <SdkPagination
-              label="Changed resources pagination"
-              jumpLabel="Jump to changed resources page"
-              noun="changed resources"
-              totalItems={filteredChanged.length}
-              page={safePage}
-              pageCount={pageCount}
-              pageSize={PAGE_SIZE}
-              onPageChange={(page) =>
-                onStateChange((current) => ({ ...current, page }))
-              }
-            />
-          )}
-        </>
+        null
       )}
 
-      {showOutputs && <RunOutputsCard outputs={changedOutputs} live={live} />}
+      {filteredChanged.length > 0 || hasUnchanged || showOutputs ? (
+        <div className="overflow-hidden rounded-xl border border-shelf bg-abyss text-mist">
+          <div className="scroll-thin overflow-x-auto">
+            <div className="w-max min-w-full p-4 font-mono text-xs leading-5 whitespace-pre">
+              {(filteredChanged.length > 0 || hasUnchanged) && (
+                <div className="grid grid-cols-[1rem_2ch_max-content_max-content_max-content_minmax(0,1fr)] gap-x-[2ch]">
+                  {pageItems.map((change) => (
+                      <ResourceChangeCard
+                        key={`${change.sequence}-${change.urn}`}
+                        change={change}
+                        classified={
+                          classifiedPage.get(change.urn) ?? classifyChange(change, state.showInternal)
+                        }
+                        eventStatus={eventStatuses.get(change.urn)}
+                        open={isCardOpen(change)}
+                        onOpenChange={(nextOpen) =>
+                          onStateChange((current) => ({
+                            ...current,
+                            expanded: { ...current.expanded, [change.urn]: nextOpen },
+                          }))
+                        }
+                        onShowInternal={() =>
+                          onStateChange((current) => ({ ...current, showInternal: true }))
+                        }
+                        refresh={refresh}
+                        preview={preview}
+                      />
+                    ))}
 
-      {hasUnchanged && (
-        <UnchangedResourcesCard
-          unchanged={changes.unchanged}
-          activity={changes.activity}
-          query={state.query}
-          open={state.unchangedOpen}
-          onOpenChange={(open) =>
-            onStateChange((current) => ({
-              ...current,
-              unchangedOpen: open,
-              unchangedPage: 1,
-            }))
-          }
-          page={state.unchangedPage}
-          onPageChange={(unchangedPage) =>
-            onStateChange((current) => ({ ...current, unchangedPage }))
-          }
+                  {hasUnchanged && (
+                    <UnchangedResourcesCard
+                      unchanged={changes.unchanged}
+                      activity={changes.activity}
+                      query={state.query}
+                      open={state.unchangedOpen}
+                      onOpenChange={(open) =>
+                        onStateChange((current) => ({
+                          ...current,
+                          unchangedOpen: open,
+                          unchangedPage: 1,
+                        }))
+                      }
+                      page={state.unchangedPage}
+                      onPageChange={(unchangedPage) =>
+                        onStateChange((current) => ({ ...current, unchangedPage }))
+                      }
+                      spaced={filteredChanged.length > 0}
+                    />
+                  )}
+                </div>
+              )}
+
+              {showOutputs && (
+                <RunOutputsCard
+                  outputs={changedOutputs}
+                  live={live}
+                  spaced={filteredChanged.length > 0 || hasUnchanged}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {filteredChanged.length > 0 && pageCount > 1 && (
+        <SdkPagination
+          label="Changed resources pagination"
+          jumpLabel="Jump to changed resources page"
+          noun="changed resources"
+          totalItems={filteredChanged.length}
+          page={safePage}
+          pageCount={pageCount}
+          pageSize={PAGE_SIZE}
+          onPageChange={(page) => onStateChange((current) => ({ ...current, page }))}
         />
       )}
     </section>

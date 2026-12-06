@@ -1,9 +1,8 @@
 import { Button } from "@ui-sdk/react/button";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
-import { SecretBadge } from "@/components/console/SecretBadge";
 import type { DiffLine, PropertyView } from "@/components/run/change-diff";
-import { sdkButtonClass } from "@/components/sdk/styles";
+import { focusRing } from "@/components/sdk/styles";
 import { cn } from "@/lib/utils";
 
 const LARGE_BLOCK_THRESHOLD = 40;
@@ -11,6 +10,7 @@ const COLLAPSED_BLOCK_LINES = 24;
 const LARGE_SCALAR_CHARS = 2_000;
 const LARGE_PROPERTY_LIST_THRESHOLD = 30;
 const COLLAPSED_PROPERTY_ROWS = 20;
+const MAX_ALIGNED_LABEL = 32;
 
 export interface PropertyTableItem {
   key: string;
@@ -18,23 +18,53 @@ export interface PropertyTableItem {
   view: PropertyView;
 }
 
+const linkButton = cn(
+  "cursor-pointer rounded-sm text-(--tide-lit) underline decoration-(--tide-lit)/40 underline-offset-3 hover:decoration-(--tide-lit)",
+  focusRing,
+);
+
+// Rendered line count of a property, used to decide which resources start open.
+export function propertyViewLines(view: PropertyView): number {
+  if (view.kind === "lines") return 1 + Math.min(view.lines.length, LARGE_BLOCK_THRESHOLD + 1);
+  if (view.kind === "plain" && view.block) {
+    let lines = 1;
+    for (const char of view.text) {
+      if (char === "\n" && ++lines > LARGE_BLOCK_THRESHOLD) break;
+    }
+    return 1 + lines;
+  }
+  return 1;
+}
+
+export function alignedLabelWidth(labels: string[]): number {
+  let width = 0;
+  for (const label of labels) {
+    if (label.length <= MAX_ALIGNED_LABEL) width = Math.max(width, label.length);
+  }
+  return width;
+}
+
 export function PropertyDiffTable({ items }: { items: PropertyTableItem[] }) {
   const [showAllRows, setShowAllRows] = useState(false);
   const clamped = !showAllRows && items.length > LARGE_PROPERTY_LIST_THRESHOLD;
   const visible = clamped ? items.slice(0, COLLAPSED_PROPERTY_ROWS) : items;
   const hiddenCount = items.length - visible.length;
+  const labelWidth = alignedLabelWidth(visible.map((item) => item.label));
 
   return (
-    <div className="divide-y divide-border/70">
+    <div>
       {visible.map((item) => (
-        <PropertyDiffRow key={item.key} label={item.label} view={item.view} />
+        <PropertyDiffRow
+          key={item.key}
+          label={item.label}
+          view={item.view}
+          labelWidth={labelWidth}
+        />
       ))}
       {hiddenCount > 0 && (
-        <div className="py-2">
-          <Button
-            onClick={() => setShowAllRows(true)}
-            className={sdkButtonClass("ghost", "xs")}
-          >
+        <div>
+          {"    … "}
+          <Button onClick={() => setShowAllRows(true)} className={linkButton}>
             Show {hiddenCount} more {hiddenCount === 1 ? "property" : "properties"}
           </Button>
         </div>
@@ -43,66 +73,95 @@ export function PropertyDiffTable({ items }: { items: PropertyTableItem[] }) {
   );
 }
 
+function headerSign(view: PropertyView): { sign: string; tone: string; tint?: string } {
+  if (view.kind === "secret") {
+    if (view.action === "added") return { sign: "+ ", tone: "text-kelp-lit" };
+    if (view.action === "removed") return { sign: "- ", tone: "text-coral-lit" };
+    return { sign: "~ ", tone: "text-gold-lit" };
+  }
+  if (view.kind === "inline") {
+    if (view.action === "add") return { sign: "+ ", tone: "text-kelp-lit", tint: "bg-kelp-lit/10" };
+    if (view.action === "remove") {
+      return { sign: "- ", tone: "text-coral-lit", tint: "bg-coral-lit/10" };
+    }
+    return { sign: "~ ", tone: "text-gold-lit" };
+  }
+  if (view.kind === "plain") {
+    return view.mode === "create"
+      ? { sign: "+ ", tone: "text-kelp-lit" }
+      : { sign: "- ", tone: "text-coral-lit" };
+  }
+  if (view.kind === "formatting") return { sign: "~ ", tone: "text-haze-lit" };
+  return { sign: "~ ", tone: "text-gold-lit" };
+}
+
 export function PropertyDiffRow({
   label,
   view,
+  labelWidth = 0,
 }: {
   label: string;
   view: PropertyView;
+  labelWidth?: number;
 }) {
+  const { sign, tone, tint } = headerSign(view);
   const hint =
     view.kind === "lines" || view.kind === "formatting" || view.kind === "plain"
       ? view.hint
       : undefined;
 
-  return (
-    <div className="grid gap-x-4 gap-y-1 py-2.5 sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
-      <div className="min-w-0">
-        <span className="block font-mono text-xs font-medium text-foreground wrap-anywhere">
-          {label}
+  let inline: ReactNode = null;
+  if (view.kind === "secret") {
+    inline = (
+      <>
+        [secret]{" "}
+        <span className="text-haze">
+          {view.action === "changed"
+            ? "value changed"
+            : view.action === "added"
+              ? "added"
+              : "removed"}
         </span>
+      </>
+    );
+  } else if (view.kind === "inline") {
+    inline = <InlineDiff action={view.action} oldText={view.oldText} newText={view.newText} />;
+  } else if (view.kind === "formatting") {
+    inline = <span className="text-haze">JSON formatting changed; content is identical.</span>;
+  } else if (view.kind === "plain" && !view.block) {
+    inline = (
+      <span className={view.mode === "delete" ? "text-haze-lit" : undefined}>{view.text}</span>
+    );
+  }
+
+  return (
+    <div>
+      <div className={tint}>
+        <span className={cn("font-semibold", view.forcesReplacement ? "text-biolume" : tone)}>
+          {sign}
+        </span>
+        <span className="font-semibold">{label}</span>
+        {inline !== null && (
+          <>
+            {" ".repeat(Math.max(2, labelWidth - label.length + 2))}
+            {inline}
+          </>
+        )}
         {view.forcesReplacement && (
-          <span className="mt-0.5 block text-[11px] text-replace">forces replacement</span>
+          <>
+            {"  "}
+            <span className="text-biolume">forces replacement</span>
+          </>
         )}
         {hint && (
-          <span className="mt-0.5 block text-[11px] text-muted-foreground">{hint}</span>
+          <>
+            <span className="text-haze">{"  · "}</span>
+            <span className="text-haze">{hint}</span>
+          </>
         )}
       </div>
-
-      <div className="min-w-0 font-mono text-xs leading-5">
-        {view.kind === "secret" && (
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <SecretBadge />
-            <span className="font-sans text-xs text-muted-foreground">
-              {view.action === "changed"
-                ? "value changed"
-                : view.action === "added"
-                  ? "added"
-                  : "removed"}
-            </span>
-          </span>
-        )}
-
-        {view.kind === "inline" && (
-          <InlineDiff
-            action={view.action}
-            oldText={view.oldText}
-            newText={view.newText}
-          />
-        )}
-
-        {view.kind === "formatting" && (
-          <span className="font-sans text-xs text-muted-foreground">
-            JSON formatting changed; content is identical.
-          </span>
-        )}
-
-        {view.kind === "plain" && (
-          <PlainValue mode={view.mode} block={view.block} text={view.text} />
-        )}
-
-        {view.kind === "lines" && <DiffBlock lines={view.lines} />}
-      </div>
+      {view.kind === "lines" && <DiffBlock lines={view.lines} />}
+      {view.kind === "plain" && view.block && <PlainValue mode={view.mode} text={view.text} />}
     </div>
   );
 }
@@ -118,81 +177,53 @@ export function InlineDiff({
 }) {
   if (action === "add") {
     return (
-      <span className="inline-flex flex-wrap items-baseline gap-2">
-        <span className="wrap-anywhere text-foreground">{newText}</span>
-        <span className="font-sans text-[11px] text-muted-foreground">added</span>
-      </span>
+      <>
+        <span className="text-kelp-lit">{newText}</span>
+        <span className="sr-only"> added</span>
+      </>
     );
   }
   if (action === "remove") {
     return (
-      <span className="inline-flex flex-wrap items-baseline gap-2">
-        <span className="wrap-anywhere text-muted-foreground">{oldText}</span>
-        <span className="font-sans text-[11px] text-muted-foreground">removed</span>
-      </span>
+      <>
+        <span className="text-coral-lit">{oldText}</span>
+        <span className="sr-only"> removed</span>
+      </>
     );
   }
   return (
-    <span className="inline-flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-      <span className="wrap-anywhere text-muted-foreground">{oldText}</span>
-      <span aria-hidden="true" className="text-muted-foreground/60 select-none">
-        →
-      </span>
-      <span className="wrap-anywhere text-foreground">{newText}</span>
-    </span>
+    <>
+      <span className="text-haze-lit">{oldText}</span>
+      <span className="text-haze">{" => "}</span>
+      <span>{newText}</span>
+    </>
   );
 }
 
-export function PlainValue({
-  mode,
-  block,
-  text,
-}: {
-  mode: "create" | "delete";
-  block: boolean;
-  text: string;
-}) {
+export function PlainValue({ mode, text }: { mode: "create" | "delete"; text: string }) {
   const [expanded, setExpanded] = useState(false);
-  const lineList = block ? text.split("\n") : null;
-  const tooManyLines = lineList !== null && lineList.length > LARGE_BLOCK_THRESHOLD;
+  const lineList = text.split("\n");
+  const tooManyLines = lineList.length > LARGE_BLOCK_THRESHOLD;
   const tooManyChars = !tooManyLines && text.length > LARGE_SCALAR_CHARS;
 
-  if (!block) {
-    return (
-      <span
-        className={cn(
-          "wrap-anywhere",
-          mode === "delete" ? "text-muted-foreground" : "text-foreground",
-        )}
-      >
-        {text}
-      </span>
-    );
-  }
-
-  const displayedText =
-    tooManyLines && !expanded
-      ? lineList.slice(0, COLLAPSED_BLOCK_LINES).join("\n")
-      : text;
+  const shown =
+    expanded || (!tooManyLines && !tooManyChars)
+      ? lineList
+      : tooManyLines
+        ? lineList.slice(0, COLLAPSED_BLOCK_LINES)
+        : `${text.slice(0, LARGE_SCALAR_CHARS)}…`.split("\n");
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-muted/25">
-      <pre
-        className={cn(
-          "scroll-thin overflow-x-auto px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere",
-          mode === "delete" ? "text-muted-foreground" : "text-foreground",
-          tooManyChars && !expanded && "line-clamp-6",
-          expanded && "max-h-[36rem] overflow-y-auto",
-        )}
-      >
-        {displayedText}
-      </pre>
+    <div className={mode === "delete" ? "text-haze-lit" : undefined}>
+      {shown.map((line, index) => (
+        <div key={`${index}:${line}`} className="pl-[4ch]">
+          {line}
+        </div>
+      ))}
       {(tooManyLines || tooManyChars) && (
-        <div className="border-t">
-          <Button
-            onClick={() => setExpanded((current) => !current)}
-            className={sdkButtonClass("ghost", "xs", "w-full rounded-none")}
-          >
+        <div className="pl-[4ch] text-haze">
+          {"… "}
+          <Button onClick={() => setExpanded((current) => !current)} className={linkButton}>
             {expanded
               ? tooManyLines
                 ? "Show fewer lines"
@@ -207,70 +238,54 @@ export function PlainValue({
   );
 }
 
+const lineTone: Record<DiffLine["sign"], string> = {
+  "+": "bg-kelp-lit/10 text-kelp-lit",
+  "-": "bg-coral-lit/10 text-coral-lit",
+  " ": "",
+};
+
 export function DiffBlock({ lines }: { lines: DiffLine[] }) {
   const [expanded, setExpanded] = useState(false);
   const needsClamp = lines.length > LARGE_BLOCK_THRESHOLD;
   const visibleLines = needsClamp && !expanded ? lines.slice(0, COLLAPSED_BLOCK_LINES) : lines;
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-muted/25">
-      <div
-        className={cn(
-          "scroll-thin overflow-x-auto py-1 font-mono text-xs leading-5",
-          expanded && "max-h-[36rem] overflow-y-auto",
-        )}
-      >
-        {visibleLines.map((line, index) => (
-          <div
-            key={`${index}-${line.sign}-${line.depth}-${line.text}`}
+    <div>
+      {visibleLines.map((line, index) => (
+        <div
+          key={`${index}-${line.sign}-${line.depth}-${line.text}`}
+          className={cn("grid grid-cols-[2ch_auto]", lineTone[line.sign])}
+        >
+          <span className="font-semibold select-none">
+            {line.sign === "-" && (
+              <>
+                <span aria-hidden="true">-</span>
+                <span className="sr-only">removed</span>
+              </>
+            )}
+            {line.sign === "+" && (
+              <>
+                <span aria-hidden="true">+</span>
+                <span className="sr-only">added</span>
+              </>
+            )}
+          </span>
+          <span
+            style={{ paddingLeft: `${2 + line.depth * 2}ch` }}
             className={cn(
-              "grid grid-cols-[1.5rem_minmax(0,1fr)]",
-              line.sign === "-" && "bg-destructive/8",
-              line.sign === "+" && "bg-success/8",
+              line.fold ? "text-haze" : line.secret && "text-haze-lit",
             )}
           >
-            <span className="text-center select-none">
-              {line.sign === "-" && (
-                <>
-                  <span aria-hidden="true" className="text-destructive">
-                    −
-                  </span>
-                  <span className="sr-only">removed</span>
-                </>
-              )}
-              {line.sign === "+" && (
-                <>
-                  <span aria-hidden="true" className="text-success">
-                    +
-                  </span>
-                  <span className="sr-only">added</span>
-                </>
-              )}
-            </span>
-            <span
-              style={{ paddingLeft: `${line.depth}rem` }}
-              className={cn(
-                "pr-3 whitespace-pre-wrap wrap-anywhere",
-                line.fold || line.secret || line.sign === " "
-                  ? "text-muted-foreground"
-                  : "text-foreground",
-              )}
-            >
-              {line.text}
-            </span>
-          </div>
-        ))}
-      </div>
+            {line.text}
+          </span>
+        </div>
+      ))}
 
       {needsClamp && (
-        <div className="border-t">
-          <Button
-            onClick={() => setExpanded((current) => !current)}
-            className={sdkButtonClass("ghost", "xs", "w-full rounded-none")}
-          >
-            {expanded
-              ? "Show fewer lines"
-              : `Show all ${lines.length.toLocaleString()} lines`}
+        <div className="pl-[4ch] text-haze">
+          {"… "}
+          <Button onClick={() => setExpanded((current) => !current)} className={linkButton}>
+            {expanded ? "Show fewer lines" : `Show all ${lines.length.toLocaleString()} lines`}
           </Button>
         </div>
       )}
