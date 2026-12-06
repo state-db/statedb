@@ -21,7 +21,6 @@ import {
   type DiffOptions,
   type JsonDiffLine,
 } from "@/lib/json-diff";
-import { cn } from "@/lib/utils";
 
 export { maskConfig, SECRET };
 
@@ -573,13 +572,6 @@ export function propertyDetailLabel(propertyCount: number, hiddenInternal: numbe
   return "No property-level diff";
 }
 
-export function diagnosticClass(event: RunEvent): string {
-  return cn(
-    event.severity === "error" && "text-coral-lit",
-    event.severity === "warning" && "text-gold-lit",
-  );
-}
-
 export function diagnosticUrn(event: RunEvent): string {
   if (event.kind === "stdout") return "";
   const body = isRecord(event.payload.diagnosticEvent) ? event.payload.diagnosticEvent : {};
@@ -601,17 +593,6 @@ export function formatDiffKeys(diffs: string[]): string {
   const shown = diffs.slice(0, 4);
   const more = diffs.length - shown.length;
   return more > 0 ? `${shown.join(", ")}, +${more} more` : shown.join(", ");
-}
-
-export function markerClass(marker: string): string {
-  return cn(
-    marker.startsWith("+") && "text-kelp-lit",
-    marker.startsWith("~") && "text-gold-lit",
-    marker.startsWith("-") && "text-coral-lit",
-    marker.startsWith("!") && "text-coral-lit",
-    marker.startsWith("✓") && "text-kelp-lit",
-    marker.trim() === "" && "text-haze-lit",
-  );
 }
 
 export function pickEntries(

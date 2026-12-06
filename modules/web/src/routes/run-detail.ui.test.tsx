@@ -580,6 +580,9 @@ describe("Run detail workspace", () => {
     expect(logRegion.getByText("stack-level deprecation warning")).toBeTruthy();
     expect(logRegion.queryByText("hidden debug noise")).toBeNull();
     expect(logRegion.getAllByText("worker bundle exceeded size limit")).toHaveLength(1);
+    const logText = screen.getByRole("region", { name: "Run log output" }).textContent ?? "";
+    expect(logText).toContain("[secret]");
+    expect(logText).not.toContain("never-leak-output-cipher");
 
     const reconnect = await agentAct([{ ref: "Reconnect event stream", action: "press" }]);
     expect(reconnect.ok, reconnect.error?.message).toBe(true);

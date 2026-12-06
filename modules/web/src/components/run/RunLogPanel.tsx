@@ -1,13 +1,33 @@
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { ArrowDown, ChevronDown } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, type MutableRefObject } from "react";
+import {
+  ArrowDown,
+  ChevronRight,
+  CircleCheck,
+  CircleX,
+  Info,
+  Layers,
+  LoaderCircle,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
 
-import { SdkLoadError, SdkSegmentedTabs } from "@/components/sdk/controls";
+import {
+  SdkLoadError,
+  SdkSegmentedTabs,
+  SdkToneBadge,
+  type ToneVariant,
+} from "@/components/sdk/controls";
 import { focusRing, sdkButtonClass } from "@/components/sdk/styles";
 import {
-  asText,
-  diagnosticClass,
   diagnosticUrn,
   formatDiffKeys,
   formatEventLine,
@@ -15,8 +35,7 @@ import {
   formatSequenceToken,
   isDisplayableDiagnostic,
   isDisplayableMessage,
-  isRecord,
-  markerClass,
+  operationTone,
   resourceDepth,
   resourceRows,
   sequenceTokenWidth,
@@ -41,6 +60,68 @@ export function createInitialLogState(live: boolean): RunLogViewState {
     expandedRows: {},
     following: live,
   };
+}
+
+type Severity = "error" | "warning" | "info";
+
+const toneText: Record<ToneVariant, string> = {
+  success: "text-success",
+  warning: "text-warning",
+  destructive: "text-destructive",
+  replace: "text-replace",
+  info: "text-info",
+  primary: "text-primary",
+  secondary: "text-secondary-foreground",
+  outline: "text-muted-foreground",
+  muted: "text-muted-foreground",
+};
+
+const toneGlyph: Record<ToneVariant, string> = {
+  success: "bg-success/12 text-success ring-success/25",
+  warning: "bg-warning/12 text-warning ring-warning/30",
+  destructive: "bg-destructive/12 text-destructive ring-destructive/30",
+  replace: "bg-replace/12 text-replace ring-replace/25",
+  info: "bg-info/12 text-info ring-info/25",
+  primary: "bg-primary/12 text-primary ring-primary/25",
+  secondary: "bg-secondary text-secondary-foreground ring-border",
+  outline: "bg-transparent text-muted-foreground ring-border",
+  muted: "bg-muted text-muted-foreground ring-border/70",
+};
+
+const severityStyles: Record<Severity, { box: string; icon: LucideIcon; iconClass: string }> = {
+  error: {
+    box: "border-destructive/30 bg-destructive/8",
+    icon: CircleX,
+    iconClass: "text-destructive",
+  },
+  warning: {
+    box: "border-warning/35 bg-warning/8",
+    icon: TriangleAlert,
+    iconClass: "text-warning",
+  },
+  info: { box: "border-border bg-muted/40", icon: Info, iconClass: "text-muted-foreground" },
+};
+
+function eventSeverity(event: RunEvent): Severity {
+  if (event.kind === "error" || event.severity === "error") return "error";
+  if (event.severity === "warning") return "warning";
+  return "info";
+}
+
+function countSeverities(events: RunEvent[]): { errors: number; warnings: number } {
+  let errors = 0;
+  let warnings = 0;
+  for (const event of events) {
+    if (event.kind === "stdout") continue;
+    const severity = eventSeverity(event);
+    if (severity === "error") errors += 1;
+    else if (severity === "warning") warnings += 1;
+  }
+  return { errors, warnings };
+}
+
+function plural(count: number, noun: string): string {
+  return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 export function RunLogPanel({
@@ -80,13 +161,9 @@ export function RunLogPanel({
   );
 
   const messages = useMemo(() => events.filter(isDisplayableMessage), [events]);
-  const visibleMessages = useMemo(
-    () =>
-      state.mode === "diagnostics"
-        ? messages.filter(isDisplayableDiagnostic)
-        : messages,
-    [messages, state.mode],
-  );
+  const diagnostics = useMemo(() => messages.filter(isDisplayableDiagnostic), [messages]);
+  const visibleMessages = state.mode === "diagnostics" ? diagnostics : messages;
+  const severityCounts = useMemo(() => countSeverities(diagnostics), [diagnostics]);
 
   const rowUrns = useMemo(() => new Set(rows.map((row) => row.urn)), [rows]);
   const inlineMessages = useMemo(() => {
@@ -165,6 +242,7 @@ export function RunLogPanel({
     }
   }
 
+  const showOutputs = state.mode === "all" && changes.outputs.length > 0;
   const isEmptyAll =
     state.mode === "all" &&
     rows.length === 0 &&
@@ -172,23 +250,50 @@ export function RunLogPanel({
     changes.outputs.length === 0 &&
     !summary;
   const isEmptyDiagnostics = state.mode === "diagnostics" && visibleMessages.length === 0;
+  const loading = phase === "loading" && events.length === 0;
 
   return (
-    <section aria-label="Run log" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SdkSegmentedTabs<LogOutputMode>
-          label="Output mode"
-          value={state.mode}
-          onValueChange={(mode) => onStateChange((current) => ({ ...current, mode }))}
-          options={[
-            { value: "all", label: "All" },
-            { value: "diagnostics", label: "Diagnostics only" },
-          ]}
-        />
+    <section aria-label="Run log" className="flex flex-col gap-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <SdkSegmentedTabs<LogOutputMode>
+            label="Output mode"
+            value={state.mode}
+            onValueChange={(mode) => onStateChange((current) => ({ ...current, mode }))}
+            options={[
+              { value: "all", label: "All" },
+              { value: "diagnostics", label: "Diagnostics only" },
+            ]}
+          />
+          <div className="flex items-center gap-1.5">
+            {severityCounts.errors > 0 && (
+              <SdkToneBadge tone="destructive">
+                {plural(severityCounts.errors, "error")}
+              </SdkToneBadge>
+            )}
+            {severityCounts.warnings > 0 && (
+              <SdkToneBadge tone="warning">
+                {plural(severityCounts.warnings, "warning")}
+              </SdkToneBadge>
+            )}
+          </div>
+        </div>
 
         <div className="flex items-center gap-3">
           {live && (
-            <span className="text-xs text-muted-foreground">
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 text-xs",
+                state.following ? "text-info" : "text-muted-foreground",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-1.5 rounded-full bg-current",
+                  state.following && "animate-pulse",
+                )}
+              />
               {state.following ? "Following live output" : "Follow paused"}
             </span>
           )}
@@ -208,45 +313,42 @@ export function RunLogPanel({
         />
       )}
 
-      <div className="overflow-hidden rounded-xl border border-shelf bg-abyss text-mist">
+      <div className="overflow-hidden rounded-xl border bg-card">
         <div
           ref={viewportRef}
           role="region"
           aria-label="Run log output"
           tabIndex={0}
           onScroll={handleScroll}
-          className={cn("scroll-thin h-[32rem] overflow-auto", focusRing)}
+          className={cn(
+            "scroll-thin max-h-[min(40rem,72vh)] overflow-y-auto overscroll-contain",
+            focusRing,
+          )}
         >
-          <div className="flex min-w-[42rem] flex-col p-4 font-mono text-xs leading-5">
-            {phase === "loading" && events.length === 0 && (
-              <p className="text-haze-lit">Loading run events…</p>
-            )}
+          {loading && <LogNotice icon={LoaderCircle} spin>Loading run events…</LogNotice>}
 
-            {state.mode === "all" && rows.length > 0 && (
-              <div className="grid grid-cols-[2rem_minmax(12rem,1fr)_minmax(10rem,1fr)_minmax(10rem,auto)] gap-x-2">
-                <div className="col-span-4 mb-3 grid grid-cols-subgrid border-b border-shelf pb-2 text-haze-lit">
-                  <span />
-                  <span>Type</span>
-                  <span>Name</span>
-                  <span>{preview ? "Plan" : "Status"}</span>
-                </div>
+          {state.mode === "all" && rows.length > 0 && (
+            <LogSection
+              title="Resources"
+              count={plural(rows.length, preview ? "planned step" : "step")}
+            >
+              <ul className="divide-y divide-border/60">
                 {rows.map((row) => {
                   const rowMessages = inlineMessages.get(row.urn) ?? [];
-                  const hasErrorDiag = rowMessages.some(
-                    (event) => event.severity === "error" || event.kind === "error",
+                  const hasError = rowMessages.some(
+                    (event) => eventSeverity(event) === "error",
                   );
-                  const expanded = state.expandedRows[row.urn] ?? (row.failed || hasErrorDiag);
-                  const token = formatSequenceToken("E", row.sequence, seqWidth);
                   return (
                     <ResourceLogRow
                       key={`${row.urn}-${row.op}`}
                       row={row}
-                      rows={rows}
+                      depth={resourceDepth(row, rows)}
+                      pending={live && !row.done}
                       preview={preview}
-                      token={token}
+                      token={formatSequenceToken("E", row.sequence, seqWidth)}
                       descId={`${baseId}-trace-${row.sequence}`}
                       messages={rowMessages}
-                      expanded={expanded}
+                      expanded={state.expandedRows[row.urn] ?? (row.failed || hasError)}
                       onExpandedChange={(open) =>
                         onStateChange((current) => ({
                           ...current,
@@ -256,73 +358,123 @@ export function RunLogPanel({
                     />
                   );
                 })}
-              </div>
-            )}
+              </ul>
+            </LogSection>
+          )}
 
-            {sectionMessages.length > 0 && (
-              <section
-                className={cn(
-                  "flex flex-col",
-                  state.mode === "all" && rows.length > 0 && "mt-5 border-t border-shelf pt-4",
-                )}
-              >
-                {state.mode === "all" && (
-                  <h3 className="mb-2 font-sans text-xs font-medium uppercase tracking-wide text-haze-lit">
-                    Diagnostics and output
-                  </h3>
-                )}
-                <DiagnosticOutput events={sectionMessages} rows={rows} preview={preview} />
-              </section>
-            )}
+          {sectionMessages.length > 0 && (
+            <LogSection
+              title={state.mode === "all" ? "Program output and stack diagnostics" : "Diagnostics"}
+              count={plural(sectionMessages.length, "message")}
+            >
+              <DiagnosticOutput events={sectionMessages} rows={rows} preview={preview} />
+            </LogSection>
+          )}
 
-            {state.mode === "all" && <OutputsSection outputs={changes.outputs} />}
+          {showOutputs && (
+            <LogSection title="Outputs" count={plural(changes.outputs.length, "value")}>
+              <OutputList outputs={changes.outputs} />
+            </LogSection>
+          )}
 
-            {state.mode === "all" && summary && (
-              <SummaryLogLine event={summary} preview={preview} status={status} />
-            )}
+          {!live && phase !== "loading" && isEmptyDiagnostics && (
+            <LogNotice icon={CircleCheck}>No diagnostics recorded for this run.</LogNotice>
+          )}
 
-            {!live && phase !== "loading" && isEmptyDiagnostics && (
-              <p className="text-haze-lit">No diagnostics recorded for this run.</p>
-            )}
+          {!live && phase !== "loading" && isEmptyAll && (
+            <LogNotice icon={Layers}>No events recorded for this run.</LogNotice>
+          )}
 
-            {!live && phase !== "loading" && isEmptyAll && (
-              <p className="text-haze-lit">No events recorded for this run.</p>
-            )}
-
-            {live && isEmptyDiagnostics && events.length > 0 && (
-              <p className="text-haze-lit">No diagnostics recorded yet.</p>
-            )}
-
-            {live && (
-              <div
-                className={cn(
-                  "flex items-center gap-2 text-biolume",
-                  (rows.length > 0 || visibleMessages.length > 0 || summary) &&
-                    "mt-4 border-t border-shelf pt-3",
-                )}
-              >
-                <span className="relative flex size-2" aria-hidden="true">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-60" />
-                  <span className="relative inline-flex size-2 rounded-full bg-current" />
-                </span>
-                <span>
-                  {preview ? "Preview" : "Update"} in progress ·{" "}
-                  {state.mode === "all" && rows.length === 0
-                    ? "waiting for the first engine events…"
-                    : "new events appear here as the engine reports them"}
-                </span>
-              </div>
-            )}
-          </div>
+          {live && isEmptyDiagnostics && events.length > 0 && (
+            <LogNotice icon={CircleCheck}>No diagnostics recorded yet.</LogNotice>
+          )}
         </div>
+
+        {live ? (
+          <div className="flex items-center gap-2 border-t bg-muted/30 px-4 py-2.5 text-xs text-info">
+            <span className="relative flex size-2" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-60 motion-reduce:animate-none" />
+              <span className="relative inline-flex size-2 rounded-full bg-current" />
+            </span>
+            <span>
+              {preview ? "Preview" : "Update"} in progress ·{" "}
+              <span className="text-muted-foreground">
+                {state.mode === "all" && rows.length === 0
+                  ? "waiting for the first engine events…"
+                  : "new events appear here as the engine reports them"}
+              </span>
+            </span>
+          </div>
+        ) : (
+          state.mode === "all" &&
+          summary && <SummaryFooter event={summary} preview={preview} status={status} />
+        )}
       </div>
     </section>
   );
 }
 
+function LogSection({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="border-b border-border/70 last:border-b-0">
+      <div className="sticky top-0 z-10 bg-card">
+        <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground">
+          <h3>{title}</h3>
+          <span className="font-mono tabular-nums">{count}</span>
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function LogNotice({
+  icon: Icon,
+  spin,
+  children,
+}: {
+  icon: LucideIcon;
+  spin?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <p className="flex items-center justify-center gap-2 px-4 py-12 text-sm text-muted-foreground">
+      <Icon
+        className={cn("size-4", spin && "animate-spin motion-reduce:animate-none")}
+        aria-hidden="true"
+      />
+      {children}
+    </p>
+  );
+}
+
+function glyphFor(row: ResourceDisplayRow): string {
+  if (row.failed) return "!";
+  const marker = row.marker.trim();
+  if (marker === "+-") return "±";
+  if (marker === "-" || marker === "--") return "−";
+  return marker;
+}
+
+function rowTone(row: ResourceDisplayRow, pending: boolean): ToneVariant {
+  if (row.failed) return "destructive";
+  if (pending) return "info";
+  if (row.marker.trim() === "") return "muted";
+  return operationTone(row.op);
+}
+
 function ResourceLogRow({
   row,
-  rows,
+  depth,
+  pending,
   preview,
   token,
   descId,
@@ -331,7 +483,8 @@ function ResourceLogRow({
   onExpandedChange,
 }: {
   row: ResourceDisplayRow;
-  rows: ResourceDisplayRow[];
+  depth: number;
+  pending: boolean;
   preview: boolean;
   token: string;
   descId: string;
@@ -339,87 +492,112 @@ function ResourceLogRow({
   expanded: boolean;
   onExpandedChange: (open: boolean) => void;
 }) {
-  const depth = resourceDepth(row, rows);
-  const statusContent = (
-    <span className={cn(!row.done && "animate-pulse text-biolume", row.failed && "text-coral-lit")}>
-      {row.status}
-      {!row.done && "…"}
-      {!preview && row.done && row.seconds !== undefined && (
-        <span className="text-haze-lit">
-          {" "}
-          · {row.seconds < 1 ? "<1s" : formatSeconds(row.seconds)}
-        </span>
-      )}
-      {row.diffs.length > 0 && (
-        <span className="text-haze-lit"> · diff: {formatDiffKeys(row.diffs)}</span>
-      )}
-      {row.info && <span className="text-haze-lit"> · {row.info}</span>}
-    </span>
-  );
+  const tone = rowTone(row, pending);
+  const glyph = glyphFor(row);
+  const { errors, warnings } = countSeverities(messages);
+  const otherMessages = messages.length - errors - warnings;
+  const duration =
+    !preview && row.done && row.seconds !== undefined
+      ? row.seconds < 1
+        ? "<1s"
+        : formatSeconds(row.seconds)
+      : null;
 
-  if (messages.length === 0) {
-    return (
-      <div className="col-span-4 grid grid-cols-subgrid items-baseline py-1">
-        <span className={cn("font-semibold", markerClass(row.marker))}>
-          {row.failed ? "! " : row.marker}
-        </span>
-        <span className="truncate" title={row.type}>
-          {row.type}
-        </span>
-        <span
-          className="truncate"
-          style={{ paddingLeft: `${depth * 1.25}rem` }}
-          title={row.name}
-        >
+  const body = (
+    <>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-semibold ring-1 ring-inset",
+          toneGlyph[tone],
+        )}
+      >
+        {glyph || <Layers className="size-3" />}
+      </span>
+
+      <span
+        id={descId}
+        className="min-w-0"
+        style={depth > 0 ? { paddingInlineStart: `${Math.min(depth, 6) * 0.875}rem` } : undefined}
+      >
+        <span className="block truncate text-sm font-medium text-foreground" title={row.name}>
           {row.name}
         </span>
-        {statusContent}
-      </div>
-    );
+        <span className="block truncate font-mono text-xs text-muted-foreground" title={row.urn}>
+          {row.type}
+          {row.diffs.length > 0 && (
+            <span className="text-muted-foreground/75"> · {formatDiffKeys(row.diffs)}</span>
+          )}
+        </span>
+      </span>
+
+      <span className="col-start-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 sm:col-start-3 sm:justify-end">
+        {errors > 0 && <SdkToneBadge tone="destructive">{plural(errors, "error")}</SdkToneBadge>}
+        {warnings > 0 && (
+          <SdkToneBadge tone="warning">{plural(warnings, "warning")}</SdkToneBadge>
+        )}
+        {otherMessages > 0 && (
+          <SdkToneBadge tone="muted">{plural(otherMessages, "message")}</SdkToneBadge>
+        )}
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap",
+            toneText[tone],
+          )}
+        >
+          {pending && (
+            <LoaderCircle
+              className="size-3 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+          )}
+          {row.status}
+          {pending && "…"}
+        </span>
+        {duration && (
+          <span className="w-9 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+            {duration}
+          </span>
+        )}
+      </span>
+    </>
+  );
+
+  const layout =
+    "grid grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 px-4 py-2 sm:grid-cols-[1.25rem_minmax(0,1fr)_auto] sm:items-center";
+
+  if (messages.length === 0) {
+    return <li className={cn(layout, row.failed && "bg-destructive/5")}>{body}</li>;
   }
 
   return (
-    <Collapsible
-      open={expanded}
-      onOpenChange={onExpandedChange}
-      className="col-span-4 grid grid-cols-subgrid"
-    >
-      <div id={descId} className="col-span-4 grid grid-cols-subgrid items-baseline py-1">
-        <span className={cn("font-semibold", markerClass(row.marker))}>
-          {row.failed ? "! " : row.marker}
-        </span>
-        <span className="truncate" title={row.type}>
-          {row.type}
-        </span>
-        <span
-          className="truncate"
-          style={{ paddingLeft: `${depth * 1.25}rem` }}
-          title={row.name}
+    <li className={cn(row.failed && "bg-destructive/5")}>
+      <Collapsible open={expanded} onOpenChange={onExpandedChange}>
+        <CollapsibleTrigger
+          aria-label={`Details for trace ${token}`}
+          aria-describedby={descId}
+          className={cn(
+            layout,
+            "relative w-full cursor-pointer text-left transition-colors hover:bg-accent/40 sm:grid-cols-[1.25rem_minmax(0,1fr)_auto_1rem] data-open:[&_[data-chevron]]:rotate-90",
+            focusRing,
+          )}
         >
-          {row.name}
-        </span>
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">{statusContent}</div>
-          <CollapsibleTrigger
-            aria-label={`Details for trace ${token}`}
-            aria-describedby={descId}
-            className={cn(
-              "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-haze-lit hover:bg-shelf/60 hover:text-mist data-open:[&_svg]:rotate-180",
-              focusRing,
-            )}
-          >
-            <ChevronDown size={13} className="transition-transform" aria-hidden="true" />
-          </CollapsibleTrigger>
-        </div>
-      </div>
-      <CollapsiblePanel className="col-span-4">
-        <div className="mb-1 ml-8 border-l border-shelf pl-3">
-          {messages.map((event) => (
-            <LogLine key={event.sequence} event={event} preview={preview} />
-          ))}
-        </div>
-      </CollapsiblePanel>
-    </Collapsible>
+          {body}
+          <ChevronRight
+            data-chevron=""
+            aria-hidden="true"
+            className="absolute top-3 right-3 size-3.5 text-muted-foreground transition-transform duration-150 sm:static sm:col-start-4"
+          />
+        </CollapsibleTrigger>
+        <CollapsiblePanel>
+          <div className="flex flex-col gap-2 pr-4 pb-3 pl-12">
+            {messages.map((event) => (
+              <LogMessage key={event.sequence} event={event} preview={preview} />
+            ))}
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
+    </li>
   );
 }
 
@@ -433,107 +611,143 @@ function DiagnosticOutput({
   preview: boolean;
 }) {
   const stdout = events.filter((event) => event.kind === "stdout");
-  const diagnostics = events.filter((event) => event.kind !== "stdout");
   const groups = new Map<string, RunEvent[]>();
-  for (const event of diagnostics) {
-    const body =
-      event.kind === "diagnostic" && isRecord(event.payload.diagnosticEvent)
-        ? event.payload.diagnosticEvent
-        : {};
-    const urn = asText(body.urn);
+  for (const event of events) {
+    if (event.kind === "stdout") continue;
+    const urn = diagnosticUrn(event);
     const list = groups.get(urn);
     if (list) list.push(event);
     else groups.set(urn, [event]);
   }
-  const names = new Map(rows.map((row) => [row.urn, `${row.type} (${row.name})`]));
+  const byUrn = new Map(rows.map((row) => [row.urn, row]));
   return (
-    <div className="flex flex-col gap-3">
-      {stdout.map((event) => (
-        <LogLine key={event.sequence} event={event} preview={preview} />
-      ))}
-      {[...groups.entries()].map(([urn, grouped]) => (
-        <section className="flex flex-col" key={urn || "stack"}>
-          <h4 className="mb-1 text-haze-lit">{names.get(urn) ?? "Stack"}:</h4>
-          <div className="pl-4">
-            {grouped.map((event) => (
-              <LogLine key={event.sequence} event={event} preview={preview} />
-            ))}
-          </div>
-        </section>
-      ))}
-    </div>
-  );
-}
-
-function OutputsSection({ outputs }: { outputs: RunChanges["outputs"] }) {
-  if (outputs.length === 0) return null;
-  return (
-    <section className="mt-5 flex flex-col border-t border-shelf pt-4">
-      <h3 className="mb-2 font-sans text-xs font-medium uppercase tracking-wide text-haze-lit">
-        Outputs
-      </h3>
-      {outputs.map((entry) => {
-        const marker =
-          entry.kind === "add"
-            ? "+ "
-            : entry.kind === "remove"
-              ? "- "
-              : entry.kind === "update"
-                ? "~ "
-                : "  ";
+    <div className="flex flex-col gap-4 px-4 py-3">
+      {stdout.length > 0 && (
+        <div className="rounded-lg border bg-muted/40 px-3 py-2">
+          {stdout.map((event) => (
+            <LogMessage key={event.sequence} event={event} preview={preview} />
+          ))}
+        </div>
+      )}
+      {[...groups.entries()].map(([urn, grouped]) => {
+        const row = byUrn.get(urn);
         return (
-          <div className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-2 py-0.5" key={entry.key}>
-            <span
-              className={cn("select-none font-semibold", markerClass(marker))}
-              aria-hidden="true"
-            >
-              {marker}
-            </span>
-            <span className="whitespace-pre-wrap break-words">
-              {entry.key}:{" "}
-              {entry.kind === "update" ? (
-                <>
-                  {entry.oldPresent ? displayValue(entry.oldValue) : "(absent)"}{" "}
-                  <span className="text-haze-lit">{"=>"}</span>{" "}
-                  {entry.newPresent ? displayValue(entry.newValue) : "(absent)"}
-                </>
-              ) : entry.kind === "remove" ? (
-                entry.oldPresent ? displayValue(entry.oldValue) : "(absent)"
-              ) : entry.newPresent ? (
-                displayValue(entry.newValue)
-              ) : (
-                "(absent)"
+          <div className="flex flex-col gap-2" key={urn || "stack"}>
+            <h4 className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-sm font-medium text-foreground">
+                {row ? row.name : "Stack"}
+              </span>
+              {row && (
+                <span className="truncate font-mono text-xs text-muted-foreground">
+                  {row.type}
+                </span>
               )}
-            </span>
+            </h4>
+            {grouped.map((event) => (
+              <LogMessage key={event.sequence} event={event} preview={preview} />
+            ))}
           </div>
         );
       })}
-    </section>
-  );
-}
-
-function LogLine({ event, preview }: { event: RunEvent; preview: boolean }) {
-  const line = formatEventLine(event, preview);
-  if (!line) return null;
-  return (
-    <div
-      className={cn(
-        "grid grid-cols-[1.25rem_minmax(0,1fr)] gap-2 py-0.5",
-        diagnosticClass(event),
-      )}
-    >
-      <span
-        className={cn("select-none font-semibold", markerClass(line.marker))}
-        aria-hidden="true"
-      >
-        {line.marker}
-      </span>
-      <span className="whitespace-pre-wrap break-words">{line.text}</span>
     </div>
   );
 }
 
-function SummaryLogLine({
+function LogMessage({ event, preview }: { event: RunEvent; preview: boolean }) {
+  const line = formatEventLine(event, preview);
+  if (!line) return null;
+  const text = line.text.replace(/\s+$/, "");
+  if (event.kind === "stdout") {
+    return (
+      <pre className="font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground/90">
+        {text}
+      </pre>
+    );
+  }
+  const severity = eventSeverity(event);
+  const style = severityStyles[severity];
+  const Icon = style.icon;
+  return (
+    <div className={cn("flex items-start gap-2.5 rounded-lg border px-3 py-2", style.box)}>
+      <Icon className={cn("mt-0.5 size-3.5 shrink-0", style.iconClass)} aria-hidden="true" />
+      {!text.toLowerCase().startsWith(severity) && (
+        <span className="sr-only">{severity}: </span>
+      )}
+      <pre className="min-w-0 flex-1 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground">
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+function OutputList({ outputs }: { outputs: RunChanges["outputs"] }) {
+  return (
+    <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 px-4 py-1 font-mono text-xs leading-5">
+      {outputs.map((entry) => {
+        const tone: ToneVariant | null =
+          entry.kind === "add"
+            ? "success"
+            : entry.kind === "remove"
+              ? "destructive"
+              : entry.kind === "update"
+                ? "warning"
+                : null;
+        const absent = <span className="text-muted-foreground italic">(absent)</span>;
+        return (
+          <div
+            className="col-span-2 grid grid-cols-subgrid border-b border-border/50 py-1.5 last:border-b-0"
+            key={entry.key}
+          >
+            <dt
+              className={cn(
+                "flex max-w-56 items-start gap-1.5 truncate",
+                tone ? toneText[tone] : "text-muted-foreground",
+              )}
+              title={entry.key}
+            >
+              <span aria-hidden="true" className="w-2.5 shrink-0 font-semibold">
+                {entry.kind === "add"
+                  ? "+"
+                  : entry.kind === "remove"
+                    ? "−"
+                    : entry.kind === "update"
+                      ? "~"
+                      : ""}
+              </span>
+              <span className="truncate">{entry.key}</span>
+            </dt>
+            <dd className="min-w-0 whitespace-pre-wrap break-words text-foreground">
+              {entry.kind === "update" ? (
+                <>
+                  <span className="text-muted-foreground line-through decoration-muted-foreground/50">
+                    {entry.oldPresent ? displayValue(entry.oldValue) : "(absent)"}
+                  </span>
+                  <span className="text-muted-foreground" aria-hidden="true">
+                    {" → "}
+                  </span>
+                  <span className="sr-only"> changed to </span>
+                  {entry.newPresent ? displayValue(entry.newValue) : absent}
+                </>
+              ) : entry.kind === "remove" ? (
+                entry.oldPresent ? (
+                  displayValue(entry.oldValue)
+                ) : (
+                  absent
+                )
+              ) : entry.newPresent ? (
+                displayValue(entry.newValue)
+              ) : (
+                absent
+              )}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function SummaryFooter({
   event,
   preview,
   status,
@@ -545,28 +759,25 @@ function SummaryLogLine({
   const line = formatEventLine(event, preview);
   if (!line) return null;
   const failed = status === "failed" || status === "cancelled";
+  const [headline, ...details] = line.text.split(" · ");
+  const Icon = failed ? CircleX : CircleCheck;
   return (
-    <div className="mt-5 border-t border-shelf pt-4">
-      <div
-        className={cn(
-          "grid grid-cols-[1.25rem_minmax(0,1fr)] gap-2 py-0.5",
-          failed && "text-coral-lit",
-        )}
-      >
-        <span
-          className={cn(
-            "select-none font-semibold",
-            failed ? "text-coral-lit" : markerClass(line.marker),
-          )}
-          aria-hidden="true"
-        >
-          {failed ? "! " : line.marker}
-        </span>
-        <span className="whitespace-pre-wrap break-words">
-          {line.text}
-          {failed ? ` (${status})` : ""}
-        </span>
-      </div>
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-4 py-2.5 text-xs",
+        failed ? "bg-destructive/6" : "bg-muted/30",
+      )}
+    >
+      <Icon
+        className={cn("size-3.5", failed ? "text-destructive" : "text-success")}
+        aria-hidden="true"
+      />
+      <span className={cn("font-medium", failed ? "text-destructive" : "text-foreground")}>
+        {failed ? headline.replace(/ complete$/, ` ${status}`) : headline}
+      </span>
+      {details.length > 0 && (
+        <span className="text-muted-foreground tabular-nums">{details.join(" · ")}</span>
+      )}
     </div>
   );
 }
