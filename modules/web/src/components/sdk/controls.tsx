@@ -5,6 +5,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
   Pagination,
   PaginationEllipsis,
@@ -53,6 +54,8 @@ import {
   sdkSelectContentClass,
   sdkSelectItemClass,
   sdkSelectTriggerClass,
+  sdkSwitchClass,
+  sdkSwitchThumbClass,
   sdkTooltipContentClass,
 } from "@/components/sdk/styles";
 import { cn } from "@/lib/utils";
@@ -518,6 +521,36 @@ export function SdkCheckbox({
           {count.toLocaleString()}
         </span>
       )}
+    </Field>
+  );
+}
+
+export function SdkSwitch({
+  label,
+  checked,
+  onCheckedChange,
+  disabled,
+  className,
+}: {
+  label: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <Field className={cn("inline-flex flex-row items-center gap-2", className)}>
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={(next) => onCheckedChange(next === true)}
+        className={sdkSwitchClass}
+      >
+        <SwitchThumb className={sdkSwitchThumbClass} />
+      </Switch>
+      <FieldLabel className="cursor-pointer select-none text-xs font-medium text-muted-foreground">
+        {label}
+      </FieldLabel>
     </Field>
   );
 }
