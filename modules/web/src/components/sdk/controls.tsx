@@ -1,9 +1,18 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@ui-sdk/react/alert-dialog";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
-import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
@@ -46,6 +55,8 @@ import {
   focusRing,
   sdkButtonClass,
   sdkCheckboxClass,
+  sdkDialogBackdropClass,
+  sdkDialogContentClass,
   sdkInputClass,
   sdkInputGroupClass,
   sdkSegmentedClass,
@@ -54,6 +65,7 @@ import {
   sdkSelectContentClass,
   sdkSelectItemClass,
   sdkSelectTriggerClass,
+  sdkStandaloneInputClass,
   sdkSwitchClass,
   sdkSwitchThumbClass,
   sdkTooltipContentClass,
@@ -578,5 +590,66 @@ export function SdkLoadError({
         {retryLabel}
       </Button>
     </div>
+  );
+}
+
+// Each trigger owns its dialog so data-agent-confirm is readable while the dialog is closed.
+export function SdkConfirmDialog({
+  trigger,
+  triggerDisabled,
+  title,
+  description,
+  confirmLabel,
+  agentConfirmation,
+  pendingAnnouncement,
+  pending,
+  requireText,
+  onConfirm,
+}: {
+  trigger: ReactNode;
+  triggerDisabled?: boolean;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  agentConfirmation: string;
+  pendingAnnouncement?: string;
+  pending?: boolean;
+  requireText?: { label: string; value: string; hint: ReactNode };
+  onConfirm: () => Promise<unknown> | void;
+}) {
+  const [typed, setTyped] = useState("");
+  return (
+    <AlertDialog
+      onOpenChange={(open) => { if (!open) setTyped(""); }}
+      pendingAnnouncement={pendingAnnouncement}
+    >
+      <AlertDialogTrigger disabled={triggerDisabled} className={sdkButtonClass("outline", "sm", "text-destructive")}>
+        {trigger}
+      </AlertDialogTrigger>
+      <AlertDialogBackdrop className={sdkDialogBackdropClass} />
+      <AlertDialogContent className={sdkDialogContentClass}>
+        <AlertDialogTitle className="text-lg font-semibold">{title}</AlertDialogTitle>
+        <AlertDialogDescription className="mt-1 text-sm text-muted-foreground">{description}</AlertDialogDescription>
+        {requireText && (
+          <Field className="mt-4 grid gap-1.5">
+            <FieldLabel className="text-xs font-medium">{requireText.label}</FieldLabel>
+            <Input value={typed} onValueChange={setTyped} autoComplete="off" className={cn(sdkStandaloneInputClass, "font-mono")} />
+            <FieldDescription className="text-xs text-muted-foreground">{requireText.hint}</FieldDescription>
+          </Field>
+        )}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <AlertDialogClose className={sdkButtonClass("outline")}>Cancel</AlertDialogClose>
+          <AlertDialogClose
+            value="confirm"
+            action={onConfirm}
+            disabled={pending || (requireText !== undefined && typed !== requireText.value)}
+            data-agent-confirm={agentConfirmation}
+            className={sdkButtonClass("destructive")}
+          >
+            {confirmLabel}
+          </AlertDialogClose>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

@@ -1,22 +1,10 @@
-import {
-  AlertDialog,
-  AlertDialogBackdrop,
-  AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@ui-sdk/react/alert-dialog";
 import { Button } from "@ui-sdk/react/button";
-import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
-import { Input } from "@ui-sdk/react/input";
 import { Lock, Trash2, Unlock } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-import { SdkCopyButton, SdkTimestamp } from "@/components/sdk/controls";
-import { sdkButtonClass, sdkDialogBackdropClass, sdkDialogContentClass, sdkStandaloneInputClass } from "@/components/sdk/styles";
+import { SdkConfirmDialog, SdkCopyButton, SdkTimestamp } from "@/components/sdk/controls";
+import { sdkButtonClass } from "@/components/sdk/styles";
 import type { StackDetail, WorkspaceLock } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 interface SettingsProps {
   detail: StackDetail;
@@ -139,19 +127,16 @@ function UnlockDialog({ stack, lock, pending, onConfirm }: {
   onConfirm: SettingsProps["onForceUnlock"];
 }) {
   return (
-    <AlertDialog pendingAnnouncement="Releasing stack lock">
-      <AlertDialogTrigger className={sdkButtonClass("outline", "sm", "text-destructive")}>
-        <Unlock size={14} aria-hidden="true" /> Force unlock
-      </AlertDialogTrigger>
-      <Confirmation
-        title={`Force unlock ${stack}?`}
-        description="This releases the current lock and cancels the operation that holds it."
-        confirmLabel="Confirm force unlock"
-        agentConfirmation={`Releases the lock on stack ${stack} and cancels the active operation`}
-        disabled={pending}
-        onConfirm={() => onConfirm(lock.lockId)}
-      />
-    </AlertDialog>
+    <SdkConfirmDialog
+      trigger={<><Unlock size={14} aria-hidden="true" /> Force unlock</>}
+      title={`Force unlock ${stack}?`}
+      description="This releases the current lock and cancels the operation that holds it."
+      confirmLabel="Confirm force unlock"
+      agentConfirmation={`Releases the lock on stack ${stack} and cancels the active operation`}
+      pendingAnnouncement="Releasing stack lock"
+      pending={pending}
+      onConfirm={() => onConfirm(lock.lockId)}
+    />
   );
 }
 
@@ -161,61 +146,22 @@ function DeleteDialog({ name, stackRef, disabled, onConfirm }: {
   disabled?: boolean;
   onConfirm: SettingsProps["onDeleteStack"];
 }) {
-  const [confirmation, setConfirmation] = useState("");
   return (
-    <AlertDialog onOpenChange={(open) => { if (!open) setConfirmation(""); }} pendingAnnouncement="Deleting stack">
-      <AlertDialogTrigger disabled={disabled} className={sdkButtonClass("outline", "sm", "text-destructive")}>
-        <Trash2 size={14} aria-hidden="true" /> Delete stack
-      </AlertDialogTrigger>
-      <Confirmation
-        title={`Delete ${name} permanently?`}
-        description="This removes this stack, its state, and its complete run history."
-        confirmLabel="Delete permanently"
-        agentConfirmation={`Permanently deletes stack ${stackRef} and its run history`}
-        disabled={disabled || confirmation !== name}
-        onConfirm={onConfirm}
-      >
-        <Field className="mt-4 grid gap-1.5">
-          <FieldLabel className="text-xs font-medium">Confirm stack name</FieldLabel>
-          <Input value={confirmation} onValueChange={setConfirmation} autoComplete="off" className={cn(sdkStandaloneInputClass, "font-mono")} />
-          <FieldDescription className="text-xs text-muted-foreground">
-            Type <code className="text-foreground">{name}</code> to enable deletion.
-          </FieldDescription>
-        </Field>
-      </Confirmation>
-    </AlertDialog>
-  );
-}
-
-function Confirmation({ title, description, confirmLabel, agentConfirmation, disabled, onConfirm, children }: {
-  title: string;
-  description: string;
-  confirmLabel: string;
-  agentConfirmation: string;
-  disabled?: boolean;
-  onConfirm: () => Promise<unknown> | void;
-  children?: ReactNode;
-}) {
-  return (
-    <>
-      <AlertDialogBackdrop className={sdkDialogBackdropClass} />
-      <AlertDialogContent className={sdkDialogContentClass}>
-        <AlertDialogTitle className="text-lg font-semibold">{title}</AlertDialogTitle>
-        <AlertDialogDescription className="mt-1 text-sm text-muted-foreground">{description}</AlertDialogDescription>
-        {children}
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <AlertDialogClose className={sdkButtonClass("outline")}>Cancel</AlertDialogClose>
-          <AlertDialogClose
-            value="confirm"
-            action={onConfirm}
-            disabled={disabled}
-            data-agent-confirm={agentConfirmation}
-            className={sdkButtonClass("destructive")}
-          >
-            {confirmLabel}
-          </AlertDialogClose>
-        </div>
-      </AlertDialogContent>
-    </>
+    <SdkConfirmDialog
+      trigger={<><Trash2 size={14} aria-hidden="true" /> Delete stack</>}
+      triggerDisabled={disabled}
+      title={`Delete ${name} permanently?`}
+      description="This removes this stack, its state, and its complete run history."
+      confirmLabel="Delete permanently"
+      agentConfirmation={`Permanently deletes stack ${stackRef} and its run history`}
+      pendingAnnouncement="Deleting stack"
+      pending={disabled}
+      requireText={{
+        label: "Confirm stack name",
+        value: name,
+        hint: <>Type <code className="text-foreground">{name}</code> to enable deletion.</>,
+      }}
+      onConfirm={onConfirm}
+    />
   );
 }
