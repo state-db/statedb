@@ -643,9 +643,12 @@ export function SdkDataTable<T>({
   filter,
   pageSize = 50,
   serverPaging,
+  sortScope,
 }: {
   label: string;
   noun: string;
+  // Names sort buttons "Sort <scope> by <header>" when a page has two tables.
+  sortScope?: string;
   rows: T[];
   rowKey: (row: T) => string;
   columns: SdkColumn<T>[];
@@ -703,7 +706,7 @@ export function SdkDataTable<T>({
                       <span className="sr-only">{column.header}</span>
                     ) : column.sortValue ? (
                       <Button
-                        aria-label={`Sort by ${column.header}`}
+                        aria-label={sortScope ? `Sort ${sortScope} by ${column.header}` : `Sort by ${column.header}`}
                         onClick={() => setSort((current) => nextSort(current, column.id))}
                         className={sdkButtonClass("ghost", "xs", "-ml-2 gap-1 text-xs font-medium text-muted-foreground")}
                       >

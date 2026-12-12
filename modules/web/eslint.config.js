@@ -13,9 +13,6 @@ const widgetRoles =
 const legacyFiles = [
   "src/components/ui/**",
   "src/components/console/ErrorAlert.tsx",
-  "src/components/console/Timestamp.tsx",
-  "src/main.tsx",
-  "src/routes/admin-operations.tsx",
   "src/routes/integrations.tsx",
 ];
 
