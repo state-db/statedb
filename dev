@@ -23,6 +23,7 @@ usage: ./dev <command>
   native-contract focused native-agent metadata verification in that VM
   schema          regenerate the readable PostgreSQL schema in that VM
   notices         regenerate THIRD-PARTY-NOTICES.txt in that VM
+  web-lock        update modules/web/bun.lock in that VM
   publish-candidate build, publish, and gate this machine's architecture candidate
   ci-protocol     same protocol task on an ephemeral GitHub-hosted runner
   signoff         run check, then publish signoff/ci for the exact commit
@@ -195,6 +196,11 @@ run_isolated_task() {
     [[ $# -eq 0 ]] || fail "internal schema task takes no arguments"
     step schema
     ./bin/generate-db-schema
+    ;;
+  web-lock)
+    [[ $# -eq 0 ]] || fail "internal web-lock task takes no arguments"
+    step web-lock
+    (cd modules/web && bun install)
     ;;
   native-contract)
     [[ $# -eq 0 ]] || fail "internal native-contract task takes no arguments"
@@ -411,12 +417,19 @@ quick|check|protocol|native-contract)
   [[ $# -eq 0 ]] || fail "$command takes no arguments"
   run_isolated "$command"
   ;;
-notices|schema)
+notices|schema|web-lock)
   [[ $# -eq 0 ]] || fail "$command takes no arguments"
   run_isolated "$command"
   tmp=$(mktemp)
   trap 'rm -f "$tmp"' EXIT
-  if [[ $command == notices ]]; then
+  if [[ $command == web-lock ]]; then
+    limactl shell "$VERIFY_VM" cat /tmp/state-db-workspace/modules/web/bun.lock >"$tmp"
+    [[ -s $tmp ]] || fail "the guest produced an empty modules/web/bun.lock"
+    { IFS= read -r lock_open && IFS= read -r lock_version; } <"$tmp"
+    [[ $lock_open == '{' && $lock_version == '  "lockfileVersion": 1,' ]] ||
+      fail "the guest produced an invalid modules/web/bun.lock"
+    mv "$tmp" modules/web/bun.lock
+  elif [[ $command == notices ]]; then
     limactl shell "$VERIFY_VM" cat /tmp/state-db-workspace/THIRD-PARTY-NOTICES.txt >"$tmp"
     [[ -s $tmp ]] || fail "the guest produced an empty THIRD-PARTY-NOTICES.txt"
     IFS= read -r notices_header <"$tmp"

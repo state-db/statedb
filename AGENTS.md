@@ -38,6 +38,7 @@ rationale into this file; keep the owning document or code comment current.
 ./dev native-contract  native-image reachability contract
 ./dev schema           regenerate the readable PostgreSQL schema
 ./dev notices          regenerate dependency notices
+./dev web-lock         update the web console lockfile
 ./dev publish-candidate build, publish, and gate this machine's architecture candidate
 ./dev signoff          clean-VM check and publish status for an exact commit
 ```
@@ -51,6 +52,7 @@ rationale into this file; keep the owning document or code comment current.
   publishes an image to the candidate registry. Run `./dev notices` only when
   notices need regeneration.
 - Run `./dev schema` after a Flyway migration changes the current schema.
+- Run `./dev web-lock` after changing `modules/web/package.json`.
 - Builds, tests, and dependency resolution used for verification must go
   through public `./dev` intents. Do not invoke Maven, Bun, Go, or their task
   functions directly under host credentials. `./dev -- ...` is a human escape
