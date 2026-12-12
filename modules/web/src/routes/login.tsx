@@ -1,26 +1,19 @@
 import { FormEvent, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { Button } from "@ui-sdk/react/button";
+import { Field, FieldError, FieldLabel } from "@ui-sdk/react/field";
+import {
+  PasswordInput,
+  PasswordInputControl,
+  PasswordInputToggle,
+} from "@ui-sdk/react/password-input";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 import { BrandMark } from "@/components/brand/BrandMark";
-import { ErrorAlert } from "@/components/console/ErrorAlert";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { SdkCallout, SdkLoadError, SdkSkeleton } from "@/components/sdk/controls";
+import { focusRing, sdkButtonClass, sdkInputGroupClass } from "@/components/sdk/styles";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 export function LoginPage() {
   const searchParams = useMemo(
@@ -39,34 +32,36 @@ export function LoginPage() {
   });
 
   return (
-    <main className="flex min-h-full items-center justify-center bg-background p-6">
-      <Card className="w-full max-w-sm">
-        <CardHeader className="items-center text-center">
+    <main className="flex min-h-full items-center justify-center bg-background p-4 sm:p-6">
+      <section
+        aria-labelledby="login-title"
+        className="flex w-full max-w-sm flex-col gap-6 rounded-xl border bg-card p-6 text-card-foreground shadow-sm"
+      >
+        <header className="flex flex-col items-center gap-1.5 text-center">
           <BrandMark className="mb-2 h-12 w-12" />
           <div className="text-sm font-semibold text-muted-foreground">
             state<span className="text-[var(--tide-deep)] dark:text-[var(--tide-lit)]">db</span>
           </div>
-          <CardTitle className="text-xl">Sign in to statedb</CardTitle>
-          <CardDescription>
+          <h1 id="login-title" className="text-xl font-semibold tracking-tight">
+            Sign in to statedb
+          </h1>
+          <p className="text-sm text-muted-foreground">
             Use your configured identity provider to open the console.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+          </p>
+        </header>
+        <div className="flex flex-col gap-4">
           {failedProvider && (
-            <Alert variant="destructive">
-              <AlertCircle />
-              <AlertTitle>Sign-in failed</AlertTitle>
-              <AlertDescription>
-                Sign-in failed at {failedProvider}.
-              </AlertDescription>
-            </Alert>
+            <SdkCallout tone="destructive" title="Sign-in failed">
+              Sign-in failed at {failedProvider}.
+            </SdkCallout>
           )}
 
           {providersQuery.isLoading && <ProviderSkeleton />}
 
           {providersQuery.isError && (
-            <ErrorAlert
+            <SdkLoadError
               title="Could not load sign-in providers"
+              retryLabel="Retry loading sign-in providers"
               error={providersQuery.error}
               onRetry={() => void providersQuery.refetch()}
             />
@@ -74,64 +69,54 @@ export function LoginPage() {
 
           {providersQuery.isSuccess &&
             (providersQuery.data.providers.length > 0 ? (
-              <div className="space-y-2">
+              <ul aria-label="Sign-in providers" className="flex flex-col gap-2">
                 {providersQuery.data.providers.map((provider) => (
-                  <Button
-                    key={provider.name}
-                    asChild
-                    variant="outline"
-                    className="w-full justify-center"
-                  >
-                    <a
-                      href={providerLoginUrl(provider.name, returnTo)}
-                      referrerPolicy="no-referrer"
+                  <li key={provider.name}>
+                    <Button
+                      render={
+                        <a
+                          href={providerLoginUrl(provider.name, returnTo)}
+                          referrerPolicy="no-referrer"
+                        />
+                      }
+                      className={sdkButtonClass("outline", "md", "w-full justify-center")}
                     >
                       {provider.displayName || provider.name}
-                    </a>
-                  </Button>
+                    </Button>
+                  </li>
                 ))}
-              </div>
+              </ul>
             ) : providersQuery.data.breakGlass ? (
               <BreakGlassForm returnTo={returnTo} />
             ) : (
-              <NoSignInMethods />
+              <SdkCallout title="No sign-in methods available">
+                Configure an OIDC provider to sign in, or set
+                STATEDB_LOCAL_GLASS_PASSWORD_HASH to enable break-glass access.
+              </SdkCallout>
             ))}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     </main>
   );
 }
 
 function ProviderSkeleton() {
   return (
-    <div className="space-y-2">
-      <Skeleton className="h-9 w-full" />
-      <Skeleton className="h-9 w-full" />
+    <div className="flex flex-col gap-2">
+      <SdkSkeleton className="h-9 w-full" />
+      <SdkSkeleton className="h-9 w-full" />
     </div>
   );
 }
 
-function NoSignInMethods() {
-  return (
-    <Alert>
-      <AlertCircle />
-      <AlertTitle>No sign-in methods available</AlertTitle>
-      <AlertDescription>
-        Configure an OIDC provider to sign in, or set
-        STATEDB_LOCAL_GLASS_PASSWORD_HASH to enable break-glass access.
-      </AlertDescription>
-    </Alert>
-  );
-}
-
 function BreakGlassForm({ returnTo }: { returnTo: string }) {
+  const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState(false);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const password = new FormData(event.currentTarget).get("password");
-    if (typeof password !== "string" || password.length === 0) {
+    if (password.length === 0) {
       return;
     }
     setSubmitting(true);
@@ -146,38 +131,54 @@ function BreakGlassForm({ returnTo }: { returnTo: string }) {
   }
 
   return (
-    <form className="space-y-4" onSubmit={(event) => void onSubmit(event)}>
-      <Alert>
-        <AlertCircle />
-        <AlertTitle>No OIDC providers are enabled</AlertTitle>
-        <AlertDescription>
-          Break-glass sign-in accepts the operator password from localhost only,
-          unless remote access was explicitly allowed at deploy time.
-        </AlertDescription>
-      </Alert>
+    <form className="flex flex-col gap-4" onSubmit={(event) => void onSubmit(event)}>
+      <SdkCallout tone="warning" title="No OIDC providers are enabled">
+        Break-glass sign-in accepts the operator password from localhost only,
+        unless remote access was explicitly allowed at deploy time.
+      </SdkCallout>
 
       {failed && (
-        <Alert variant="destructive">
-          <AlertCircle />
-          <AlertTitle>Sign-in failed</AlertTitle>
-          <AlertDescription>
-            Wrong password, or break-glass is not available from this address.
-          </AlertDescription>
-        </Alert>
+        <SdkCallout tone="destructive" title="Sign-in failed">
+          Wrong password, or break-glass is not available from this address.
+        </SdkCallout>
       )}
 
-      <div className="space-y-2">
-        <Label htmlFor="break-glass-password">Password</Label>
-        <Input
-          id="break-glass-password"
+      <Field className="flex flex-col gap-1.5">
+        <FieldLabel className="text-sm font-medium">Password</FieldLabel>
+        <PasswordInput
           name="password"
-          type="password"
-          autoComplete="current-password"
           required
-        />
-      </div>
-      <Button type="submit" className="w-full" disabled={submitting}>
-        {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+          value={password}
+          onValueChange={(value) => setPassword(value)}
+          className={cn(sdkInputGroupClass, "h-9 text-sm has-[[aria-invalid=true]]:border-destructive")}
+        >
+          <PasswordInputControl className="w-full min-w-0 bg-transparent text-sm text-foreground outline-none" />
+          <PasswordInputToggle
+            aria-label="Show password"
+            className={cn(
+              "inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer",
+              focusRing,
+            )}
+          >
+            {(state) =>
+              state.visible ? (
+                <EyeOff className="size-4" aria-hidden="true" />
+              ) : (
+                <Eye className="size-4" aria-hidden="true" />
+              )
+            }
+          </PasswordInputToggle>
+        </PasswordInput>
+        <FieldError match="valueMissing" className="text-xs text-destructive">
+          Enter the operator password.
+        </FieldError>
+      </Field>
+      <Button
+        type="submit"
+        disabled={submitting}
+        className={sdkButtonClass("primary", "md", "w-full justify-center")}
+      >
+        {submitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
         Sign in
       </Button>
     </form>
