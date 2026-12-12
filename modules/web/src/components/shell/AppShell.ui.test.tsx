@@ -1,0 +1,190 @@
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createAgent } from "@ui-sdk/react/agent";
+import { toast } from "@ui-sdk/react/toast";
+
+import { AppShell, DESKTOP_QUERY } from "@/components/shell/AppShell";
+import { ThemeProvider } from "@/components/theme/ThemeProvider";
+import { api, type AdminOrganization, type CurrentUser } from "@/lib/api";
+import { createTestRouter, setMediaMatches } from "@/test/dom";
+
+const agent = createAgent();
+
+afterEach(() => {
+  cleanup();
+  mock.restore();
+  toast.dismiss();
+  window.localStorage.clear();
+  document.documentElement.classList.remove("dark");
+  setMediaMatches(() => false);
+});
+
+const ADMIN: CurrentUser = {
+  id: "u-admin",
+  iss: "https://idp.test",
+  sub: "admin",
+  email: "admin@example.com",
+  name: "Admin Owner",
+  siteAdmin: true,
+  organizations: [],
+};
+
+const DEVELOPER: CurrentUser = {
+  id: "u-dev",
+  iss: "https://idp.test",
+  sub: "developer",
+  email: "dev@example.com",
+  name: "Dev Eloper",
+  siteAdmin: false,
+  organizations: [
+    { name: "acme", displayName: "Acme", role: "owner" },
+    { name: "beta", displayName: "Beta Corp", role: "member" },
+  ],
+};
+
+function adminOrg(name: string): AdminOrganization {
+  return { id: `org-${name}`, name, displayName: name.toUpperCase(), members: 1, stacks: 0, createdAt: "2026-01-01T00:00:00Z" };
+}
+
+function renderShell({
+  user,
+  desktop,
+  path = "/console",
+  orgs = [adminOrg("acme"), adminOrg("beta")],
+}: {
+  user: CurrentUser;
+  desktop: boolean;
+  path?: string;
+  orgs?: AdminOrganization[];
+}) {
+  setMediaMatches((query) => desktop && query === DESKTOP_QUERY);
+  spyOn(api.user, "get").mockImplementation(() => Promise.resolve(user));
+  spyOn(api.admin.orgs, "list").mockImplementation(() => Promise.resolve(orgs));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router, Provider } = createTestRouter(
+    () => (
+      <QueryClientProvider client={client}>
+        <ThemeProvider>
+          <AppShell />
+        </ThemeProvider>
+      </QueryClientProvider>
+    ),
+    path,
+  );
+  render(<Provider />);
+  return router;
+}
+
+function assertEveryControlNamed() {
+  const entries = agent
+    .snapshot()
+    .filter((entry) => !entry.offPage && entry.component !== "more" && entry.component !== "closed");
+  for (const entry of entries) {
+    expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
+  }
+  return entries.map((entry) => entry.label);
+}
+
+describe("AppShell", () => {
+  test("renders one sidebar on desktop with the current page marked", async () => {
+    renderShell({ user: ADMIN, desktop: true, path: "/console/admin/orgs" });
+
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    expect(screen.queryByRole("button", { name: "Open navigation" })).toBeNull();
+    expect(screen.getAllByRole("navigation", { name: "Console" })).toHaveLength(1);
+
+    const orgs = within(nav).getByRole("link", { name: "Orgs" });
+    expect(orgs.getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByRole("link", { name: "Stacks" }).getAttribute("aria-current")).toBeNull();
+    for (const name of ["Tokens", "Integrations", "Providers", "Users", "Service tokens", "Operations"]) {
+      expect(within(nav).getByRole("link", { name })).toBeTruthy();
+    }
+    expect(within(nav).getByRole("list", { name: "Manage" })).toBeTruthy();
+
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "console" }).getAttribute("aria-current")).toBeNull();
+    expect(within(crumbs).getByText("orgs").getAttribute("aria-current")).toBe("page");
+
+    await screen.findByRole("button", { name: "Organization: All organizations" });
+    const labels = assertEveryControlNamed();
+    expect(labels).toContain("Account: admin@example.com");
+  });
+
+  test("moves the navigation into a drawer on phones and closes it after navigating", async () => {
+    const router = renderShell({ user: DEVELOPER, desktop: false });
+
+    await screen.findByRole("button", { name: "Open navigation" });
+    expect(screen.queryByRole("navigation", { name: "Console" })).toBeNull();
+    assertEveryControlNamed();
+
+    const opened = await agent.act({ steps: [{ ref: "Open navigation", action: "press" }] });
+    expect(opened.ok, opened.error?.message).toBe(true);
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    expect(within(nav).getByRole("link", { name: "Integrations" })).toBeTruthy();
+    expect(within(nav).queryByRole("link", { name: "Providers" })).toBeNull();
+
+    await userEvent.click(within(nav).getByRole("link", { name: "Tokens" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/console/account/tokens"));
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Console" })).toBeNull());
+  });
+
+  test("switches between desktop and phone layouts when the viewport changes", async () => {
+    renderShell({ user: DEVELOPER, desktop: true });
+    await screen.findByRole("navigation", { name: "Console" });
+
+    act(() => setMediaMatches(() => false));
+    expect(screen.queryByRole("navigation", { name: "Console" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open navigation" })).toBeTruthy();
+  });
+
+  test("lets a member switch organizations from a menu", async () => {
+    const router = renderShell({ user: DEVELOPER, desktop: true });
+    await screen.findByRole("navigation", { name: "Console" });
+
+    const picked = await agent.act({
+      steps: [{ ref: "Organization: All organizations", action: "press", args: ["Beta Corp member"] }],
+    });
+    expect(picked.ok, picked.error?.message).toBe(true);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/console/beta"));
+    expect(window.localStorage.getItem("state-db-selected-org")).toBe("beta");
+    expect(await screen.findByRole("button", { name: "Organization: Beta Corp" })).toBeTruthy();
+  });
+
+  test("lets an admin search organizations and caps the list", async () => {
+    const orgs = Array.from({ length: 60 }, (_, index) => adminOrg(`org-${String(index).padStart(2, "0")}`));
+    const router = renderShell({ user: ADMIN, desktop: true, orgs });
+    const trigger = await screen.findByRole("button", { name: "Organization: All organizations" });
+
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Switch organization" });
+    expect(within(dialog).getAllByRole("option")).toHaveLength(51);
+    expect(within(dialog).getByText("10 more — refine your search.")).toBeTruthy();
+
+    await userEvent.type(within(dialog).getByRole("combobox", { name: "Search organizations" }), "org-42");
+    await waitFor(() => expect(within(dialog).getAllByRole("option")).toHaveLength(1));
+    await userEvent.click(within(dialog).getByRole("option", { name: "ORG-42" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/console/org-42"));
+    expect(window.localStorage.getItem("state-db-selected-org")).toBe("org-42");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch organization" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Organization: ORG-42" }));
+  });
+
+  test("toggles the theme from the account menu", async () => {
+    renderShell({ user: ADMIN, desktop: true });
+    await screen.findByRole("navigation", { name: "Console" });
+
+    const toggled = await agent.act({
+      steps: [{ ref: "Account: admin@example.com", action: "press", args: ["Dark mode system"] }],
+    });
+    expect(toggled.ok, toggled.error?.message).toBe(true);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(window.localStorage.getItem("state-db-theme")).toBe("dark");
+
+    await userEvent.click(screen.getByRole("button", { name: "Account: admin@example.com" }));
+    expect(await screen.findByRole("menuitem", { name: "Light mode" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeTruthy();
+  });
+});

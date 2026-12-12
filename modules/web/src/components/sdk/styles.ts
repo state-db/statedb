@@ -101,6 +101,9 @@ export const sdkMenuSeparatorClass = "my-1 h-px bg-border/80";
 export const sdkDrawerBackdropClass =
   "fixed inset-0 bg-black/45 backdrop-blur-[1px]";
 
+export const sdkDrawerContentLeftClass =
+  "flex h-dvh w-72 max-w-[85vw] flex-col border-r border-border bg-sidebar text-sidebar-foreground shadow-2xl outline-none";
+
 export const sdkDrawerContentRightClass =
   "flex h-dvh w-[min(46rem,94vw)] flex-col border-l border-border bg-card text-card-foreground shadow-2xl outline-none";
 

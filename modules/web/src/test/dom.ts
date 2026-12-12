@@ -95,6 +95,14 @@ const FORCE_WINDOW_KEYS = new Set([
 ]);
 
 let installed = false;
+let mediaMatcher: (query: string) => boolean = () => false;
+const mediaListeners = new Set<() => void>();
+
+/** Decides which media queries match, and notifies subscribers. Reset with `setMediaMatches(() => false)`. */
+export function setMediaMatches(matcher: (query: string) => boolean) {
+  mediaMatcher = matcher;
+  for (const listener of [...mediaListeners]) listener();
+}
 
 export function setupDom() {
   if (installed) return;
@@ -149,14 +157,16 @@ export function setupDom() {
 
   Object.defineProperty(dom.window, "matchMedia", {
     writable: true,
-    value: () => ({
-      matches: false,
-      media: "",
+    value: (query: string) => ({
+      get matches() {
+        return mediaMatcher(query);
+      },
+      media: query,
       onchange: null,
       addListener: () => {},
       removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
+      addEventListener: (_type: string, listener: () => void) => mediaListeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => mediaListeners.delete(listener),
       dispatchEvent: () => false,
     }),
   });
