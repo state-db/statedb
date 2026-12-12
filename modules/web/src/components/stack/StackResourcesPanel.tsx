@@ -15,7 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/console/EmptyState";
 import { SdkOptionSelect, SdkPagination, SdkSearchField, SdkSegmentedTabs } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkSegmentedClass } from "@/components/sdk/styles";
-import { ResourceInspector } from "@/components/stack/ResourceInspector";
+import { PendingDeleteBadge, ResourceInspector } from "@/components/stack/ResourceInspector";
 import {
   buildResourceRows,
   buildResourceTree,
@@ -23,11 +23,15 @@ import {
   computeDependentsMap,
   computeProviderBreakdown,
   filterResourceRows,
+  indexResourcesByUrn,
   pageResources,
   RESOURCE_PAGE_SIZE,
+  resourceControlName,
+  resourceIdentities,
   resourceName,
   resourceType,
   sortResources,
+  type ResourceIdentity,
   type ResourceKindFilter,
   type ResourceSortKey,
   type ViewMode,
@@ -77,8 +81,13 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
     return () => observer.disconnect();
   }, [hasResources]);
 
-  const selectedUrn = trail[trail.length - 1] ?? null;
-  const resourcesByUrn = useMemo(() => new Map(resources.map((resource) => [resource.urn, resource])), [resources]);
+  const selectedKey = trail[trail.length - 1] ?? null;
+  const identities = useMemo(() => resourceIdentities(resources), [resources]);
+  const resourcesByKey = useMemo(
+    () => new Map(resources.map((resource) => [identities.get(resource)!.key, resource])),
+    [resources, identities],
+  );
+  const resourcesByUrn = useMemo(() => indexResourcesByUrn(resources), [resources]);
   const dependentsByUrn = useMemo(() => computeDependentsMap(resources), [resources]);
   const rows = useMemo(() => buildResourceRows(resources), [resources]);
   const providers = useMemo(() => computeProviderBreakdown(resources), [resources]);
@@ -90,8 +99,8 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
     [filtered, sort, view],
   );
   const visible = pageResources(sorted, page, RESOURCE_PAGE_SIZE);
-  const selected = selectedUrn ? resourcesByUrn.get(selectedUrn) : undefined;
-  const previous = resourcesByUrn.get(trail[trail.length - 2] ?? "");
+  const selected = selectedKey ? resourcesByKey.get(selectedKey) : undefined;
+  const previous = resourcesByKey.get(trail[trail.length - 2] ?? "");
   const hasResourceKinds = resources.some((resource) => resource.custom === false)
     && resources.some((resource) => resource.custom !== false);
 
@@ -128,30 +137,36 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
             key={JSON.stringify([query.trim(), providerFilter, kind, visible.page])}
             resources={filterActive ? visible.rows : filtered}
             allResources={resources}
-            resourcesByUrn={resourcesByUrn}
+            resourcesByKey={resourcesByKey}
+            identities={identities}
             includeAncestors={filterActive}
-            selectedUrn={selectedUrn}
-            onSelect={(urn) => setTrail([urn])}
+            selectedKey={selectedKey}
+            onSelect={(key) => setTrail([key])}
           />
         ) : (
           <ul aria-label="Resource inventory" className="divide-y divide-border">
-            {visible.rows.map((resource) => (
-              <li key={resource.urn}>
-                <Button
-                  aria-label={`Inspect ${resourceName(resource)}`}
-                  aria-current={resource.urn === selectedUrn || undefined}
-                  onClick={() => setTrail([resource.urn])}
-                  className="group flex w-full min-w-0 cursor-pointer items-center gap-3 border-l-2 border-transparent px-3 py-2.5 text-left hover:bg-accent/55 focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-primary aria-[current=true]:bg-primary/9 sm:px-4"
-                >
-                  <ResourceIcon resource={resource} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold" title={resourceName(resource)}>{resourceName(resource)}</span>
-                    <span className="block truncate font-mono text-xs text-muted-foreground" title={resourceType(resource)}>{resourceType(resource)}</span>
-                  </span>
-                  <ChevronRight size={15} className="shrink-0 text-muted-foreground group-aria-[current=true]:text-primary" aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
+            {visible.rows.map((resource) => {
+              const identity = identities.get(resource)!;
+              const key = identity.key;
+              return (
+                <li key={key}>
+                  <Button
+                    aria-label={`Inspect ${resourceControlName(resource, identity)}`}
+                    aria-current={key === selectedKey || undefined}
+                    onClick={() => setTrail([key])}
+                    className="group flex w-full min-w-0 cursor-pointer items-center gap-3 border-l-2 border-transparent px-3 py-2.5 text-left hover:bg-accent/55 focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-primary aria-[current=true]:bg-primary/9 sm:px-4"
+                  >
+                    <ResourceIcon resource={resource} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold" title={resourceName(resource)}>{resourceName(resource)}</span>
+                      <span className="block truncate font-mono text-xs text-muted-foreground" title={resourceType(resource)}>{resourceType(resource)}</span>
+                    </span>
+                    <PendingDeleteBadge identity={identity} />
+                    <ChevronRight size={15} className="shrink-0 text-muted-foreground group-aria-[current=true]:text-primary" aria-hidden="true" />
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
@@ -175,11 +190,15 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
   const inspector = selected && (
     <ResourceInspector
       resource={selected}
+      identities={identities}
       resourcesByUrn={resourcesByUrn}
       dependents={dependentsByUrn.get(selected.urn) ?? []}
       previous={previous}
       mode={wide ? "pane" : "drawer"}
-      onNavigate={(urn) => setTrail((current) => current[current.length - 1] === urn ? current : [...current, urn])}
+      onNavigate={(target) => {
+        const key = identities.get(target)!.key;
+        setTrail((current) => current[current.length - 1] === key ? current : [...current, key]);
+      }}
       onBack={() => setTrail((current) => current.slice(0, -1))}
       onClose={() => setTrail([])}
     />
@@ -276,17 +295,19 @@ function ResourceIcon({ resource }: { resource: PulumiResource }) {
 function ResourceHierarchy({
   resources,
   allResources,
-  resourcesByUrn,
+  resourcesByKey,
+  identities,
   includeAncestors,
-  selectedUrn,
+  selectedKey,
   onSelect,
 }: {
   resources: PulumiResource[];
   allResources: PulumiResource[];
-  resourcesByUrn: Map<string, PulumiResource>;
+  resourcesByKey: Map<string, PulumiResource>;
+  identities: Map<PulumiResource, ResourceIdentity>;
   includeAncestors: boolean;
-  selectedUrn: string | null;
-  onSelect: (urn: string) => void;
+  selectedKey: string | null;
+  onSelect: (key: string) => void;
 }) {
   const [controller] = useState(() => createTreeController());
   const hierarchy = useMemo(
@@ -310,23 +331,33 @@ function ResourceHierarchy({
         aria-label="Resource hierarchy"
         items={hierarchy.items}
         defaultExpanded={hierarchy.defaultExpanded}
-        value={selectedUrn}
-        onValueChange={(urn) => { if (typeof urn === "string") onSelect(urn); }}
+        value={selectedKey}
+        onValueChange={(key) => { if (typeof key === "string") onSelect(key); }}
         onAction={onSelect}
         activation="manual"
         expandOnPress={false}
         controller={controller}
         className="p-1.5"
       >
-        <HierarchyNodes items={hierarchy.items} resourcesByUrn={resourcesByUrn} />
+        <HierarchyNodes items={hierarchy.items} resourcesByKey={resourcesByKey} identities={identities} />
       </Tree>
     </>
   );
 }
 
-function HierarchyNodes({ items, resourcesByUrn }: { items: TreeItemData[]; resourcesByUrn: Map<string, PulumiResource> }) {
+function HierarchyNodes({
+  items,
+  resourcesByKey,
+  identities,
+}: {
+  items: TreeItemData[];
+  resourcesByKey: Map<string, PulumiResource>;
+  identities: Map<PulumiResource, ResourceIdentity>;
+}) {
   return items.map((item) => {
-    const resource = resourcesByUrn.get(item.value);
+    const resource = resourcesByKey.get(item.value);
+    const identity = resource && identities.get(resource);
+    const pending = Boolean(identity?.pendingDelete);
     const branch = Boolean(item.children?.length);
     return (
       <TreeItem key={item.value} value={item.value} label={item.label} className="group/tree outline-none">
@@ -337,13 +368,15 @@ function HierarchyNodes({ items, resourcesByUrn }: { items: TreeItemData[]; reso
             </TreeItemIndicator>
           ) : <span className="w-5 shrink-0" aria-hidden="true" />}
           {resource && <ResourceIcon resource={resource} />}
-          <span className="min-w-0">
+          {pending && <span className="sr-only">{item.label}</span>}
+          <span className="min-w-0" aria-hidden={pending || undefined}>
             <span className="block truncate text-sm font-medium">{resource ? resourceName(resource) : item.label}</span>
             {resource && <span className="block truncate font-mono text-xs text-muted-foreground" title={resourceType(resource)}>{resourceType(resource)}</span>}
           </span>
+          {pending && <span aria-hidden="true"><PendingDeleteBadge identity={identity} /></span>}
         </TreeItemLabel>
         {branch && item.children && (
-          <TreeGroup><HierarchyNodes items={item.children} resourcesByUrn={resourcesByUrn} /></TreeGroup>
+          <TreeGroup><HierarchyNodes items={item.children} resourcesByKey={resourcesByKey} identities={identities} /></TreeGroup>
         )}
       </TreeItem>
     );

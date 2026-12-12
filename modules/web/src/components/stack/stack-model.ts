@@ -35,7 +35,13 @@ export interface ResourceListRow {
   searchText: string;
 }
 
+export interface ResourceIdentity {
+  key: string;
+  pendingDelete?: { ordinal: number; count: number };
+}
+
 export interface ResourceTreeModel {
+  identities: Map<PulumiResource, ResourceIdentity>;
   roots: PulumiResource[];
   children: Map<string, PulumiResource[]>;
   childCounts: Map<string, number>;
@@ -50,6 +56,57 @@ export interface ProviderCount {
 export function resourceName(resource: PulumiResource): string {
   const parts = resource.urn.split("::");
   return parts[parts.length - 1] ?? resource.urn;
+}
+
+export function isPendingDelete(resource: PulumiResource): boolean {
+  return resource.delete === true;
+}
+
+// A replacement leaves the old entry under the same URN with `delete: true` until its delete step runs.
+export function resourceIdentities(resources: PulumiResource[]): Map<PulumiResource, ResourceIdentity> {
+  const identities = new Map<PulumiResource, ResourceIdentity>();
+  const copies = new Map<string, PulumiResource[]>();
+  const keyCounts = new Map<string, number>();
+  for (const resource of resources) {
+    if (!isPendingDelete(resource)) {
+      identities.set(resource, { key: resource.urn });
+      continue;
+    }
+    copies.set(resource.urn, [...(copies.get(resource.urn) ?? []), resource]);
+    const base = `pending-delete:${typeof resource.id === "string" ? resource.id : ""}:${resource.urn}`;
+    const seen = (keyCounts.get(base) ?? 0) + 1;
+    keyCounts.set(base, seen);
+    identities.set(resource, { key: seen === 1 ? base : `${base}:${seen}` });
+  }
+  for (const pending of copies.values()) {
+    pending.forEach((resource, index) => {
+      identities.get(resource)!.pendingDelete = { ordinal: index + 1, count: pending.length };
+    });
+  }
+  return identities;
+}
+
+export function resourceControlName(resource: PulumiResource, identity?: ResourceIdentity): string {
+  const pending = identity?.pendingDelete;
+  if (!pending) return resourceName(resource);
+  return `pending-delete copy${pending.count > 1 ? ` ${pending.ordinal}` : ""} of ${resourceName(resource)}`;
+}
+
+export function pendingDeleteBadgeText(identity?: ResourceIdentity): string | null {
+  const pending = identity?.pendingDelete;
+  if (!pending) return null;
+  return pending.count > 1 ? `Pending delete ${pending.ordinal}` : "Pending delete";
+}
+
+export function indexResourcesByUrn(resources: PulumiResource[]): Map<string, PulumiResource> {
+  const byUrn = new Map<string, PulumiResource>();
+  for (const resource of resources) {
+    const existing = byUrn.get(resource.urn);
+    if (!existing || (isPendingDelete(existing) && !isPendingDelete(resource))) {
+      byUrn.set(resource.urn, resource);
+    }
+  }
+  return byUrn;
 }
 
 export function resourceType(resource: PulumiResource): string {
@@ -178,8 +235,8 @@ export function buildResourceTree(
   allResources: PulumiResource[],
   options: { includeAncestors?: boolean } = {},
 ): ResourceTreeModel {
-  const byUrn = new Map(allResources.map((resource) => [resource.urn, resource]));
-  const included = new Set(resources.map((resource) => resource.urn));
+  const byUrn = indexResourcesByUrn(allResources);
+  const included = new Set<PulumiResource>(resources);
   const autoExpanded = new Set<string>();
 
   if (options.includeAncestors) {
@@ -187,7 +244,7 @@ export function buildResourceTree(
       const seen = new Set<string>([resource.urn]);
       let parent = resource.parent ? byUrn.get(resource.parent) : undefined;
       while (parent && !seen.has(parent.urn)) {
-        included.add(parent.urn);
+        included.add(parent);
         autoExpanded.add(parent.urn);
         seen.add(parent.urn);
         parent = parent.parent ? byUrn.get(parent.parent) : undefined;
@@ -195,20 +252,22 @@ export function buildResourceTree(
     }
   }
 
-  const ordered = [
-    ...allResources.filter((resource) => included.has(resource.urn)),
-    ...resources.filter((resource) => !byUrn.has(resource.urn)),
-  ];
-  const visibleUrns = new Set(ordered.map((resource) => resource.urn));
+  const listed = new Set(allResources);
+  const unlisted = resources.filter((resource) => !listed.has(resource));
+  const ordered = [...allResources.filter((resource) => included.has(resource)), ...unlisted];
+  const identities = resourceIdentities([...allResources, ...unlisted]);
+  const visibleByUrn = indexResourcesByUrn(ordered);
   const children = new Map<string, PulumiResource[]>();
 
   for (const resource of ordered) {
-    if (!resource.parent || !visibleUrns.has(resource.parent)) continue;
-    const bucket = children.get(resource.parent);
+    const parent = resource.parent ? visibleByUrn.get(resource.parent) : undefined;
+    if (!parent) continue;
+    const parentKey = identities.get(parent)!.key;
+    const bucket = children.get(parentKey);
     if (bucket) {
       bucket.push(resource);
     } else {
-      children.set(resource.parent, [resource]);
+      children.set(parentKey, [resource]);
     }
   }
 
@@ -218,7 +277,8 @@ export function buildResourceTree(
   }
 
   return {
-    roots: ordered.filter((resource) => !resource.parent || !visibleUrns.has(resource.parent)),
+    identities,
+    roots: ordered.filter((resource) => !resource.parent || !visibleByUrn.has(resource.parent)),
     children,
     childCounts,
     autoExpanded,
@@ -238,22 +298,24 @@ export function buildTreeData(model: ResourceTreeModel): {
   const expandAll = totalCount <= TREE_EXPAND_ALL_LIMIT;
 
   function toNode(resource: PulumiResource, depth: number): TreeItemData {
-    const kids = model.children.get(resource.urn) ?? [];
+    const identity = model.identities.get(resource)!;
+    const key = identity.key;
+    const label = identity.pendingDelete
+      ? resourceControlName(resource, identity)
+      : `${resourceName(resource)} ${resourceType(resource)}`;
+    const kids = model.children.get(key) ?? [];
     if (kids.length > 0) {
-      branchValues.push(resource.urn);
+      branchValues.push(key);
       if (model.autoExpanded.has(resource.urn) || defaultTreeBranchOpen(depth, { expandAll })) {
-        defaultExpanded.push(resource.urn);
+        defaultExpanded.push(key);
       }
       return {
-        value: resource.urn,
-        label: `${resourceName(resource)} ${resourceType(resource)}`,
+        value: key,
+        label,
         children: kids.map((child) => toNode(child, depth + 1)),
       };
     }
-    return {
-      value: resource.urn,
-      label: `${resourceName(resource)} ${resourceType(resource)}`,
-    };
+    return { value: key, label };
   }
 
   return {
@@ -279,7 +341,7 @@ export function computeDependentsMap(resources: PulumiResource[]): Map<string, P
   const add = (targetUrn: string, dependent: PulumiResource) => {
     const list = map.get(targetUrn);
     if (list) {
-      if (!list.some((item) => item.urn === dependent.urn)) {
+      if (!list.includes(dependent)) {
         list.push(dependent);
       }
     } else {
