@@ -1,0 +1,176 @@
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createAgent } from "@ui-sdk/react/agent";
+import { toast } from "@ui-sdk/react/toast";
+
+import { api, type ApiToken } from "@/lib/api";
+import { AccountTokensPage } from "@/routes/account-tokens";
+
+let approveConfirm = false;
+const agent = createAgent({
+  allow: (step) => !step.confirm || approveConfirm,
+});
+
+const RAW_TOKEN = "pul-0123456789abcdef0123456789abcdef";
+
+afterEach(() => {
+  cleanup();
+  mock.restore();
+  toast.dismiss();
+  window.localStorage.clear();
+  approveConfirm = false;
+});
+
+function token(id: string, description: string, overrides: Partial<ApiToken> = {}): ApiToken {
+  const now = Date.now();
+  return {
+    id,
+    description,
+    kind: "oidc",
+    createdAt: new Date(now - 3_600_000).toISOString(),
+    expiresAt: new Date(now + 20 * 3_600_000).toISOString(),
+    lastUsedAt: null,
+    ...overrides,
+  };
+}
+
+function renderPage(tokens: ApiToken[]) {
+  spyOn(api.tokens, "list").mockImplementation(() => Promise.resolve(tokens));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <AccountTokensPage />
+    </QueryClientProvider>,
+  );
+}
+
+function namedControls() {
+  const entries = agent
+    .snapshot()
+    .filter((entry) => !entry.offPage && entry.component !== "more" && entry.component !== "closed");
+  for (const entry of entries) {
+    expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
+  }
+  return entries.map((entry) => entry.label);
+}
+
+function descriptions() {
+  const table = screen.getByRole("table", { name: "Tokens" });
+  return within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => within(row).getAllByRole("cell")[0].textContent);
+}
+
+describe("Account tokens page", () => {
+  test("names every control and sorts the table", async () => {
+    renderPage([
+      token("7f000001-0000-0000-0000-0000aaaaaaaa", "CLI token", { lastUsedAt: new Date().toISOString() }),
+      token("7f000001-0000-0000-0000-0000bbbbbbbb", "CLI token"),
+      token("cccccccc-3", "build laptop"),
+    ]);
+    await screen.findByRole("table", { name: "Tokens" });
+
+    const labels = namedControls();
+    for (const label of [
+      "Create CLI token",
+      "Sort by Description",
+      "Sort by Created",
+      "Sort by Expires",
+      "Sort by Last used",
+      "Revoke token CLI token aaaaaaaa",
+      "Revoke token CLI token bbbbbbbb",
+      "Revoke token build laptop",
+    ]) {
+      expect(labels, `${label} is missing from the snapshot`).toContain(label);
+    }
+    expect(new Set(labels).size, "control names are unique").toBe(labels.length);
+
+    const sorted = await agent.act({ steps: [{ ref: "Sort by Description", action: "press" }] });
+    expect(sorted.ok, sorted.error?.message).toBe(true);
+    await waitFor(() => expect(descriptions()).toEqual(["build laptop", "CLI token", "CLI token"]));
+    const header = screen.getByRole("button", { name: "Sort by Description" }).closest("th")!;
+    expect(header.getAttribute("aria-sort")).toBe("ascending");
+
+    await agent.act({ steps: [{ ref: "Sort by Description", action: "press" }] });
+    await waitFor(() => expect(header.getAttribute("aria-sort")).toBe("descending"));
+    expect(descriptions()).toEqual(["CLI token", "CLI token", "build laptop"]);
+  });
+
+  test("revokes a token only after the person approves the confirmation", async () => {
+    const revoke = spyOn(api.tokens, "revoke").mockImplementation(() => Promise.resolve());
+    renderPage([token("cccccccc-3", "build laptop")]);
+    await screen.findByRole("button", { name: "Revoke token build laptop" });
+
+    const steps = [{ ref: "Revoke token build laptop", action: "press", args: ["Revoke forever"] }];
+    const refused = await agent.act({ steps });
+    expect(refused.ok).toBe(false);
+    expect(revoke).not.toHaveBeenCalled();
+
+    approveConfirm = true;
+    const confirmed = await agent.act({ steps });
+    expect(confirmed.ok, confirmed.error?.message).toBe(true);
+    await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+    expect(revoke.mock.calls[0][0]).toBe("cccccccc-3");
+    await screen.findByText("No tokens yet");
+  });
+
+  test("returns focus to the revoke button when the person cancels", async () => {
+    const revoke = spyOn(api.tokens, "revoke").mockImplementation(() => Promise.resolve());
+    renderPage([token("cccccccc-3", "build laptop")]);
+    const trigger = await screen.findByRole("button", { name: "Revoke token build laptop" });
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("alertdialog", { name: "Revoke build laptop?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  test("shows a new token once, hides it from agents, and lets them dismiss it", async () => {
+    const mint = spyOn(api.tokens, "mintCli").mockImplementation(() =>
+      Promise.resolve({ id: "dddddddd-4", token: RAW_TOKEN }),
+    );
+    renderPage([]);
+    await screen.findByText("No tokens yet");
+
+    const created = await agent.act({ steps: [{ ref: "Create CLI token", action: "press" }] });
+    expect(created.ok, created.error?.message).toBe(true);
+    expect(mint).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole("dialog", { name: "Your CLI token" });
+    expect(dialog.textContent).toContain(RAW_TOKEN);
+
+    const snapshot = JSON.stringify(agent.snapshot());
+    expect(snapshot).not.toContain(RAW_TOKEN);
+    expect(snapshot).not.toContain("Copy token");
+    expect(namedControls()).toContain("Your CLI token");
+    const done = screen.getByRole("button", { name: "I've copied it" });
+    expect(done.closest("[data-agent-hidden]")).toBeNull();
+
+    const dismissed = await agent.act({ steps: [{ ref: "Your CLI token", action: "close" }] });
+    expect(dismissed.ok, dismissed.error?.message).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.body.textContent).not.toContain(RAW_TOKEN);
+  });
+
+  test("retries a failed load", async () => {
+    let calls = 0;
+    spyOn(api.tokens, "list").mockImplementation(() => {
+      calls += 1;
+      return calls <= 3 ? Promise.reject(new Error("backend unavailable")) : Promise.resolve([]);
+    });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AccountTokensPage />
+      </QueryClientProvider>,
+    );
+    // The page's query retries twice with backoff before it reports the error.
+    await screen.findByText("Could not load tokens", undefined, { timeout: 6_000 });
+    const retry = await agent.act({ steps: [{ ref: "Retry loading tokens", action: "press" }] });
+    expect(retry.ok, retry.error?.message).toBe(true);
+    await screen.findByText("No tokens yet");
+  }, 10_000);
+});

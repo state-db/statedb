@@ -85,7 +85,7 @@ export const sdkDialogBackdropClass =
   "fixed inset-0 bg-black/55 backdrop-blur-[2px] transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none";
 
 export const sdkDialogContentClass =
-  "fixed inset-0 m-auto h-fit w-[min(32rem,calc(100vw-2rem))] max-h-[85vh] overflow-y-auto rounded-xl border border-border bg-card p-5 text-card-foreground shadow-2xl transition-[opacity,scale] duration-150 data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-96 data-ending-style:opacity-0 motion-reduce:transition-none";
+  "fixed inset-0 m-auto h-fit w-[min(32rem,calc(100vw-2rem))] max-h-[85vh] overflow-y-auto rounded-xl border border-border bg-card p-5 text-left text-card-foreground shadow-2xl transition-[opacity,scale] duration-150 data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-96 data-ending-style:opacity-0 motion-reduce:transition-none";
 
 export const sdkPopoverContentClass =
   "z-50 rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-xl outline-none origin-(--transform-origin) transition-[opacity,scale] duration-120 data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-96 data-ending-style:opacity-0 motion-reduce:transition-none";
@@ -121,3 +121,14 @@ export const sdkCheckboxClass = cn(
   "hover:border-primary/70 data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:opacity-50",
   focusRing,
 );
+
+export const sdkCardClass = "rounded-xl border border-border bg-card text-card-foreground shadow-xs";
+
+export const sdkTableFrameClass = "relative overflow-x-auto rounded-xl border border-border bg-card";
+
+export const sdkTableClass = "w-full border-collapse text-sm";
+
+export const sdkTableHeadCellClass =
+  "h-10 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground";
+
+export const sdkTableCellClass = "border-t border-border/70 px-3 py-2.5 align-middle";

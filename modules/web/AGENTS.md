@@ -27,6 +27,8 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | Disclosure | `Collapsible` |
 | Hierarchy | `Tree` |
 | Paging | `SdkPagination` |
+| Table | `SdkDataTable`; a column with `sortValue` gets a sort button |
+| One-time secret | `OneTimeTokenDialog` |
 | Notification | `toast` from `@ui-sdk/react/toast`; `SdkToaster` renders them from `main.tsx` |
 | Loading | `SdkSkeleton` |
 | Load failure | `SdkLoadError` |
