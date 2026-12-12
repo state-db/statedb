@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
 
 import { EmptyState } from "@/components/console/EmptyState";
-import { Button } from "@/components/ui/button";
+import { sdkButtonClass } from "@/components/sdk/styles";
+import { Button } from "@ui-sdk/react/button";
 
 export function NotFoundPage() {
   return (
@@ -10,8 +11,8 @@ export function NotFoundPage() {
         title="Not found"
         description="That page does not exist."
         action={
-          <Button asChild variant="outline">
-            <Link to="/console">Go home</Link>
+          <Button render={<Link to="/console" />} className={sdkButtonClass("outline")}>
+            Go home
           </Button>
         }
       />
