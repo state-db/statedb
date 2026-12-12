@@ -2,6 +2,7 @@ package app.statedb.persistence.update;
 
 import app.statedb.persistence.lock.LockConfig;
 import app.statedb.persistence.lock.StackLock;
+import app.statedb.persistence.stack.StackRowLocks;
 import app.statedb.persistence.stack.StackState;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.scheduler.Scheduled;
@@ -9,9 +10,9 @@ import io.quarkus.scheduler.Scheduled.ConcurrentExecution;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 
@@ -99,12 +100,9 @@ public class AbandonedUpdateReaper {
   }
 
   private boolean reap(UUID stackId, UUID updateId, Instant cutoff) {
-    StackState state =
-        StackState.find("stackId", stackId)
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .<StackState>firstResult();
+    Optional<StackState> state = StackRowLocks.lockState(stackId);
     StackUpdate u = StackUpdate.findById(updateId);
-    if (state == null
+    if (state.isEmpty()
         || u == null
         || !stackId.equals(u.stackId)
         || u.status != StackUpdate.Status.IN_PROGRESS
@@ -119,7 +117,7 @@ public class AbandonedUpdateReaper {
       return false;
     }
 
-    completer.failAbandoned(state, u);
+    completer.failAbandoned(state.get(), u);
     return true;
   }
 }

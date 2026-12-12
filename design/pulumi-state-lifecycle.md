@@ -21,7 +21,9 @@ completion read its journal boundary after every in-flight batch has committed.
 
 Paths that also touch the lease row lock `stack_state` first and `stack_locks`
 second. `JournalAppender` and `StackUpdateCompleter` share that order, so they
-cannot deadlock.
+cannot deadlock. Paths that lock or write the `stacks` row as well take
+`stack_state` before `stacks`: lease acquisition, completion, cancellation,
+deletion, import, and rename. `StackRowLocks` takes these locks.
 
 Engine events take no `stack_state` lock. They carry no ordering invariant
 against state, so event writes and archiving never contend with updates or compaction.
@@ -160,9 +162,9 @@ boundary. Those operations stamp `stack_updates.base_snapshot_version`, and the
 earliest stamp after the requested version fences the lookup: only older
 snapshot versions are candidates.
 
-Import and rename are lease-less server-side operations. Each locks the `stacks`
-and `stack_state` rows, refuses to run while `active_update_id` is set, installs a
-new base snapshot, and records an already-succeeded update of kind `import` or
+Import and rename are lease-less server-side operations. Each locks the
+`stack_state` and `stacks` rows, refuses to run while `active_update_id` is set or
+an update is in progress, installs a new base snapshot, and records an already-succeeded update of kind `import` or
 `rename`. Import accepts a version-3 deployment without feature flags and checks
 the envelope, not full resource-graph integrity. Rename rewrites the URNs and
 `service` secrets-provider state baked into the checkpoint, so decryption and the

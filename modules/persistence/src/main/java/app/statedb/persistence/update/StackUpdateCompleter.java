@@ -4,11 +4,11 @@ import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.lock.StackLockedException;
 import app.statedb.persistence.stack.CompactionJobEnqueuer;
 import app.statedb.persistence.stack.Stack;
+import app.statedb.persistence.stack.StackRowLocks;
 import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.vcs.ReportDeliveryWorker;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.util.UUID;
@@ -31,8 +31,6 @@ import java.util.UUID;
 @ApplicationScoped
 public class StackUpdateCompleter {
 
-  @Inject EntityManager em;
-
   @Inject CompactionJobEnqueuer compactionJobEnqueuer;
 
   @Inject ReportDeliveryWorker reportDeliveryWorker;
@@ -45,13 +43,7 @@ public class StackUpdateCompleter {
 
     // Serialize against JournalAppender (which takes the same FOR UPDATE on stack_state) so
     // end_journal_seq is read after any in-flight PATCH on this stack has committed.
-    long journalSeq =
-        ((Number)
-                em.createNativeQuery(
-                        "SELECT journal_seq FROM stack_state WHERE stack_id = ?1 FOR UPDATE")
-                    .setParameter(1, stackId)
-                    .getSingleResult())
-            .longValue();
+    long journalSeq = StackRowLocks.lockJournalSeq(stackId);
 
     long deleted =
         StackLock.delete("id = ?1 and stackId = ?2 and updateId = ?3", leaseId, stackId, updateId);
@@ -74,15 +66,7 @@ public class StackUpdateCompleter {
     u.endedAt = Instant.now();
     u.endJournalSeq = journalSeq;
 
-    if (u.dryRun) {
-      Stack.update(
-          "activeUpdateId = null where id = ?1 and activeUpdateId = ?2", stackId, updateId);
-    } else {
-      Stack.update(
-          "version = version + 1, activeUpdateId = null" + " where id = ?1 and activeUpdateId = ?2",
-          stackId,
-          updateId);
-    }
+    Stack.clearActiveUpdate(stackId, updateId, !u.dryRun);
 
     compactionJobEnqueuer.enqueue(stackId);
     reportDeliveryWorker.enqueue(u);
@@ -102,16 +86,7 @@ public class StackUpdateCompleter {
     u.status = StackUpdate.Status.FAILED;
     u.endedAt = Instant.now();
 
-    int wasActive =
-        u.dryRun
-            ? Stack.update(
-                "activeUpdateId = null where id = ?1 and activeUpdateId = ?2", u.stackId, u.id)
-            : Stack.update(
-                "version = version + 1, activeUpdateId = null"
-                    + " where id = ?1 and activeUpdateId = ?2",
-                u.stackId,
-                u.id);
-    if (wasActive > 0) {
+    if (Stack.clearActiveUpdate(u.stackId, u.id, !u.dryRun)) {
       u.endJournalSeq = state.journalSeq;
       compactionJobEnqueuer.enqueue(u.stackId);
     }

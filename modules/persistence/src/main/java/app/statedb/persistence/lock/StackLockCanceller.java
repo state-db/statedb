@@ -1,12 +1,11 @@
 package app.statedb.persistence.lock;
 
 import app.statedb.persistence.stack.Stack;
-import app.statedb.persistence.stack.StackState;
+import app.statedb.persistence.stack.StackRowLocks;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.vcs.ReportDeliveryWorker;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.persistence.LockModeType;
 import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.util.UUID;
@@ -27,7 +26,7 @@ public class StackLockCanceller {
 
   @Transactional
   public void gracefulCancel(UUID leaseId, UUID stackId, UUID updateId) {
-    lockStackState(stackId);
+    StackRowLocks.lockState(stackId);
     long deleted =
         StackLock.delete("id = ?1 and stackId = ?2 and updateId = ?3", leaseId, stackId, updateId);
     if (deleted == 0) {
@@ -39,7 +38,7 @@ public class StackLockCanceller {
 
   @Transactional
   public boolean forceCancelUpdate(UUID stackId, UUID updateId) {
-    lockStackState(stackId);
+    StackRowLocks.lockState(stackId);
     StackUpdate u = StackUpdate.findById(updateId);
     if (u == null || !stackId.equals(u.stackId)) {
       return false;
@@ -52,7 +51,7 @@ public class StackLockCanceller {
 
   @Transactional
   public boolean forceCancelLock(UUID stackId, UUID lockId) {
-    lockStackState(stackId);
+    StackRowLocks.lockState(stackId);
     StackLock lock =
         StackLock.<StackLock>find("id = ?1 and stackId = ?2", lockId, stackId).firstResult();
     if (lock == null) {
@@ -63,12 +62,6 @@ public class StackLockCanceller {
     StackLock.delete("id = ?1 and stackId = ?2", lockId, stackId);
     markCancelled(stackId, updateId);
     return true;
-  }
-
-  private static void lockStackState(UUID stackId) {
-    StackState.find("stackId", stackId)
-        .withLock(LockModeType.PESSIMISTIC_WRITE)
-        .<StackState>firstResult();
   }
 
   private void markCancelled(UUID stackId, UUID updateId) {
@@ -85,6 +78,6 @@ public class StackLockCanceller {
       u.endedAt = Instant.now();
       reportDeliveryWorker.enqueue(u);
     }
-    Stack.update("activeUpdateId = null where id = ?1 and activeUpdateId = ?2", stackId, updateId);
+    Stack.clearActiveUpdate(stackId, updateId, false);
   }
 }

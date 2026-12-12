@@ -6,7 +6,6 @@ import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import jakarta.persistence.Query;
 import java.time.Duration;
 import java.time.Instant;
@@ -153,10 +152,7 @@ public class CompactionWorker {
       return;
     }
 
-    StackState state =
-        StackState.find("stackId", job.stackId())
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .<StackState>singleResult();
+    StackState state = StackRowLocks.lockState(job.stackId()).orElseThrow();
 
     // Never snapshot a half-applied update: entries replayed on top of a partial snapshot land
     // ahead of the provider they reference, and Pulumi refuses to load the result. Lease
