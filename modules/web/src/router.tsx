@@ -282,10 +282,10 @@ const integrationsRoute = createRoute({
 });
 
 function IntegrationsRoute() {
-  const { user } = useShell();
+  const { user, selectedOrg, setSelectedOrg } = useShell();
   const { github, org } = integrationsRoute.useSearch();
   return canManageIntegrations(user) ? (
-    <IntegrationsPage github={github} org={org} />
+    <IntegrationsPage user={user} selectedOrg={selectedOrg} onSelectOrg={setSelectedOrg} github={github} org={org} />
   ) : (
     <Navigate to="/console" replace />
   );
