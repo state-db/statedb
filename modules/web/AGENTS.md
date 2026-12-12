@@ -20,6 +20,7 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | Independent options | `SdkCheckbox` |
 | Few options | `SdkSegmentedTabs` |
 | Popup list | `SdkOptionSelect` |
+| Search and pick a value | `Combobox`, as in the add-member dialog |
 | Searchable navigation list | `Command` in a `Popover`, as in the admin org switcher |
 | Destructive confirmation | `SdkConfirmDialog` |
 | Task | `SdkFormDialog`; `onSubmit` returns `false` to stay open |
@@ -71,6 +72,8 @@ with the `sdk*Class` styles. Interactive wrappers take a required `label`.
 - The confirming button of a destructive action carries `data-agent-confirm`,
   a sentence built from app state that names the target. `SdkConfirmDialog`
   sets it.
+- A control bound to server data writes its new value into the query cache
+  when it changes, so the choice shows at once and an agent sees it take.
 - Secrets use `PasswordInput` or `data-agent-secret`.
 - One-time values sit inside `data-agent-hidden`; their dismiss control sits
   outside it.

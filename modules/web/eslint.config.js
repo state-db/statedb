@@ -22,7 +22,6 @@ const legacyFiles = [
   "src/routes/admin-service-tokens.tsx",
   "src/routes/admin-users.tsx",
   "src/routes/integrations.tsx",
-  "src/routes/org-members.tsx",
 ];
 
 export default tseslint.config(
