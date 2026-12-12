@@ -3,7 +3,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { formatDistanceToNow } from "date-fns";
 import { KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { DataTable, sortableHeader } from "@/components/console/DataTable";
 import { ErrorAlert } from "@/components/console/ErrorAlert";

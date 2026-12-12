@@ -6,7 +6,7 @@ import {
   CollapsibleTrigger,
 } from "@ui-sdk/react/collapsible";
 import { Box, ChevronRight, Copy, EyeOff, Terminal } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { EmptyState } from "@/components/console/EmptyState";
 import { SecretBadge } from "@/components/console/SecretBadge";

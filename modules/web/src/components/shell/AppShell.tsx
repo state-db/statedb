@@ -72,7 +72,6 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -148,7 +147,6 @@ export function AppShell() {
             </main>
           </SidebarInset>
         </SidebarProvider>
-        <Toaster richColors />
       </TooltipProvider>
     </ShellContext.Provider>
   );

@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";

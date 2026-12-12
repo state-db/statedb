@@ -2,6 +2,7 @@ import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
+import { toast } from "@ui-sdk/react/toast";
 
 import { WorkspaceExplorer } from "@/components/console/WorkspaceExplorer";
 import {
@@ -19,6 +20,7 @@ const agent = createAgent();
 afterEach(() => {
   cleanup();
   mock.restore();
+  toast.dismiss();
   window.localStorage.clear();
 });
 

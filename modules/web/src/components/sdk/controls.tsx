@@ -37,9 +37,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@ui-sdk/react/select";
+import { Toast, ToastDescription, ToastRegion, ToastTitle, toast, type ToastData } from "@ui-sdk/react/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import {
   Check,
+  CircleCheck,
+  CircleX,
+  Info,
+  TriangleAlert,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -49,7 +54,6 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { toast } from "sonner";
 
 import {
   focusRing,
@@ -651,5 +655,32 @@ export function SdkConfirmDialog({
         </div>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+const toastIcons: Partial<Record<ToastData["type"], { icon: LucideIcon; className: string }>> = {
+  success: { icon: CircleCheck, className: "text-success" },
+  error: { icon: CircleX, className: "text-destructive" },
+  warning: { icon: TriangleAlert, className: "text-warning" },
+  info: { icon: Info, className: "text-primary" },
+};
+
+// Mounted once at the app root; show toasts with `toast` from @ui-sdk/react/toast.
+export function SdkToaster() {
+  return (
+    <ToastRegion side="bottom" align="end">
+      {(data) => {
+        const tone = toastIcons[data.type];
+        return (
+          <Toast className="flex items-start gap-2.5 rounded-lg border border-border bg-popover p-3 pr-4 text-sm text-popover-foreground shadow-lg">
+            {tone && <tone.icon size={16} aria-hidden="true" className={cn("mt-0.5 shrink-0", tone.className)} />}
+            <div className="grid min-w-0 gap-0.5">
+              <ToastTitle className="font-medium wrap-anywhere" />
+              <ToastDescription className="text-xs text-muted-foreground wrap-anywhere" />
+            </div>
+          </Toast>
+        );
+      }}
+    </ToastRegion>
   );
 }
