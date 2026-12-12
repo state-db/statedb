@@ -234,7 +234,10 @@ export function WorkspaceExplorer({
     directoryQuery.error ?? recentQuery.error ?? tableListQuery.error,
   );
 
-  const allProjects = directoryQuery.data?.projects ?? [];
+  const allProjects = useMemo(
+    () => directoryQuery.data?.projects ?? [],
+    [directoryQuery.data?.projects],
+  );
   const overview = directoryQuery.data?.overview ?? EMPTY_OVERVIEW;
 
   const filteredProjects = useMemo(
