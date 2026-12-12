@@ -18,7 +18,6 @@ const legacyFiles = [
   "src/components/console/Timestamp.tsx",
   "src/main.tsx",
   "src/routes/admin-operations.tsx",
-  "src/routes/admin-orgs.tsx",
   "src/routes/admin-providers.tsx",
   "src/routes/admin-service-tokens.tsx",
   "src/routes/admin-users.tsx",
