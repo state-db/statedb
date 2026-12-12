@@ -18,14 +18,16 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | Independent options | `SdkCheckbox` |
 | Few options | `SdkSegmentedTabs` |
 | Popup list | `SdkOptionSelect` |
+| Searchable navigation list | `Command` in a `Popover`, as in the admin org switcher |
 | Destructive confirmation | `SdkConfirmDialog` |
 | Row actions | `Menu` named for its row |
-| Side panel | `Drawer` |
+| Side panel | `Drawer`; the phone navigation is a left `Drawer` |
 | Panels | `Tabs` |
 | Disclosure | `Collapsible` |
 | Hierarchy | `Tree` |
 | Paging | `SdkPagination` |
 | Notification | `toast` from `@ui-sdk/react/toast`; `SdkToaster` renders them from `main.tsx` |
+| Loading | `SdkSkeleton` |
 | Load failure | `SdkLoadError` |
 | Status | `SdkStatusPill` or `SdkToneBadge` |
 | Time | `SdkTimestamp` |
@@ -68,7 +70,9 @@ with the `sdk*Class` styles. Interactive wrappers take a required `label`.
 ## Layout and styling
 
 - One responsive tree. When a viewport needs a different structure, a single
-  `matchMedia` gate mounts one branch, never both.
+  `useMediaQuery` gate mounts one branch, never both; `AppShell` mounts the
+  sidebar or the navigation drawer from `DESKTOP_QUERY`. Tests choose the
+  branch with `setMediaMatches` from `src/test/dom.ts`.
 - 16px gutter at phone width and no horizontal page scroll.
 - Use semantic color tokens. The fixed-depth palette in `src/index.css` is for
   surfaces that stay dark in both themes; a new token needs values for both

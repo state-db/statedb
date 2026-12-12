@@ -597,6 +597,10 @@ export function SdkLoadError({
   );
 }
 
+export function SdkSkeleton({ className }: { className?: string }) {
+  return <div aria-hidden="true" className={cn("animate-pulse rounded-md bg-muted", className)} />;
+}
+
 // Each trigger owns its dialog so data-agent-confirm is readable while the dialog is closed.
 export function SdkConfirmDialog({
   trigger,

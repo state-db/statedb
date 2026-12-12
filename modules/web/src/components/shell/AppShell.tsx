@@ -1,82 +1,48 @@
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { Button } from "@ui-sdk/react/button";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@ui-sdk/react/command";
+import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle, DrawerTrigger } from "@ui-sdk/react/drawer";
+import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
 import {
   Building2,
   ChevronDown,
+  ChevronRight,
   Database,
   GitPullRequest,
   KeyRound,
   LogOut,
+  Menu as MenuIcon,
   Moon,
+  Search,
   ServerCog,
   Shield,
   Sun,
-  UserRound,
   Users,
+  type LucideIcon,
 } from "lucide-react";
-import {
-  createContext,
-  Fragment,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
-import { useQuery } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { Badge } from "@/components/ui/badge";
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@/components/ui/breadcrumb";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Command,
-  CommandEmpty,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandMark } from "@/components/brand/BrandMark";
+import { SdkSkeleton } from "@/components/sdk/controls";
 import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarRail,
-  SidebarTrigger,
-} from "@/components/ui/sidebar";
-import { Skeleton } from "@/components/ui/skeleton";
-import { TooltipProvider } from "@/components/ui/tooltip";
+  focusRing,
+  sdkButtonClass,
+  sdkDrawerBackdropClass,
+  sdkDrawerContentLeftClass,
+  sdkInputClass,
+  sdkMenuContentClass,
+  sdkMenuItemClass,
+  sdkMenuSeparatorClass,
+  sdkPopoverContentClass,
+} from "@/components/sdk/styles";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
 import { api, type CurrentUser, type OrgMembership } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 type ShellContextValue = {
   user: CurrentUser;
@@ -94,8 +60,11 @@ export function useShell() {
   return context;
 }
 
+export const DESKTOP_QUERY = "(min-width: 1024px)";
+
 export function AppShell() {
   const { data: user, error, isLoading } = useCurrentUser();
+  const desktop = useMediaQuery(DESKTOP_QUERY);
   const [selectedOrg, setSelectedOrgState] = useState<string | null>(() => {
     if (typeof window === "undefined") {
       return null;
@@ -116,8 +85,8 @@ export function AppShell() {
   if (isLoading || unauthorized) {
     return (
       <div className="flex min-h-full flex-col gap-4 p-6">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-64 w-full" />
+        <SdkSkeleton className="h-8 w-48" />
+        <SdkSkeleton className="h-64 w-full" />
       </div>
     );
   }
@@ -126,39 +95,59 @@ export function AppShell() {
     return null;
   }
 
-  const context = { user, selectedOrg, setSelectedOrg };
-
   return (
-    <ShellContext.Provider value={context}>
-      <TooltipProvider>
-        <SidebarProvider>
-          <AppSidebar user={user} />
-          <SidebarRail />
-          <SidebarInset>
-            <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-              <SidebarTrigger />
-              <ConsoleBreadcrumb />
-              <div className="ml-auto">
-                <UserMenu user={user} />
-              </div>
-            </header>
-            <main className="min-w-0 flex-1 p-4 sm:p-6">
-              <Outlet />
-            </main>
-          </SidebarInset>
-        </SidebarProvider>
-      </TooltipProvider>
+    <ShellContext.Provider value={{ user, selectedOrg, setSelectedOrg }}>
+      <div className="flex min-h-full w-full bg-background text-foreground">
+        {desktop && (
+          <aside className="flex min-h-full w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
+            <SidebarBody user={user} />
+          </aside>
+        )}
+        <div className="flex min-h-full min-w-0 flex-1 flex-col">
+          <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+            {!desktop && <NavigationDrawer user={user} />}
+            <ConsoleBreadcrumb />
+            <div className="ml-auto">
+              <UserMenu user={user} />
+            </div>
+          </header>
+          <main className="min-w-0 flex-1 p-4 sm:p-6">
+            <Outlet />
+          </main>
+        </div>
+      </div>
     </ShellContext.Provider>
   );
 }
 
-function AppSidebar({ user }: { user: CurrentUser }) {
-  const location = useLocation();
-  const nav = [
+function NavigationDrawer({ user }: { user: CurrentUser }) {
+  const { pathname } = useLocation();
+  // Navigating away closes the drawer.
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+
+  return (
+    <Drawer side="left" open={openedAt === pathname} onOpenChange={(open) => setOpenedAt(open ? pathname : null)}>
+      <DrawerTrigger aria-label="Open navigation" className={sdkButtonClass("ghost", "icon")}>
+        <MenuIcon size={18} aria-hidden="true" />
+      </DrawerTrigger>
+      <DrawerBackdrop className={sdkDrawerBackdropClass} />
+      <DrawerContent className={sdkDrawerContentLeftClass}>
+        <DrawerTitle className="sr-only">Navigation</DrawerTitle>
+        <SidebarBody user={user} />
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
+type NavLink = { label: string; to: string; icon: LucideIcon };
+
+function SidebarBody({ user }: { user: CurrentUser }) {
+  const { pathname } = useLocation();
+  const nav: NavLink[] = [
     { label: "Stacks", to: "/console", icon: Database },
     { label: "Tokens", to: "/console/account/tokens", icon: KeyRound },
   ];
-  const admin = [
+  const admin: NavLink[] = [
     { label: "Providers", to: "/console/admin/providers", icon: Shield },
     { label: "Orgs", to: "/console/admin/orgs", icon: Building2 },
     { label: "Users", to: "/console/admin/users", icon: Users },
@@ -166,95 +155,87 @@ function AppSidebar({ user }: { user: CurrentUser }) {
     { label: "Operations", to: "/console/admin/operations", icon: ServerCog },
   ];
   const ownsOrganization = user.organizations.some((org) => org.role === "owner");
-  const integrations = {
-    label: "Integrations",
-    to: "/console/integrations",
-    icon: GitPullRequest,
-  };
+  const integrations: NavLink = { label: "Integrations", to: "/console/integrations", icon: GitPullRequest };
   const managementItems = user.siteAdmin
     ? [integrations, ...admin]
-    : [
-        ...(ownsOrganization ? [integrations] : []),
-        ...admin.filter((item) => item.to === "/console/admin/tokens"),
-      ];
+    : [...(ownsOrganization ? [integrations] : []), ...admin.filter((item) => item.to === "/console/admin/tokens")];
 
   return (
-    <Sidebar>
-      {/* The rule lives on the header's own box, not on a separator after it,
-          so it lands on the same pixel row as the content header's border-b.
-          It also takes --border rather than --sidebar-border: this is one
-          continuous line across the top of the app, not a sidebar divider. */}
-      <SidebarHeader className="border-b">
+    <>
+      {/* The header's own border lines up with the content header's border-b. */}
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
         <BrandMark className="size-8 shrink-0" />
-        <span className="font-semibold tracking-tight group-data-[sidebar-open=false]/sidebar-wrapper:sr-only">
+        <span className="font-semibold tracking-tight">
           state<span className="text-[var(--tide-deep)] dark:text-[var(--tide-lit)]">db</span>
         </span>
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarMenu>
-            {nav.map((item) => (
-              <NavItem
-                key={item.to}
-                {...item}
-                active={isActive(location.pathname, item.to)}
-              />
-            ))}
-          </SidebarMenu>
-        </SidebarGroup>
+      </div>
+      <nav aria-label="Console" className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3">
+        <NavList items={nav} pathname={pathname} />
         {(user.siteAdmin || ownsOrganization) && (
-          <SidebarGroup>
-            <SidebarGroupLabel>Manage</SidebarGroupLabel>
-            <SidebarMenu>
-              {managementItems.map((item) => (
-                <NavItem
-                  key={item.to}
-                  {...item}
-                  active={isActive(location.pathname, item.to)}
-                />
-              ))}
-            </SidebarMenu>
-          </SidebarGroup>
+          <div className="flex flex-col gap-1">
+            <h2 id="console-nav-manage" className="px-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Manage
+            </h2>
+            <NavList items={managementItems} pathname={pathname} labelledBy="console-nav-manage" />
+          </div>
         )}
-      </SidebarContent>
-      <SidebarFooter>
+      </nav>
+      <div className="mt-auto flex flex-col gap-2 p-3">
         <OrgSwitcher user={user} />
         {/* Static file bundled into the server jar; not served by the bun dev server. */}
         <a
           href="/THIRD-PARTY-NOTICES.txt"
           target="_blank"
           rel="noreferrer"
-          className="px-2 text-xs text-muted-foreground hover:text-foreground group-data-[sidebar-open=false]/sidebar-wrapper:hidden"
+          className={cn("rounded-sm px-2 text-xs text-muted-foreground hover:text-foreground", focusRing)}
         >
           Open-source licenses
         </a>
-      </SidebarFooter>
-    </Sidebar>
+      </div>
+    </>
   );
 }
 
-function NavItem({
-  label,
-  to,
-  icon: Icon,
-  active,
-}: {
-  label: string;
-  to: string;
-  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
-  active: boolean;
-}) {
+const navItemClass = cn(
+  "relative flex h-9 w-full items-center gap-2 rounded-md px-2 text-sm no-underline transition-colors",
+  "hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
+  "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground",
+  "aria-[current=page]:before:absolute aria-[current=page]:before:inset-y-1.5 aria-[current=page]:before:left-0 aria-[current=page]:before:w-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-sidebar-primary",
+  focusRing,
+);
+
+function NavList({ items, pathname, labelledBy }: { items: NavLink[]; pathname: string; labelledBy?: string }) {
   return (
-    <SidebarMenuItem>
-      <SidebarMenuButton asChild isActive={active}>
-        <Link to={to}>
-          <Icon />
-          <span className="truncate group-data-[sidebar-open=false]/sidebar-wrapper:sr-only">
-            {label}
-          </span>
-        </Link>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
+    <ul aria-labelledby={labelledBy} className="flex flex-col gap-1">
+      {items.map(({ label, to, icon: Icon }) => (
+        <li key={to}>
+          <Button
+            render={<Link to={to} activeOptions={{ exact: true }} />}
+            aria-current={isActive(pathname, to) ? "page" : undefined}
+            className={navItemClass}
+          >
+            <Icon size={16} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">{label}</span>
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const orgTriggerClass = cn(
+  "flex h-9 w-full items-center gap-2 rounded-md px-2 text-sm transition-colors cursor-pointer",
+  "hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground data-popup-open:bg-sidebar-accent",
+  focusRing,
+);
+
+function OrgTriggerContent({ label }: { label: string }) {
+  return (
+    <>
+      <Building2 size={16} aria-hidden="true" className="shrink-0" />
+      <span className="truncate">{label}</span>
+      <ChevronDown size={14} aria-hidden="true" className="ml-auto shrink-0" />
+    </>
   );
 }
 
@@ -263,7 +244,7 @@ function OrgSwitcher({ user }: { user: CurrentUser }) {
   const navigate = useNavigate();
   const allOrgs = useQuery({ queryKey: ["admin", "orgs"], queryFn: api.admin.orgs.list, enabled: user.siteAdmin });
   const organizations: OrgMembership[] = user.siteAdmin
-    ? (allOrgs.data ?? []).map(org => ({name:org.name, displayName:org.displayName, role:"admin"}))
+    ? (allOrgs.data ?? []).map((org) => ({ name: org.name, displayName: org.displayName, role: "admin" }))
     : user.organizations;
   const selected = organizations.find((org) => org.name === selectedOrg);
 
@@ -276,87 +257,61 @@ function OrgSwitcher({ user }: { user: CurrentUser }) {
   }, [user.siteAdmin, organizations, selectedOrg, setSelectedOrg]);
 
   if (user.siteAdmin && allOrgs.isPending) {
-    return <Skeleton className="h-9 w-full" />;
+    return <SdkSkeleton className="h-9 w-full" />;
   }
 
   if (organizations.length === 0) {
-    return (
-      <div className="rounded-md border border-sidebar-border p-2 text-sm text-muted-foreground">
-        No organizations
-      </div>
-    );
+    return <div className="rounded-md border border-sidebar-border p-2 text-sm text-muted-foreground">No organizations</div>;
   }
 
   if (!user.siteAdmin && organizations.length === 1) {
     return (
       <div className="flex items-center gap-2 rounded-md border border-sidebar-border p-2 text-sm">
-        <Building2 />
-        <span className="truncate group-data-[sidebar-open=false]/sidebar-wrapper:sr-only">
-          {organizations[0].displayName}
-        </span>
+        <Building2 size={16} aria-hidden="true" className="shrink-0" />
+        <span className="truncate">{organizations[0].displayName}</span>
       </div>
     );
   }
 
+  const label = selected?.displayName ?? "All organizations";
+
   // Admins see every org (unbounded), so they get a searchable, capped list.
-  // Non-admins keep the plain dropdown, bounded by their memberships.
+  // Non-admins keep the plain menu, bounded by their memberships.
   if (user.siteAdmin) {
-    return <AdminOrgSwitcher organizations={organizations} selected={selected} />;
+    return <AdminOrgSwitcher organizations={organizations} label={label} />;
   }
 
+  const choose = (org: string | null) => {
+    setSelectedOrg(org);
+    void navigate(org ? { to: "/console/$org", params: { org } } : { to: "/console" });
+  };
+
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <SidebarMenuButton>
-          <Building2 />
-          <span className="truncate group-data-[sidebar-open=false]/sidebar-wrapper:sr-only">
-            {selected?.displayName ?? "All organizations"}
-          </span>
-          <ChevronDown className="ml-auto group-data-[sidebar-open=false]/sidebar-wrapper:hidden" />
-        </SidebarMenuButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="end" className="w-56">
-        <DropdownMenuLabel>Organization</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem
-            onClick={() => {
-              setSelectedOrg(null);
-              void navigate({ to: "/console" });
-            }}
-          >
-            All organizations
-          </DropdownMenuItem>
-          {organizations.map((org) => (
-            <DropdownMenuItem
-              key={org.name}
-              onClick={() => {
-                setSelectedOrg(org.name);
-                void navigate({ to: "/console/$org", params: { org: org.name } });
-              }}
-            >
-              <span className="truncate">{org.displayName}</span>
-              <Badge variant="outline" className="ml-auto">
-                {org.role}
-              </Badge>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Menu>
+      <MenuTrigger aria-label={`Organization: ${label}`} className={orgTriggerClass}>
+        <OrgTriggerContent label={label} />
+      </MenuTrigger>
+      <MenuContent side="right" align="end" sideOffset={8} className={cn(sdkMenuContentClass, "w-56")}>
+        <MenuItem value="all" onSelect={() => choose(null)} className={sdkMenuItemClass}>
+          All organizations
+        </MenuItem>
+        <MenuSeparator className={sdkMenuSeparatorClass} />
+        {organizations.map((org) => (
+          <MenuItem key={org.name} value={org.name} onSelect={() => choose(org.name)} className={sdkMenuItemClass}>
+            <span className="min-w-0 flex-1 truncate">{org.displayName}</span>{" "}
+            <RoleBadge>{org.role}</RoleBadge>
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
   );
 }
 
 // Cap on org rows rendered at once; search narrows past it.
 const MAX_ORG_RESULTS = 50;
+const ALL_ORGS = "\u0000all";
 
-function AdminOrgSwitcher({
-  organizations,
-  selected,
-}: {
-  organizations: OrgMembership[];
-  selected: OrgMembership | undefined;
-}) {
+function AdminOrgSwitcher({ organizations, label }: { organizations: OrgMembership[]; label: string }) {
   const { setSelectedOrg } = useShell();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -367,9 +322,7 @@ function AdminOrgSwitcher({
     () =>
       query
         ? organizations.filter(
-            (org) =>
-              org.displayName.toLowerCase().includes(query) ||
-              org.name.toLowerCase().includes(query),
+            (org) => org.displayName.toLowerCase().includes(query) || org.name.toLowerCase().includes(query),
           )
         : organizations,
     [organizations, query],
@@ -378,128 +331,122 @@ function AdminOrgSwitcher({
   const hidden = matches.length - shown.length;
   const showAll = !query || "all organizations".includes(query);
 
-  const choose = (org: string | null) => {
+  const choose = (value: string) => {
+    const org = value === ALL_ORGS ? null : value;
     setSelectedOrg(org);
     setSearch("");
     setOpen(false);
-    void navigate(
-      org ? { to: "/console/$org", params: { org } } : { to: "/console" },
-    );
+    void navigate(org ? { to: "/console/$org", params: { org } } : { to: "/console" });
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <SidebarMenuButton>
-          <Building2 />
-          <span className="truncate group-data-[sidebar-open=false]/sidebar-wrapper:sr-only">
-            {selected?.displayName ?? "All organizations"}
-          </span>
-          <ChevronDown className="ml-auto group-data-[sidebar-open=false]/sidebar-wrapper:hidden" />
-        </SidebarMenuButton>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setSearch("");
+      }}
+    >
+      <PopoverTrigger aria-label={`Organization: ${label}`} className={orgTriggerClass}>
+        <OrgTriggerContent label={label} />
       </PopoverTrigger>
-      <PopoverContent side="right" align="end" className="w-64 p-0">
-        <Command>
-          <CommandInput
-            placeholder="Search organizations…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <CommandList>
+      <PopoverContent side="right" align="end" sideOffset={8} className={cn(sdkPopoverContentClass, "w-64 p-0")}>
+        <PopoverTitle className="sr-only">Switch organization</PopoverTitle>
+        <Command query={search} onQueryChange={setSearch} filter={false} onAction={choose}>
+          <div className="flex items-center gap-2 border-b border-border px-3">
+            <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+            <CommandInput
+              aria-label="Search organizations"
+              placeholder="Search organizations…"
+              className={cn(sdkInputClass, "h-10")}
+            />
+          </div>
+          {!showAll && shown.length === 0 && (
+            <CommandEmpty className="px-3 py-6 text-center text-sm text-muted-foreground">No organizations found.</CommandEmpty>
+          )}
+          <CommandList className="max-h-72 overflow-y-auto p-1">
             {showAll && (
-              <CommandItem
-                className="cursor-pointer hover:bg-accent"
-                onClick={() => choose(null)}
-              >
+              <CommandItem value={ALL_ORGS} className={sdkMenuItemClass}>
                 All organizations
               </CommandItem>
             )}
             {shown.map((org) => (
-              <CommandItem
-                key={org.name}
-                className="cursor-pointer hover:bg-accent"
-                onClick={() => choose(org.name)}
-              >
+              <CommandItem key={org.name} value={org.name} label={org.displayName} className={sdkMenuItemClass}>
                 <span className="truncate">{org.displayName}</span>
               </CommandItem>
             ))}
-            {!showAll && shown.length === 0 && (
-              <CommandEmpty>No organizations found.</CommandEmpty>
-            )}
-            {hidden > 0 && (
-              <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                {hidden} more — refine your search.
-              </div>
-            )}
           </CommandList>
+          {hidden > 0 && <p className="px-3 py-1.5 text-xs text-muted-foreground">{hidden} more — refine your search.</p>}
         </Command>
       </PopoverContent>
     </Popover>
   );
 }
 
+function RoleBadge({ children }: { children: ReactNode }) {
+  return (
+    <span className="ml-auto shrink-0 rounded border border-border px-1.5 py-0.5 text-[0.6875rem] leading-none text-muted-foreground">
+      {children}
+    </span>
+  );
+}
+
 function UserMenu({ user }: { user: CurrentUser }) {
   const { theme, setTheme, resolvedTheme } = useTheme();
+  const identity = user.email ?? user.name ?? user.id;
   const initials = (user.name ?? user.email ?? user.id)
     .split(/[\s@._-]+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join("");
+  const dark = resolvedTheme === "dark";
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" className="gap-2">
-          <Avatar>
-            <AvatarFallback>{initials || <UserRound />}</AvatarFallback>
-          </Avatar>
-          <span className="hidden max-w-48 truncate md:inline">
-            {user.email ?? user.name ?? user.id}
-          </span>
-          <ChevronDown />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel className="flex flex-col gap-1">
-          <span className="truncate">{user.email ?? user.name ?? user.id}</span>
-          <span className="text-xs font-normal text-muted-foreground">
-            {user.siteAdmin ? "Site admin" : "Console user"}
-          </span>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+    <Menu>
+      <MenuTrigger aria-label={`Account: ${identity}`} className={sdkButtonClass("ghost", "md", "gap-2 px-2")}>
+        <span
+          aria-hidden="true"
+          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
         >
-          {resolvedTheme === "dark" ? <Sun /> : <Moon />}
-          {resolvedTheme === "dark" ? "Light mode" : "Dark mode"}
-          {theme === "system" && (
-            <Badge variant="outline" className="ml-auto">
-              system
-            </Badge>
-          )}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => {
-            localStorage.removeItem("state-db-selected-org");
-            window.location.href = "/api/auth/logout";
-          }}
-        >
-          <LogOut />
-          Sign out
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {initials}
+        </span>
+        <span className="hidden max-w-48 truncate md:inline">{identity}</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </MenuTrigger>
+      <MenuContent align="end" sideOffset={6} className={cn(sdkMenuContentClass, "w-64")}>
+        <MenuGroup>
+          <MenuGroupLabel className="flex flex-col gap-1 px-2.5 py-1.5">
+            <span className="truncate text-sm font-medium">{identity}</span>
+            <span className="text-xs text-muted-foreground">{user.siteAdmin ? "Site admin" : "Console user"}</span>
+          </MenuGroupLabel>
+          <MenuSeparator className={sdkMenuSeparatorClass} />
+          <MenuItem value="theme" onSelect={() => setTheme(dark ? "light" : "dark")} className={sdkMenuItemClass}>
+            {dark ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
+            <span className="flex-1">{dark ? "Light mode" : "Dark mode"}</span>
+            {theme === "system" && <> <RoleBadge>system</RoleBadge></>}
+          </MenuItem>
+          <MenuSeparator className={sdkMenuSeparatorClass} />
+          <MenuItem
+            value="sign-out"
+            onSelect={() => {
+              localStorage.removeItem("state-db-selected-org");
+              window.location.href = "/api/auth/logout";
+            }}
+            className={sdkMenuItemClass}
+          >
+            <LogOut size={14} aria-hidden="true" />
+            Sign out
+          </MenuItem>
+        </MenuGroup>
+      </MenuContent>
+    </Menu>
   );
 }
 
 function ConsoleBreadcrumb() {
-  const location = useLocation();
-  const segments = location.pathname
-    .replace(/^\/console\/?/, "")
-    .split("/")
-    .filter(Boolean);
+  const { pathname } = useLocation();
+  const segments = pathname.replace(/^\/console\/?/, "").split("/").filter(Boolean);
 
   const crumbs = [
     { label: "console", to: "/console" },
@@ -510,34 +457,33 @@ function ConsoleBreadcrumb() {
   ];
 
   return (
-    <Breadcrumb className="min-w-0">
-      <BreadcrumbList className="truncate">
+    <nav aria-label="Breadcrumb" className="min-w-0">
+      <ol className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
         {crumbs.map((crumb, index) => {
           const last = index === crumbs.length - 1;
-          const linkable = isBreadcrumbScreen(crumb.to);
           return (
-            <Fragment key={crumb.to}>
-              <BreadcrumbItem className="min-w-0">
-                {last ? (
-                  <BreadcrumbPage className="truncate">
-                    {crumb.label}
-                  </BreadcrumbPage>
-                ) : linkable ? (
-                  <BreadcrumbLink asChild>
-                    <Link to={crumb.to} className="truncate">
-                      {crumb.label}
-                    </Link>
-                  </BreadcrumbLink>
-                ) : (
-                  <span className="truncate">{crumb.label}</span>
-                )}
-              </BreadcrumbItem>
-              {!last && <BreadcrumbSeparator />}
-            </Fragment>
+            <li key={crumb.to} className="flex min-w-0 items-center gap-1.5">
+              {last ? (
+                <span aria-current="page" className="truncate font-medium text-foreground">
+                  {crumb.label}
+                </span>
+              ) : isBreadcrumbScreen(crumb.to) ? (
+                <Link
+                  to={crumb.to}
+                  activeOptions={{ exact: true }}
+                  className={cn("truncate rounded-sm hover:text-foreground", focusRing)}
+                >
+                  {crumb.label}
+                </Link>
+              ) : (
+                <span className="truncate">{crumb.label}</span>
+              )}
+              {!last && <ChevronRight size={14} aria-hidden="true" className="shrink-0" />}
+            </li>
           );
         })}
-      </BreadcrumbList>
-    </Breadcrumb>
+      </ol>
+    </nav>
   );
 }
 
@@ -548,17 +494,14 @@ function isActive(pathname: string, to: string) {
       pathname === "/console" ||
       (pathname.startsWith("/console/") &&
         firstSegment !== null &&
-        !["account", "admin", "login"].includes(firstSegment))
+        !["account", "admin", "login", "integrations"].includes(firstSegment))
     );
   }
   return pathname === to || pathname.startsWith(`${to}/`);
 }
 
 function getFirstConsoleSegment(pathname: string) {
-  const [firstSegment] = pathname
-    .replace(/^\/console\/?/, "")
-    .split("/")
-    .filter(Boolean);
+  const [firstSegment] = pathname.replace(/^\/console\/?/, "").split("/").filter(Boolean);
   return firstSegment ?? null;
 }
 
