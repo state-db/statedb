@@ -13,6 +13,7 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | --- | --- |
 | Action | `Button` with `sdkButtonClass` |
 | Navigation | `Button render={<Link />}` |
+| Secret | `PasswordInput` in a `Field`, as on the login page |
 | Search | `SdkSearchField` |
 | On/off | `SdkSwitch` |
 | Independent options | `SdkCheckbox` |
@@ -29,6 +30,7 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | Notification | `toast` from `@ui-sdk/react/toast`; `SdkToaster` renders them from `main.tsx` |
 | Loading | `SdkSkeleton` |
 | Load failure | `SdkLoadError` |
+| Notice | `SdkCallout`; the destructive tone announces as an alert |
 | Status | `SdkStatusPill` or `SdkToneBadge` |
 | Time | `SdkTimestamp` |
 | Copy | `SdkCopyButton` |

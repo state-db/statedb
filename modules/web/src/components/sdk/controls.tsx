@@ -597,6 +597,39 @@ export function SdkLoadError({
   );
 }
 
+export type SdkCalloutTone = "info" | "warning" | "destructive";
+
+const calloutTones: Record<SdkCalloutTone, { icon: LucideIcon; iconClass: string; frame: string; title: string }> = {
+  info: { icon: Info, iconClass: "text-primary", frame: "border-border bg-card", title: "text-foreground" },
+  warning: { icon: TriangleAlert, iconClass: "text-warning", frame: "border-warning/50 bg-warning/10", title: "text-foreground" },
+  destructive: { icon: CircleX, iconClass: "text-destructive", frame: "border-destructive/40 bg-card", title: "text-destructive" },
+};
+
+// Destructive callouts report a failure, so they announce; other tones are static notices.
+export function SdkCallout({
+  tone = "info",
+  title,
+  children,
+}: {
+  tone?: SdkCalloutTone;
+  title: string;
+  children?: ReactNode;
+}) {
+  const { icon: Icon, iconClass, frame, title: titleClass } = calloutTones[tone];
+  return (
+    <div
+      role={tone === "destructive" ? "alert" : undefined}
+      className={cn("flex gap-3 rounded-lg border p-4 text-sm", frame)}
+    >
+      <Icon className={cn("mt-0.5 size-4 shrink-0", iconClass)} aria-hidden="true" />
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className={cn("font-semibold", titleClass)}>{title}</p>
+        {children && <div className="text-muted-foreground">{children}</div>}
+      </div>
+    </div>
+  );
+}
+
 export function SdkSkeleton({ className }: { className?: string }) {
   return <div aria-hidden="true" className={cn("animate-pulse rounded-md bg-muted", className)} />;
 }
