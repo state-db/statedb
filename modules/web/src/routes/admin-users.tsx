@@ -1,19 +1,24 @@
-import { useQuery } from "@tanstack/react-query";
-import type { ColumnDef } from "@tanstack/react-table";
-import { Link } from "@tanstack/react-router";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Button } from "@ui-sdk/react/button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
+import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
-import { DataTable, sortableHeader } from "@/components/console/DataTable";
-import { CopyableId } from "@/components/console/CopyableId";
-import { ErrorAlert } from "@/components/console/ErrorAlert";
-import { Timestamp } from "@/components/console/Timestamp";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+
+import {
+  SdkCopyButton,
+  SdkDataTable,
+  SdkInfoTooltip,
+  SdkLoadError,
+  SdkSkeleton,
+  SdkSwitch,
+  SdkTimestamp,
+  SdkToneBadge,
+  type SdkColumn,
+} from "@/components/sdk/controls";
+import { sdkButtonClass, sdkCardClass, sdkMenuContentClass, sdkMenuItemClass } from "@/components/sdk/styles";
 import { api, type AdminUser, type AdminUserOrg } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const KEY = ["admin", "users"] as const;
 
@@ -36,9 +41,116 @@ export function manageOrgs(user: AdminUser): AdminUserOrg[] {
   return user.principalType === "human" ? user.organizations : [];
 }
 
+export function userName(user: Pick<AdminUser, "email" | "displayName" | "sub">): string {
+  return user.email ?? user.displayName ?? user.sub;
+}
+
+/** Control names per user id; users sharing an email on the page are told apart by issuer. */
+export function rowNames(users: AdminUser[]): Map<string, string> {
+  const counts = new Map<string, number>();
+  for (const user of users) counts.set(userName(user), (counts.get(userName(user)) ?? 0) + 1);
+  return new Map(
+    users.map((user) => {
+      const name = userName(user);
+      return [user.id, (counts.get(name) ?? 0) > 1 ? `${name} (${user.iss})` : name];
+    }),
+  );
+}
+
 function initial(user: AdminUser): string {
   const source = user.displayName ?? user.email ?? user.sub;
   return source.trim().charAt(0).toUpperCase() || "?";
+}
+
+function userColumns(names: Map<string, string>): SdkColumn<AdminUser>[] {
+  const nameOf = (user: AdminUser) => names.get(user.id) ?? userName(user);
+  return [
+    {
+      id: "user",
+      header: "User",
+      sortValue: (user) => (user.displayName ?? user.email ?? user.sub).toLowerCase(),
+      cell: (user) => (
+        <div className="flex min-w-0 items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
+          >
+            {initial(user)}
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 font-medium">
+              <span className="truncate">{user.displayName ?? "—"}</span>
+              {user.principalType === "service" && user.credentialStatus && (
+                <CredentialStatus value={user.credentialStatus} />
+              )}
+              {user.principalType === "human" && user.deactivatedAt && <SdkToneBadge tone="muted">inactive</SdkToneBadge>}
+              {user.siteAdmin && (
+                <SdkInfoTooltip
+                  label={`Why ${nameOf(user)} is a site admin`}
+                  content="Listed in STATEDB_ADMIN_SUBJECTS"
+                >
+                  <SdkToneBadge tone="outline">admin</SdkToneBadge>
+                </SdkInfoTooltip>
+              )}
+            </div>
+            <div className="truncate text-xs text-muted-foreground">{user.email ?? "no email"}</div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "identity",
+      header: "Identity",
+      cell: (user) => {
+        const identity = identityString(user);
+        return (
+          <span className="flex max-w-52 min-w-0 items-center gap-1">
+            {/* Truncate from the start: the subject at the end distinguishes identities from one issuer. */}
+            <code className="min-w-0 flex-1 truncate text-left font-mono text-xs" dir="rtl" title={identity}>
+              {identity}
+            </code>
+            <SdkCopyButton value={identity} label={`Copy identity of ${nameOf(user)}`} toastMessage="Identity copied" />
+          </span>
+        );
+      },
+    },
+    {
+      id: "orgs",
+      header: "Organizations",
+      cell: (user) =>
+        user.organizations.length ? (
+          <div className="flex flex-wrap gap-1">
+            {user.organizations.map((org) => (
+              <SdkToneBadge key={org.name}>
+                {org.name} · {org.role}
+              </SdkToneBadge>
+            ))}
+          </div>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    {
+      id: "lastLogin",
+      header: "Last login",
+      sortValue: (user) => user.lastLoginAt,
+      cell: (user) =>
+        user.lastLoginAt ? <SdkTimestamp value={user.lastLoginAt} className="whitespace-nowrap" /> : <span className="text-muted-foreground">Never</span>,
+    },
+    {
+      id: "created",
+      header: "Created",
+      sortValue: (user) => user.createdAt,
+      cell: (user) => <SdkTimestamp value={user.createdAt} className="whitespace-nowrap" />,
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      hideHeader: true,
+      className: "text-right",
+      cell: (user) => <ManageMemberships user={user} name={nameOf(user)} />,
+    },
+  ];
 }
 
 export function AdminUsersPage() {
@@ -48,138 +160,65 @@ export function AdminUsersPage() {
   const query = useQuery({
     queryKey: [...KEY, page, showService],
     queryFn: () => api.admin.users.list(page, showService),
+    placeholderData: keepPreviousData,
   });
 
-  const columns = useMemo<ColumnDef<AdminUser>[]>(
-    () => [
-      {
-        id: "user",
-        header: sortableHeader("User"),
-        accessorFn: (u) => u.displayName ?? u.email ?? u.sub,
-        cell: ({ row }) => {
-          const u = row.original;
-          return (
-            <div className="flex items-center gap-3">
-              <Avatar className="size-8">
-                <AvatarFallback>{initial(u)}</AvatarFallback>
-              </Avatar>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 truncate font-medium">
-                  {u.displayName ?? "—"}
-                  {u.principalType === "service" && u.credentialStatus && (
-                    <CredentialStatus value={u.credentialStatus} />
-                  )}
-                  {u.principalType === "human" && u.deactivatedAt && (
-                    <Badge variant="muted">inactive</Badge>
-                  )}
-                  {u.siteAdmin && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="inline-flex">
-                          <Badge variant="outline">admin</Badge>
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent>Site admin — listed in STATEDB_ADMIN_SUBJECTS</TooltipContent>
-                    </Tooltip>
-                  )}
-                </div>
-                <div className="truncate text-xs text-muted-foreground">{u.email ?? "no email"}</div>
-              </div>
-            </div>
-          );
-        },
-      },
-      {
-        id: "identity",
-        header: "Identity",
-        cell: ({ row }) => <CopyableId value={identityString(row.original)} className="max-w-xs" />,
-      },
-      {
-        id: "orgs",
-        header: "Organizations",
-        cell: ({ row }) =>
-          row.original.organizations.length ? (
-            <div className="flex flex-wrap gap-1">
-              {row.original.organizations.map((o) => (
-                <Badge key={o.name} variant="secondary">
-                  {o.name} · {o.role}
-                </Badge>
-              ))}
-            </div>
-          ) : (
-            <span className="text-xs text-muted-foreground">—</span>
-          ),
-      },
-      {
-        id: "lastLogin",
-        header: sortableHeader("Last login"),
-        accessorFn: (u) => u.lastLoginAt ?? "",
-        cell: ({ row }) =>
-          row.original.lastLoginAt ? (
-            <Timestamp value={row.original.lastLoginAt} />
-          ) : (
-            <span className="text-xs text-muted-foreground">Never</span>
-          ),
-      },
-      {
-        accessorKey: "createdAt",
-        header: sortableHeader("Created"),
-        cell: ({ row }) => <Timestamp value={row.original.createdAt} />,
-      },
-      {
-        id: "manage",
-        cell: ({ row }) => <ManageMemberships user={row.original} />,
-      },
-    ],
-    [],
-  );
-
-  const data = useMemo(
-    () => filterUsers(query.data?.users ?? [], filter),
-    [query.data, filter],
-  );
-  const pageCount = query.data
-    ? Math.max(1, Math.ceil(query.data.total / query.data.pageSize))
-    : 1;
+  const rows = useMemo(() => filterUsers(query.data?.users ?? [], filter), [query.data, filter]);
+  const columns = useMemo(() => userColumns(rowNames(rows)), [rows]);
+  const total = query.data?.total ?? 0;
 
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold">Users</h1>
-        <p className="text-sm text-muted-foreground">
-          Everyone who has signed in, plus service identities.
-        </p>
+        <h1 className="text-2xl font-semibold tracking-tight">Users</h1>
+        <p className="text-sm text-muted-foreground">Everyone who has signed in, plus service identities.</p>
       </div>
-      {query.error ? (
-        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
-      ) : (
-        <DataTable
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SdkSwitch
+          label="Show service accounts"
+          checked={showService}
+          onCheckedChange={(checked) => {
+            setShowService(checked);
+            setPage(1);
+          }}
+        />
+        {query.data && (
+          <span className="text-sm text-muted-foreground tabular-nums">
+            {total} {total === 1 ? "identity" : "identities"}
+          </span>
+        )}
+      </div>
+      {query.isLoading && (
+        <div className={cn(sdkCardClass, "flex flex-col gap-2 p-4")}>
+          <SdkSkeleton className="h-8 w-full" />
+          <SdkSkeleton className="h-12 w-full" />
+          <SdkSkeleton className="h-12 w-full" />
+        </div>
+      )}
+      {query.isError && (
+        <SdkLoadError
+          title="Could not load users"
+          retryLabel="Retry loading users"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+        />
+      )}
+      {query.isSuccess && (
+        <SdkDataTable
+          label="Users"
+          noun="users"
+          rows={rows}
+          rowKey={(user) => user.id}
           columns={columns}
-          data={data}
           emptyTitle="No users"
           emptyDescription="No identities match this filter yet."
-          toolbar={
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="show-service"
-                  checked={showService}
-                  onCheckedChange={(checked) => {
-                    setShowService(checked);
-                    setPage(1);
-                  }}
-                />
-                <Label htmlFor="show-service" className="text-sm text-muted-foreground">
-                  Show service accounts
-                </Label>
-              </div>
-              <span className="text-sm text-muted-foreground">
-                {query.data?.total ?? 0}{" "}
-                {query.data?.total === 1 ? "identity" : "identities"}
-              </span>
-            </div>
-          }
-          pagination={{ page, pageCount, onPageChange: setPage }}
+          serverPaging={{
+            page,
+            pageCount: Math.max(1, Math.ceil(query.data.total / query.data.pageSize)),
+            pageSize: query.data.pageSize,
+            totalItems: query.data.total,
+            onPageChange: setPage,
+          }}
         />
       )}
     </div>
@@ -187,39 +226,45 @@ export function AdminUsersPage() {
 }
 
 function CredentialStatus({ value }: { value: NonNullable<AdminUser["credentialStatus"]> }) {
-  if (value === "active") return <Badge variant="success">active</Badge>;
-  if (value === "expired") return <Badge variant="destructive">expired</Badge>;
-  return <Badge variant="muted">{value === "no_credential" ? "no credential" : "revoked"}</Badge>;
+  if (value === "active") return <SdkToneBadge tone="success">active</SdkToneBadge>;
+  if (value === "expired") return <SdkToneBadge tone="destructive">expired</SdkToneBadge>;
+  return <SdkToneBadge tone="muted">{value === "no_credential" ? "no credential" : "revoked"}</SdkToneBadge>;
 }
 
-function ManageMemberships({ user }: { user: AdminUser }) {
+function ManageMemberships({ user, name }: { user: AdminUser; name: string }) {
+  const navigate = useNavigate();
   const orgs = manageOrgs(user);
+  const label = `Manage memberships of ${name}`;
   if (orgs.length === 0) return null;
   if (orgs.length === 1) {
     return (
-      <Button asChild variant="ghost" size="sm">
-        <Link to="/console/admin/orgs/$org" params={{ org: orgs[0].name }}>
-          Manage memberships
-        </Link>
+      <Button
+        aria-label={label}
+        render={<Link to="/console/admin/orgs/$org" params={{ org: orgs[0].name }} />}
+        className={sdkButtonClass("ghost", "sm", "whitespace-nowrap")}
+      >
+        Memberships
       </Button>
     );
   }
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm">
-          Manage memberships
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {orgs.map((o) => (
-          <DropdownMenuItem key={o.name} asChild>
-            <Link to="/console/admin/orgs/$org" params={{ org: o.name }}>
-              {o.name}
-            </Link>
-          </DropdownMenuItem>
+    <Menu>
+      <MenuTrigger aria-label={label} className={sdkButtonClass("ghost", "sm", "gap-1 whitespace-nowrap")}>
+        Memberships
+        <ChevronDown className="size-3.5" aria-hidden="true" />
+      </MenuTrigger>
+      <MenuContent align="end" sideOffset={6} className={cn(sdkMenuContentClass, "w-48")}>
+        {orgs.map((org) => (
+          <MenuItem
+            key={org.name}
+            value={org.name}
+            onSelect={() => void navigate({ to: "/console/admin/orgs/$org", params: { org: org.name } })}
+            className={sdkMenuItemClass}
+          >
+            {org.name}
+          </MenuItem>
         ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </MenuContent>
+    </Menu>
   );
 }

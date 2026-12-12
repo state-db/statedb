@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { filterUsers, identityString, manageOrgs } from "@/routes/admin-users";
+import { filterUsers, identityString, manageOrgs, rowNames } from "@/routes/admin-users";
 import type { AdminUser } from "@/lib/api";
 
 function user(overrides: Partial<AdminUser>): AdminUser {
@@ -47,5 +47,20 @@ describe("admin users", () => {
       { name: "beta", displayName: "Beta", role: "member" },
     ];
     expect(manageOrgs(user({ organizations: orgs })).map((o) => o.name)).toEqual(["acme", "beta"]);
+  });
+
+  test("names users by email and tells apart users sharing one by issuer", () => {
+    const names = rowNames([
+      user({ id: "1", iss: "https://a.test", email: "ops@example.com" }),
+      user({ id: "2", iss: "https://b.test", email: "ops@example.com" }),
+      user({ id: "3", email: "dev@example.com" }),
+      user({ id: "4", email: null, displayName: null, sub: "bootstrap" }),
+    ]);
+    expect([...names.values()]).toEqual([
+      "ops@example.com (https://a.test)",
+      "ops@example.com (https://b.test)",
+      "dev@example.com",
+      "bootstrap",
+    ]);
   });
 });
