@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import {
@@ -12,7 +12,16 @@ import {
 } from "@ui-sdk/react/alert-dialog";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
-import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@ui-sdk/react/dialog";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
@@ -729,6 +738,113 @@ export function SdkDataTable<T>({
         onPageChange={serverPaging ? serverPaging.onPageChange : setClientPage}
       />
     </div>
+  );
+}
+
+// Validation lives in app code: pass `error` to mark the field invalid and show the message.
+export function SdkTextField({
+  label,
+  value,
+  onValueChange,
+  description,
+  error,
+  required,
+  placeholder,
+  autoComplete = "off",
+  className,
+  inputClassName,
+}: {
+  label: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  description?: ReactNode;
+  error?: string;
+  required?: boolean;
+  placeholder?: string;
+  autoComplete?: string;
+  className?: string;
+  inputClassName?: string;
+}) {
+  return (
+    <Field invalid={error ? true : undefined} className={cn("flex flex-col gap-1.5", className)}>
+      <FieldLabel className="text-sm font-medium">{label}</FieldLabel>
+      <Input
+        value={value}
+        onValueChange={onValueChange}
+        aria-required={required || undefined}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        className={cn(sdkStandaloneInputClass, inputClassName)}
+      />
+      {description && <FieldDescription className="text-xs text-muted-foreground">{description}</FieldDescription>}
+      {error && (
+        <FieldError match className="text-xs text-destructive">
+          {error}
+        </FieldError>
+      )}
+    </Field>
+  );
+}
+
+// `onSubmit` closes the dialog when it resolves to anything but `false`; a rejection keeps it open.
+export function SdkFormDialog({
+  trigger,
+  triggerLabel,
+  triggerClassName,
+  title,
+  description,
+  submitLabel,
+  pending,
+  onSubmit,
+  onOpenChange,
+  children,
+}: {
+  trigger: ReactNode;
+  triggerLabel?: string;
+  triggerClassName?: string;
+  title: string;
+  description?: ReactNode;
+  submitLabel: string;
+  pending?: boolean;
+  onSubmit: () => Promise<boolean | void> | boolean | void;
+  onOpenChange?: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  function change(next: boolean) {
+    setOpen(next);
+    onOpenChange?.(next);
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      if ((await onSubmit()) !== false) change(false);
+    } catch {
+      // The caller reports the failure; the dialog stays open so the input is kept.
+    }
+  }
+  return (
+    <Dialog open={open} onOpenChange={change}>
+      <DialogTrigger aria-label={triggerLabel} className={triggerClassName ?? sdkButtonClass("primary", "md")}>
+        {trigger}
+      </DialogTrigger>
+      <DialogBackdrop className={sdkDialogBackdropClass} />
+      <DialogContent className={sdkDialogContentClass}>
+        <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
+        {description && (
+          <DialogDescription className="mt-1 text-sm text-muted-foreground">{description}</DialogDescription>
+        )}
+        <form noValidate className="mt-4 flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
+          {children}
+          <div className="mt-1 flex flex-wrap justify-end gap-2">
+            <DialogClose className={sdkButtonClass("outline", "md")}>Cancel</DialogClose>
+            <Button type="submit" disabled={pending} className={sdkButtonClass("primary", "md")}>
+              {submitLabel}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -13,6 +13,7 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | --- | --- |
 | Action | `Button` with `sdkButtonClass` |
 | Navigation | `Button render={<Link />}` |
+| Text | `SdkTextField`; pass `error` from app validation |
 | Secret | `PasswordInput` in a `Field`, as on the login page |
 | Search | `SdkSearchField` |
 | On/off | `SdkSwitch` |
@@ -21,6 +22,7 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | Popup list | `SdkOptionSelect` |
 | Searchable navigation list | `Command` in a `Popover`, as in the admin org switcher |
 | Destructive confirmation | `SdkConfirmDialog` |
+| Task | `SdkFormDialog`; `onSubmit` returns `false` to stay open |
 | Row actions | `Menu` named for its row |
 | Side panel | `Drawer`; the phone navigation is a left `Drawer` |
 | Panels | `Tabs` |
@@ -57,6 +59,8 @@ with the `sdk*Class` styles. Interactive wrappers take a required `label`.
 - Every control has a name that is unique in its scope and starts with a verb:
   "Revoke token ci-deploy".
 - Controls inside a row include the row's identity.
+- Agents match names by substring, so no name may sit inside another name on
+  the same page: a field named "Name" collides with "Sort by Name".
 - Icon-only buttons have an `aria-label`.
 - Confirm text differs from its trigger text, and dialog titles differ from
   page labels.
