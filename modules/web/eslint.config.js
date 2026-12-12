@@ -18,7 +18,6 @@ const legacyFiles = [
   "src/main.tsx",
   "src/routes/admin-operations.tsx",
   "src/routes/admin-providers.tsx",
-  "src/routes/admin-service-tokens.tsx",
   "src/routes/integrations.tsx",
 ];
 

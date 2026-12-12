@@ -1,49 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ColumnDef } from "@tanstack/react-table";
+import { toast } from "@ui-sdk/react/toast";
 import { formatDistanceToNow } from "date-fns";
 import { KeyRound, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { toast } from "@ui-sdk/react/toast";
+import { useMemo, useState } from "react";
 
-import { DataTable, sortableHeader } from "@/components/console/DataTable";
-import { ErrorAlert } from "@/components/console/ErrorAlert";
 import { OneTimeTokenDialog } from "@/components/console/OneTimeTokenDialog";
-import { Timestamp } from "@/components/console/Timestamp";
-import { useShell } from "@/components/shell/AppShell";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+  SdkCheckbox,
+  SdkConfirmDialog,
+  SdkDataTable,
+  SdkFormDialog,
+  SdkLoadError,
+  SdkOptionSelect,
+  SdkSegmentedTabs,
+  SdkSkeleton,
+  SdkTextField,
+  SdkTimestamp,
+  SdkToneBadge,
+  type SdkColumn,
+} from "@/components/sdk/controls";
+import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
 import { api, type CurrentUser, type MintedServiceAccount, type ServiceAccount } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 export type ServiceAccountFilter = "active" | "inactive" | "all";
 export type ServiceAccountStatus = "active" | "expired" | "revoked";
@@ -79,16 +57,26 @@ function actor(name: string | null, email: string | null, fallback: string) {
   return name ?? email ?? fallback;
 }
 
+// Time-based ids share a host prefix, so the tail tells credentials apart.
 export function serviceTokenShortId(tokenId: string): string {
-  return tokenId.slice(0, 8);
+  return tokenId.slice(-8);
 }
 
-export function AdminServiceTokensPage() {
-  const { user, selectedOrg } = useShell();
+const FILTERS: { value: ServiceAccountFilter; label: string }[] = [
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+  { value: "all", label: "All" },
+];
+
+const EXPIRY_OPTIONS: { value: "30" | "90" | "365"; label: string }[] = [
+  { value: "30", label: "30 days" },
+  { value: "90", label: "90 days" },
+  { value: "365", label: "365 days" },
+];
+
+export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUser; selectedOrg: string | null }) {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<ServiceAccountFilter>("active");
-  const [mintOpen, setMintOpen] = useState(false);
-  const [revokeTarget, setRevokeTarget] = useState<ServiceAccount | null>(null);
   const [minted, setMinted] = useState<MintedServiceAccount | null>(null);
   const query = useQuery({
     queryKey: [...KEY, filter],
@@ -110,167 +98,170 @@ export function AdminServiceTokensPage() {
   const revoke = useMutation({
     mutationFn: (account: ServiceAccount) => api.serviceAccounts.revoke(account.org, account.id),
     onSuccess: async () => {
-      setRevokeTarget(null);
       await queryClient.invalidateQueries({ queryKey: KEY });
       toast.success("Service token revoked");
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not revoke token"),
   });
+  const revokeAccount = revoke.mutateAsync;
 
-  const columns = useMemo<ColumnDef<ServiceAccount>[]>(
+  const columns = useMemo<SdkColumn<ServiceAccount>[]>(
     () => [
       {
         id: "description",
-        accessorFn: (account) => `${account.name} ${account.org} ${account.orgDisplayName}`,
-        header: sortableHeader("Description"),
-        cell: ({ row }) => (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{row.original.name}</span>
-            <Badge variant="outline">#{serviceTokenShortId(row.original.tokenId)}</Badge>
-            {row.original.accessProfile === "stack-lifecycle" && (
-              <Badge variant="secondary">Create &amp; delete</Badge>
-            )}
+        header: "Description",
+        sortValue: (account) => account.name.toLowerCase(),
+        cell: (account) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-medium">{account.name}</span>
+            <SdkToneBadge tone="outline">#{serviceTokenShortId(account.tokenId)}</SdkToneBadge>
+            {account.accessProfile === "stack-lifecycle" && <SdkToneBadge>Create &amp; delete</SdkToneBadge>}
           </div>
         ),
       },
       {
-        accessorKey: "org",
-        header: sortableHeader("Organization"),
-        cell: ({ row }) => row.original.orgDisplayName,
+        id: "org",
+        header: "Organization",
+        sortValue: (account) => account.orgDisplayName.toLowerCase(),
+        cell: (account) => account.orgDisplayName,
       },
       {
         id: "status",
         header: "Status",
-        cell: ({ row }) => <Status account={row.original} />,
+        cell: (account) => <Status account={account} />,
       },
       {
         id: "createdBy",
         header: "Created by",
-        cell: ({ row }) => actor(row.original.createdByName, row.original.createdByEmail, row.original.createdById ?? "Unknown"),
+        cell: (account) => actor(account.createdByName, account.createdByEmail, account.createdById ?? "Unknown"),
       },
       {
-        accessorKey: "createdAt",
-        header: sortableHeader("Created"),
-        cell: ({ row }) => <Timestamp value={row.original.createdAt} />,
+        id: "created",
+        header: "Created",
+        sortValue: (account) => account.createdAt,
+        cell: (account) => <SdkTimestamp value={account.createdAt} className="whitespace-nowrap" />,
       },
       {
-        accessorKey: "tokenExpiresAt",
-        header: sortableHeader("Expires"),
-        cell: ({ row }) => <Expiry value={row.original.tokenExpiresAt} />,
+        id: "expires",
+        header: "Expires",
+        sortValue: (account) => account.tokenExpiresAt,
+        cell: (account) => <Expiry value={account.tokenExpiresAt} />,
       },
       {
-        accessorKey: "tokenLastUsedAt",
-        header: sortableHeader("Last used"),
-        cell: ({ row }) => row.original.tokenLastUsedAt
-          ? <Timestamp value={row.original.tokenLastUsedAt} />
-          : <span className="text-muted-foreground">Never</span>,
+        id: "lastUsed",
+        header: "Last used",
+        sortValue: (account) => account.tokenLastUsedAt,
+        cell: (account) =>
+          account.tokenLastUsedAt ? (
+            <SdkTimestamp value={account.tokenLastUsedAt} className="whitespace-nowrap" />
+          ) : (
+            <span className="text-muted-foreground">Never</span>
+          ),
       },
       {
         id: "actions",
-        cell: ({ row }) => serviceAccountStatus(row.original) === "revoked" ? (
-          <div className="flex flex-col text-xs text-muted-foreground">
-            <span>
-              by {actor(row.original.revokedByName, row.original.revokedByEmail, row.original.revokedById ?? "Unknown")}
-            </span>
-            {row.original.tokenRevokedAt ? <Timestamp value={row.original.tokenRevokedAt} /> : <span>Inactive</span>}
-          </div>
-        ) : (
-          <Button type="button" variant="ghost" size="icon" aria-label={`Revoke ${row.original.name}`} onClick={() => setRevokeTarget(row.original)}>
-            <Trash2 />
-          </Button>
-        ),
+        header: "Actions",
+        hideHeader: true,
+        className: "text-right",
+        cell: (account) => {
+          if (serviceAccountStatus(account) === "revoked") {
+            return (
+              <div className="flex flex-col items-end text-xs text-muted-foreground">
+                <span>by {actor(account.revokedByName, account.revokedByEmail, account.revokedById ?? "Unknown")}</span>
+                {account.tokenRevokedAt ? <SdkTimestamp value={account.tokenRevokedAt} /> : <span>Inactive</span>}
+              </div>
+            );
+          }
+          const name = `${account.name} #${serviceTokenShortId(account.tokenId)}`;
+          return (
+            <SdkConfirmDialog
+              trigger={<Trash2 className="size-4" aria-hidden="true" />}
+              triggerLabel={`Revoke service token ${name}`}
+              triggerClassName={sdkButtonClass("ghost", "icon", "text-destructive")}
+              title={`Revoke ${name}?`}
+              description={`Prevents new CLI authentication to ${account.org} immediately and cannot be undone. A deployment already in progress may continue on its existing update lease; use Operations → Force unlock only when you intend to interrupt it.`}
+              confirmLabel="Revoke token"
+              agentConfirmation={`Revokes service token ${name} in ${account.org}; new CLI logins with it fail immediately`}
+              pendingAnnouncement="Revoking service token"
+              onConfirm={() => revokeAccount(account).catch(() => undefined)}
+            />
+          );
+        },
       },
     ],
-    [],
+    [revokeAccount],
   );
 
-  const data = useMemo(() => {
-    const rows = [...(query.data ?? [])];
+  const rows = useMemo(() => {
+    const accounts = [...(query.data ?? [])];
     if (filter === "active") {
-      return rows.sort((a, b) => {
-        const rank = (account: ServiceAccount) => Date.parse(account.tokenExpiresAt);
-        return rank(a) - rank(b);
-      });
+      return accounts.sort((a, b) => Date.parse(a.tokenExpiresAt) - Date.parse(b.tokenExpiresAt));
     }
-    return rows.sort((a, b) => Date.parse(b.tokenRevokedAt ?? b.createdAt) - Date.parse(a.tokenRevokedAt ?? a.createdAt));
+    return accounts.sort(
+      (a, b) => Date.parse(b.tokenRevokedAt ?? b.createdAt) - Date.parse(a.tokenRevokedAt ?? a.createdAt),
+    );
   }, [filter, query.data]);
 
-  const openMint = () => {
-    setMintOpen(true);
-  };
+  const loadError = query.error ?? allOrgs.error;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Service tokens</h1>
-          <p className="text-muted-foreground">Manage org-scoped credentials for CI/CD deployments.</p>
+          <p className="text-sm text-muted-foreground">Manage org-scoped credentials for CI/CD deployments.</p>
         </div>
-        <Button type="button" onClick={openMint} disabled={manageableOrgs.length === 0}>
-          <KeyRound data-icon="inline-start" />Mint service token
-        </Button>
+        <MintDialog
+          organizations={manageableOrgs}
+          preferredOrg={selectedOrg}
+          activeAccounts={activeQuery.data ?? []}
+          onMinted={(value) => {
+            setMinted(value);
+            void queryClient.invalidateQueries({ queryKey: KEY });
+          }}
+        />
       </div>
 
-      {query.isLoading ? (
-        <div className="flex flex-col gap-3">
-          <Skeleton className="h-9 w-72" />
-          <Skeleton className="h-72 w-full" />
+      <div>
+        <SdkSegmentedTabs label="Token status" options={FILTERS} value={filter} onValueChange={setFilter} />
+      </div>
+
+      {query.isLoading && (
+        <div className={cn(sdkCardClass, "flex flex-col gap-2 p-4")}>
+          <SdkSkeleton className="h-8 w-full" />
+          <SdkSkeleton className="h-12 w-full" />
+          <SdkSkeleton className="h-12 w-full" />
         </div>
-      ) : query.error ? (
-        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
-      ) : allOrgs.error ? (
-        <ErrorAlert error={allOrgs.error} onRetry={() => void allOrgs.refetch()} />
-      ) : (
-        <DataTable
-          columns={columns}
-          data={data}
-          filterColumn="description"
-          filterPlaceholder="Search description or organization..."
-          emptyTitle={filter === "active" ? "No active service tokens" : "No service tokens"}
-          emptyDescription="Mint one credential per CI/CD service when you need it."
-          toolbar={
-            <Tabs value={filter} onValueChange={(value) => setFilter(value as ServiceAccountFilter)}>
-              <TabsList aria-label="Filter service tokens by status">
-                <TabsTrigger value="active">Active</TabsTrigger>
-                <TabsTrigger value="inactive">Inactive</TabsTrigger>
-                <TabsTrigger value="all">All</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          }
-        />
       )}
-
-      <MintDialog
-        open={mintOpen}
-        onOpenChange={setMintOpen}
-        organizations={manageableOrgs}
-        preferredOrg={selectedOrg}
-        activeAccounts={activeQuery.data ?? []}
-        onMinted={(value) => {
-          setMintOpen(false);
-          setMinted(value);
-          void queryClient.invalidateQueries({ queryKey: KEY });
-        }}
-      />
-
-      <AlertDialog open={revokeTarget !== null} onOpenChange={(open) => !open && setRevokeTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Revoke {revokeTarget?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Prevents new CLI authentication to {revokeTarget?.org} immediately and cannot be undone.
-              A deployment already in progress may continue on its existing update lease; use Operations
-              → Force unlock only when you intend to interrupt it.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction disabled={revoke.isPending} onClick={() => revokeTarget && revoke.mutate(revokeTarget)}>
-              Revoke token
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {loadError ? (
+        <SdkLoadError
+          title="Could not load service tokens"
+          retryLabel="Retry loading service tokens"
+          error={loadError}
+          onRetry={() => {
+            if (query.error) void query.refetch();
+            if (allOrgs.error) void allOrgs.refetch();
+          }}
+        />
+      ) : (
+        query.isSuccess && (
+          <SdkDataTable
+            label="Service tokens"
+            noun="service tokens"
+            rows={rows}
+            rowKey={(account) => account.id}
+            columns={columns}
+            filter={{
+              label: "Search service tokens",
+              placeholder: "Search description or organization",
+              matches: (account, needle) =>
+                [account.name, account.org, account.orgDisplayName].some((value) => value.toLowerCase().includes(needle)),
+            }}
+            emptyTitle={filter === "active" ? "No active service tokens" : "No service tokens"}
+            emptyDescription="Mint one credential per CI/CD service when you need it."
+          />
+        )
+      )}
 
       <OneTimeTokenDialog
         rawToken={minted?.token ?? null}
@@ -284,160 +275,131 @@ export function AdminServiceTokensPage() {
 
 function Status({ account }: { account: ServiceAccount }) {
   const status = serviceAccountStatus(account);
-  if (status === "revoked") {
-    return <Badge variant="muted">Revoked</Badge>;
-  }
-  if (status === "expired") {
-    return <Badge variant="destructive">Expired</Badge>;
-  }
-  return <Badge variant="success">Active</Badge>;
+  if (status === "revoked") return <SdkToneBadge tone="muted">Revoked</SdkToneBadge>;
+  if (status === "expired") return <SdkToneBadge tone="destructive">Expired</SdkToneBadge>;
+  return <SdkToneBadge tone="success">Active</SdkToneBadge>;
 }
 
 function Expiry({ value }: { value: string }) {
   const state = expiryState(value);
-  if (state === "expired") return <Badge variant="destructive">Expired {formatDistanceToNow(new Date(value))} ago</Badge>;
-  if (state === "expiring") return <Badge variant="warning">Expires in {formatDistanceToNow(new Date(value))}</Badge>;
-  return <Timestamp value={value} />;
+  if (state === "expired") {
+    return <SdkToneBadge tone="destructive">Expired {formatDistanceToNow(new Date(value))} ago</SdkToneBadge>;
+  }
+  if (state === "expiring") {
+    return <SdkToneBadge tone="warning">Expires in {formatDistanceToNow(new Date(value))}</SdkToneBadge>;
+  }
+  return <SdkTimestamp value={value} className="whitespace-nowrap" />;
 }
 
 function MintDialog({
-  open,
-  onOpenChange,
   organizations,
   preferredOrg,
   activeAccounts,
   onMinted,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   organizations: Array<{ name: string; displayName: string }>;
   preferredOrg: string | null;
   activeAccounts: ServiceAccount[];
   onMinted: (value: MintedServiceAccount) => void;
 }) {
   const initialOrg = organizations.some((org) => org.name === preferredOrg)
-    ? preferredOrg ?? ""
-    : organizations.length === 1 ? organizations[0].name : "";
+    ? (preferredOrg ?? "")
+    : organizations.length === 1
+      ? organizations[0].name
+      : "";
   const [name, setName] = useState("");
-  const [org, setOrg] = useState(initialOrg);
-  const [expiry, setExpiry] = useState<30 | 90 | 365>(90);
+  const [org, setOrg] = useState("");
+  const [expiry, setExpiry] = useState<"30" | "90" | "365">("90");
   const [stackLifecycle, setStackLifecycle] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  // Repopulates the org field when the dialog reopens after the user cleared
-  // it. Belongs in a remount keyed by `open`; left as an effect for now because
-  // the dialog has no component tests to refactor against.
-  useEffect(() => {
-    if (open && !org) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- see above
-      setOrg(initialOrg);
-    }
-  }, [initialOrg, open, org]);
   const mint = useMutation({
-    mutationFn: () => api.serviceAccounts.create(org, {
-      name: name.trim(),
-      expiresInDays: expiry,
-      accessProfile: stackLifecycle ? "stack-lifecycle" : "deploy",
-    }),
-    onSuccess: (value) => {
-      setName("");
-      setExpiry(90);
-      setStackLifecycle(false);
-      setSubmitted(false);
-      onMinted(value);
-    },
+    mutationFn: () =>
+      api.serviceAccounts.create(org, {
+        name: name.trim(),
+        expiresInDays: Number(expiry) as 30 | 90 | 365,
+        accessProfile: stackLifecycle ? "stack-lifecycle" : "deploy",
+      }),
+    onSuccess: onMinted,
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not mint token"),
   });
   const duplicate = activeAccounts.some((account) => account.org === org && account.name === name.trim());
-  const invalidName = submitted && !name.trim();
-  const invalidOrg = submitted && !org;
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setSubmitted(true);
-    if (!name.trim() || !org) return;
-    mint.mutate();
-  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Mint service token</DialogTitle>
-          <DialogDescription>
-            Creates an org-scoped CI identity. Choose whether it can manage stack lifecycle.
-          </DialogDescription>
-        </DialogHeader>
-        <form id="mint-service-token" onSubmit={submit}>
-          <FieldGroup>
-            <Field data-invalid={invalidName || undefined}>
-              <FieldLabel htmlFor="service-token-description">Description</FieldLabel>
-              <Input
-                id="service-token-description"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={200}
-                aria-invalid={invalidName || undefined}
-                autoFocus
-              />
-              <FieldDescription>One per service — e.g. github-actions/deploy.</FieldDescription>
-              {invalidName && <FieldError>Description is required.</FieldError>}
-              {duplicate && <FieldDescription>An active token already uses this description. Duplicates are allowed for rotation.</FieldDescription>}
-            </Field>
-            <Field data-invalid={invalidOrg || undefined}>
-              <FieldLabel htmlFor="service-token-org">Organization</FieldLabel>
-              <Select value={org} onValueChange={setOrg}>
-                <SelectTrigger id="service-token-org" aria-invalid={invalidOrg || undefined}>
-                  <SelectValue placeholder="Select an organization" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {organizations.map((organization) => (
-                      <SelectItem key={organization.name} value={organization.name}>
-                        {organization.displayName}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              {invalidOrg && <FieldError>Organization is required.</FieldError>}
-              {org && <FieldDescription>This credential is worth nothing outside {org}.</FieldDescription>}
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="service-token-expiry">Expiry</FieldLabel>
-              <Select value={String(expiry)} onValueChange={(value) => setExpiry(Number(value) as 30 | 90 | 365)}>
-                <SelectTrigger id="service-token-expiry"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="30">30 days</SelectItem>
-                    <SelectItem value="90">90 days</SelectItem>
-                    <SelectItem value="365">365 days</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field orientation="horizontal">
-              <Checkbox
-                id="service-token-stack-lifecycle"
-                checked={stackLifecycle}
-                onCheckedChange={(checked) => setStackLifecycle(checked === true)}
-              />
-              <FieldContent>
-                <FieldLabel htmlFor="service-token-stack-lifecycle">
-                  Allow this token to create and delete stacks
-                </FieldLabel>
-                <FieldDescription>
-                  Intended for migrations and stack bootstrap. It still cannot rename or retag
-                  stacks, manage the organization, or act outside the selected organization.
-                </FieldDescription>
-              </FieldContent>
-            </Field>
-          </FieldGroup>
-        </form>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form="mint-service-token" disabled={mint.isPending}>Mint token for {org || "organization"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <SdkFormDialog
+      trigger={
+        <>
+          <KeyRound className="size-4" aria-hidden="true" />
+          Mint service token
+        </>
+      }
+      triggerDisabled={organizations.length === 0}
+      title="Mint a service token"
+      description="Creates an org-scoped CI identity. Choose whether it can manage stack lifecycle."
+      submitLabel={`Mint token for ${org || "organization"}`}
+      pending={mint.isPending}
+      onOpenChange={(open) => {
+        if (!open) return;
+        setName("");
+        setOrg(initialOrg);
+        setExpiry("90");
+        setStackLifecycle(false);
+        setSubmitted(false);
+      }}
+      onSubmit={async () => {
+        setSubmitted(true);
+        if (!name.trim() || !org) return false;
+        await mint.mutateAsync();
+      }}
+    >
+      <SdkTextField
+        label="Token description"
+        value={name}
+        onValueChange={setName}
+        required
+        error={submitted && !name.trim() ? "Description is required." : undefined}
+        description={
+          duplicate
+            ? "An active token already uses this description. Duplicates are allowed for rotation."
+            : "One per service, e.g. github-actions/deploy."
+        }
+      />
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium" aria-hidden="true">Organization</span>
+        <SdkOptionSelect
+          label="Organization for the token"
+          placeholder="Select an organization"
+          options={organizations.map((organization) => ({ value: organization.name, label: organization.displayName }))}
+          value={org}
+          onValueChange={setOrg}
+          className="h-9 w-full text-sm"
+        />
+        {submitted && !org ? (
+          <p className="text-xs text-destructive">Organization is required.</p>
+        ) : (
+          org && <p className="text-xs text-muted-foreground">This credential is worth nothing outside {org}.</p>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium" aria-hidden="true">Expiry</span>
+        <SdkOptionSelect
+          label="Token expiry"
+          options={EXPIRY_OPTIONS}
+          value={expiry}
+          onValueChange={setExpiry}
+          className="h-9 w-full text-sm"
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <SdkCheckbox
+          label="Allow this token to create and delete stacks"
+          checked={stackLifecycle}
+          onCheckedChange={setStackLifecycle}
+        />
+        <p className="pl-6 text-xs text-muted-foreground">
+          Intended for migrations and stack bootstrap. It still cannot rename or retag stacks, manage the
+          organization, or act outside the selected organization.
+        </p>
+      </div>
+    </SdkFormDialog>
   );
 }
