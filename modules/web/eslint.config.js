@@ -9,11 +9,6 @@ import tseslint from "typescript-eslint";
 const widgetRoles =
   /^(button|listbox|option|menu|menubar|menuitem|menuitemcheckbox|menuitemradio|dialog|alertdialog|tablist|tab|tabpanel|switch|checkbox|radio|radiogroup|slider|spinbutton|searchbox|textbox|toolbar|tree|treeitem|treegrid|combobox|grid|gridcell|separator)$/;
 
-// Files that still use the legacy primitives. A port removes its files from this list.
-const legacyFiles = [
-  "src/components/ui/**",
-];
-
 export default tseslint.config(
   { ignores: ["dist", "node_modules", "scripts"] },
   {
@@ -63,10 +58,6 @@ export default tseslint.config(
         },
       ],
     },
-  },
-  {
-    files: legacyFiles,
-    rules: { "no-restricted-imports": "off", "no-restricted-syntax": "off" },
   },
   {
     // TanStack Router signals redirects by throwing a Redirect object from
