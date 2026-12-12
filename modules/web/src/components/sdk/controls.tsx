@@ -1,5 +1,5 @@
 import type { KeyboardEvent, ReactNode } from "react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import {
   AlertDialog,
@@ -40,6 +40,9 @@ import {
 import { Toast, ToastDescription, ToastRegion, ToastTitle, toast, type ToastData } from "@ui-sdk/react/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   CircleCheck,
   CircleX,
@@ -72,8 +75,13 @@ import {
   sdkStandaloneInputClass,
   sdkSwitchClass,
   sdkSwitchThumbClass,
+  sdkTableCellClass,
+  sdkTableClass,
+  sdkTableFrameClass,
+  sdkTableHeadCellClass,
   sdkTooltipContentClass,
 } from "@/components/sdk/styles";
+import { EmptyState } from "@/components/console/EmptyState";
 import { cn } from "@/lib/utils";
 
 export function SdkSearchField({
@@ -571,6 +579,159 @@ export function SdkSwitch({
   );
 }
 
+export interface SdkColumn<T> {
+  id: string;
+  header: string;
+  // Visually hidden header, for action columns.
+  hideHeader?: boolean;
+  cell: (row: T) => ReactNode;
+  sortValue?: (row: T) => string | number | null;
+  className?: string;
+}
+
+export type SdkSort = { column: string; direction: "ascending" | "descending" } | null;
+
+export function sortRows<T>(rows: T[], columns: SdkColumn<T>[], sort: SdkSort): T[] {
+  const value = sort && columns.find((column) => column.id === sort.column)?.sortValue;
+  if (!sort || !value) return rows;
+  const sign = sort.direction === "ascending" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const left = value(a);
+    const right = value(b);
+    // Rows without a value sort last in either direction.
+    if (left === null || right === null) return left === right ? 0 : left === null ? 1 : -1;
+    if (left < right) return -sign;
+    if (left > right) return sign;
+    return 0;
+  });
+}
+
+export function nextSort(current: SdkSort, column: string): SdkSort {
+  if (current?.column !== column) return { column, direction: "ascending" };
+  return current.direction === "ascending" ? { column, direction: "descending" } : null;
+}
+
+export function SdkDataTable<T>({
+  label,
+  noun,
+  rows,
+  rowKey,
+  columns,
+  emptyTitle,
+  emptyDescription,
+  filter,
+  pageSize = 50,
+  serverPaging,
+}: {
+  label: string;
+  noun: string;
+  rows: T[];
+  rowKey: (row: T) => string;
+  columns: SdkColumn<T>[];
+  emptyTitle: string;
+  emptyDescription: string;
+  // `matches` receives the trimmed, lower-cased query.
+  filter?: { label: string; placeholder?: string; matches: (row: T, query: string) => boolean };
+  pageSize?: number;
+  serverPaging?: { page: number; pageCount: number; pageSize: number; totalItems: number; onPageChange: (page: number) => void };
+}) {
+  const [sort, setSort] = useState<SdkSort>(null);
+  const [query, setQuery] = useState("");
+  const [clientPage, setClientPage] = useState(1);
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const filtered = filter && needle ? rows.filter((row) => filter.matches(row, needle)) : rows;
+    return sortRows(filtered, columns, sort);
+  }, [rows, columns, sort, query, filter]);
+
+  const clientPageCount = Math.max(1, Math.ceil(visible.length / pageSize));
+  const page = serverPaging ? serverPaging.page : Math.min(clientPage, clientPageCount);
+  const pageRows = serverPaging ? visible : visible.slice((page - 1) * pageSize, page * pageSize);
+
+  return (
+    <div className="flex flex-col gap-3">
+      {filter && (
+        <SdkSearchField
+          label={filter.label}
+          clearLabel={`Clear ${filter.label.toLowerCase()}`}
+          value={query}
+          onValueChange={(value) => {
+            setQuery(value);
+            setClientPage(1);
+          }}
+          placeholder={filter.placeholder}
+          className="w-full sm:max-w-sm"
+        />
+      )}
+      <div className={sdkTableFrameClass}>
+        <table aria-label={label} className={sdkTableClass}>
+          <thead>
+            <tr>
+              {columns.map((column) => {
+                const direction = sort?.column === column.id ? sort.direction : undefined;
+                const SortIcon = direction === "ascending" ? ArrowUp : direction === "descending" ? ArrowDown : ArrowUpDown;
+                return (
+                  <th
+                    key={column.id}
+                    scope="col"
+                    aria-sort={column.sortValue ? (direction ?? "none") : undefined}
+                    className={cn(sdkTableHeadCellClass, column.className)}
+                  >
+                    {column.hideHeader ? (
+                      <span className="sr-only">{column.header}</span>
+                    ) : column.sortValue ? (
+                      <Button
+                        aria-label={`Sort by ${column.header}`}
+                        onClick={() => setSort((current) => nextSort(current, column.id))}
+                        className={sdkButtonClass("ghost", "xs", "-ml-2 gap-1 text-xs font-medium text-muted-foreground")}
+                      >
+                        {column.header}
+                        <SortIcon className="size-3" aria-hidden="true" />
+                      </Button>
+                    ) : (
+                      column.header
+                    )}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows.length > 0 ? (
+              pageRows.map((row) => (
+                <tr key={rowKey(row)}>
+                  {columns.map((column) => (
+                    <td key={column.id} className={cn(sdkTableCellClass, column.className)}>
+                      {column.cell(row)}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={columns.length} className={sdkTableCellClass}>
+                  <EmptyState title={emptyTitle} description={emptyDescription} className="min-h-48 border-0" />
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <SdkPagination
+        label={`${label} pages`}
+        jumpLabel={`Jump to ${noun} page`}
+        noun={noun}
+        totalItems={serverPaging ? serverPaging.totalItems : visible.length}
+        page={page}
+        pageCount={serverPaging ? serverPaging.pageCount : clientPageCount}
+        pageSize={serverPaging ? serverPaging.pageSize : pageSize}
+        onPageChange={serverPaging ? serverPaging.onPageChange : setClientPage}
+      />
+    </div>
+  );
+}
+
 export function SdkLoadError({
   title,
   error,
@@ -637,6 +798,8 @@ export function SdkSkeleton({ className }: { className?: string }) {
 // Each trigger owns its dialog so data-agent-confirm is readable while the dialog is closed.
 export function SdkConfirmDialog({
   trigger,
+  triggerLabel,
+  triggerClassName,
   triggerDisabled,
   title,
   description,
@@ -648,6 +811,8 @@ export function SdkConfirmDialog({
   onConfirm,
 }: {
   trigger: ReactNode;
+  triggerLabel?: string;
+  triggerClassName?: string;
   triggerDisabled?: boolean;
   title: string;
   description: string;
@@ -664,7 +829,11 @@ export function SdkConfirmDialog({
       onOpenChange={(open) => { if (!open) setTyped(""); }}
       pendingAnnouncement={pendingAnnouncement}
     >
-      <AlertDialogTrigger disabled={triggerDisabled} className={sdkButtonClass("outline", "sm", "text-destructive")}>
+      <AlertDialogTrigger
+        disabled={triggerDisabled}
+        aria-label={triggerLabel}
+        className={triggerClassName ?? sdkButtonClass("outline", "sm", "text-destructive")}
+      >
         {trigger}
       </AlertDialogTrigger>
       <AlertDialogBackdrop className={sdkDialogBackdropClass} />

@@ -1,16 +1,15 @@
-import { Check, Copy } from "lucide-react";
-import { useState } from "react";
-
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBackdrop,
+  DialogClose,
   DialogContent,
   DialogDescription,
-  DialogFooter,
-  DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+} from "@ui-sdk/react/dialog";
+
+import { SdkCopyButton } from "@/components/sdk/controls";
+import { sdkButtonClass, sdkDialogBackdropClass, sdkDialogContentClass } from "@/components/sdk/styles";
+import { cn } from "@/lib/utils";
 
 export function OneTimeTokenDialog({
   rawToken,
@@ -23,31 +22,22 @@ export function OneTimeTokenDialog({
   description?: string;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
-  if (!rawToken) return null;
-
-  const copy = async () => {
-    await navigator.clipboard.writeText(rawToken);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
-  };
-
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <div className="flex items-center gap-2">
-          <Input readOnly value={rawToken} className="font-mono" aria-label="CLI token" />
-          <Button type="button" variant="outline" size="icon" aria-label="Copy token" onClick={() => void copy()}>
-            {copied ? <Check data-icon="inline-start" /> : <Copy data-icon="inline-start" />}
-          </Button>
+    <Dialog open={rawToken !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogBackdrop className={sdkDialogBackdropClass} />
+      <DialogContent className={cn(sdkDialogContentClass, "w-[min(40rem,calc(100vw-2rem))]")}>
+        <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
+        <DialogDescription className="mt-1 text-sm text-muted-foreground">{description}</DialogDescription>
+        {/* The token is shown to the person only; agents never read it. */}
+        <div data-agent-hidden className="mt-4 flex items-center gap-2">
+          <code className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-muted px-3 py-2 font-mono text-sm whitespace-nowrap">
+            {rawToken}
+          </code>
+          {rawToken && <SdkCopyButton value={rawToken} label="Copy token" toastMessage="Token copied" />}
         </div>
-        <DialogFooter>
-          <Button type="button" onClick={onClose}>I&apos;ve copied it</Button>
-        </DialogFooter>
+        <div className="mt-5 flex justify-end">
+          <DialogClose className={sdkButtonClass("primary", "md")}>I&apos;ve copied it</DialogClose>
+        </div>
       </DialogContent>
     </Dialog>
   );
