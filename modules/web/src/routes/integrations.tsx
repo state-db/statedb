@@ -2,17 +2,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, GitPullRequest, Unplug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
+import { Button } from "@ui-sdk/react/button";
 
-import { ErrorAlert } from "@/components/console/ErrorAlert";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useShell } from "@/components/shell/AppShell";
+import {
+  SdkCallout,
+  SdkConfirmDialog,
+  SdkLoadError,
+  SdkSkeleton,
+  SdkTextField,
+  SdkToneBadge,
+} from "@/components/sdk/controls";
+import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
 import { api, type CurrentUser } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 type IntegrationUser = Pick<CurrentUser, "siteAdmin" | "organizations">;
 
@@ -39,17 +41,28 @@ export function connectionNotice(result?: string) {
   }
 }
 
-export function IntegrationsPage({ github, org }: { github?: string; org?: string }) {
-  const { user, selectedOrg, setSelectedOrg } = useShell();
+export function IntegrationsPage({
+  user,
+  selectedOrg,
+  onSelectOrg,
+  github,
+  org,
+}: {
+  user: CurrentUser;
+  selectedOrg: string | null;
+  onSelectOrg: (org: string) => void;
+  github?: string;
+  org?: string;
+}) {
   const queryClient = useQueryClient();
   const [githubOrganization, setGithubOrganization] = useState("");
   const restoredOrg = useRef(false);
   useEffect(() => {
     if (!restoredOrg.current && org && canManageOrg(user, org)) {
       restoredOrg.current = true;
-      setSelectedOrg(org);
+      onSelectOrg(org);
     }
-  }, [org, user, setSelectedOrg]);
+  }, [org, user, onSelectOrg]);
   const allowed = canManageOrg(user, selectedOrg);
   const appQuery = useQuery({
     queryKey: ["github-app", user.siteAdmin ? "site" : selectedOrg],
@@ -73,8 +86,8 @@ export function IntegrationsPage({ github, org }: { github?: string; org?: strin
   });
   const disconnect = useMutation({
     mutationFn: (organization: string) => api.orgs.vcs.disconnect(organization),
-    onSuccess: (_, organization) => {
-      void queryClient.invalidateQueries({ queryKey: ["vcs-connections", organization] });
+    onSuccess: async (_, organization) => {
+      await queryClient.invalidateQueries({ queryKey: ["vcs-connections", organization] });
       toast.success(`GitHub disconnected from ${organization}`);
     },
     onError: (error) => toast.error(errorMessage(error)),
@@ -89,48 +102,129 @@ export function IntegrationsPage({ github, org }: { github?: string; org?: strin
         <h1 className="text-2xl font-semibold tracking-tight">Integrations</h1>
         <p className="text-sm text-muted-foreground">Connect GitHub pull requests to state-db previews.</p>
       </div>
-      {notice && <Alert><AlertTitle>GitHub setup{org ? ` · ${org}` : ""}</AlertTitle><AlertDescription>{notice}</AlertDescription></Alert>}
+      {notice && <SdkCallout title={`GitHub setup${org ? ` · ${org}` : ""}`}>{notice}</SdkCallout>}
       {appQuery.error ? (
-        <ErrorAlert title="Could not load the GitHub App" error={appQuery.error} onRetry={() => void appQuery.refetch()} />
-      ) : appQuery.isLoading ? <Skeleton className="h-56 w-full" /> : app && !app.setupEnabled && !app.configured ? (
-        <Alert><AlertTitle>GitHub setup is disabled</AlertTitle><AlertDescription>{SETUP_DISABLED}</AlertDescription></Alert>
+        <SdkLoadError
+          title="Could not load the GitHub App"
+          error={appQuery.error}
+          onRetry={() => void appQuery.refetch()}
+          retryLabel="Retry loading the GitHub App"
+        />
+      ) : appQuery.isLoading ? (
+        <SdkSkeleton className="h-56 w-full" />
+      ) : app && !app.setupEnabled && !app.configured ? (
+        <SdkCallout tone="warning" title="GitHub setup is disabled">{SETUP_DISABLED}</SdkCallout>
       ) : !app?.configured ? (
-        <Card>
-          <CardHeader><CardTitle>Set up the GitHub App</CardTitle><CardDescription>Create one App for this state-db deployment.</CardDescription></CardHeader>
-          <CardContent>
-            {user.siteAdmin ? <FieldGroup><Field>
-              <FieldLabel htmlFor="github-organization">GitHub organization</FieldLabel>
-              <Input id="github-organization" value={githubOrganization} onChange={(e) => setGithubOrganization(e.target.value)} placeholder="acme" autoComplete="off" />
-              <FieldDescription>Leave blank to create the App under your personal GitHub account.</FieldDescription>
-            </Field></FieldGroup> : <p>A site administrator must create the GitHub App first.</p>}
-          </CardContent>
-          {user.siteAdmin && <CardFooter><Button disabled={createApp.isPending} onClick={() => createApp.mutate()}><GitPullRequest data-icon="inline-start" />Create GitHub App</Button></CardFooter>}
-        </Card>
+        <section aria-label="Set up the GitHub App" className={cn(sdkCardClass, "flex flex-col gap-4 p-4 sm:p-6")}>
+          <div className="flex flex-col gap-1">
+            <h2 className="text-base font-semibold">Set up the GitHub App</h2>
+            <p className="text-sm text-muted-foreground">Create one App for this state-db deployment.</p>
+          </div>
+          {user.siteAdmin ? (
+            <>
+              <SdkTextField
+                label="GitHub organization"
+                value={githubOrganization}
+                onValueChange={setGithubOrganization}
+                placeholder="acme"
+                description="Leave blank to create the App under your personal GitHub account."
+                className="max-w-md"
+              />
+              <div>
+                <Button
+                  disabled={createApp.isPending}
+                  onClick={() => createApp.mutate()}
+                  className={sdkButtonClass("primary")}
+                >
+                  <GitPullRequest className="size-4" aria-hidden="true" />
+                  Create GitHub App
+                </Button>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm">A site administrator must create the GitHub App first.</p>
+          )}
+        </section>
       ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>GitHub{selectedOrg ? ` · ${selectedOrg}` : ""}</CardTitle>
-            <CardDescription>App: {app.slug}. Choose repository access on GitHub; state-db completes the connection when you return.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            {!allowed ? <p>Select an organization you own to connect GitHub.</p>
-              : connectionsQuery.isLoading ? <Skeleton className="h-20 w-full" />
-              : connectionsQuery.error ? <ErrorAlert title="Could not load the connection" error={connectionsQuery.error} onRetry={() => void connectionsQuery.refetch()} />
-              : connection ? <>
-                <Badge variant={connection.error ? "secondary" : "default"}>{connection.error ? "Needs attention" : "Connected"}</Badge>
-                {connection.error ? <Alert><AlertTitle>Check GitHub access</AlertTitle><AlertDescription>{connection.error}</AlertDescription></Alert> : <>
-                  <p>Account: {connection.accountLogin}</p>
-                  <p>Access: {connection.repositorySelection === "all" ? "All repositories" : "Selected repositories"}</p>
-                </>}
-              </> : <p>No GitHub account connected.{app.setupEnabled ? "" : ` ${SETUP_DISABLED}`}</p>}
-          </CardContent>
-          <CardFooter className="flex flex-wrap gap-2">
-            {allowed && app.setupEnabled && (!connection || connection.error) && <Button disabled={connect.isPending || disconnect.isPending || connectionsQuery.isLoading} onClick={() => connect.mutate(selectedOrg!)}><GitPullRequest data-icon="inline-start" />{connection ? "Reconnect GitHub" : "Connect GitHub"}</Button>}
-            {connection?.managementUrl && <Button asChild variant="outline"><a href={connection.managementUrl} target="_blank" rel="noreferrer">Manage repositories<ExternalLink data-icon="inline-end" /></a></Button>}
-            {allowed && connection && <Button variant="outline" disabled={disconnect.isPending || connect.isPending} onClick={() => disconnect.mutate(selectedOrg!)}><Unplug data-icon="inline-start" />Disconnect</Button>}
-            {user.siteAdmin && app.htmlUrl && <Button asChild variant="ghost"><a href={app.htmlUrl} target="_blank" rel="noreferrer">View App<ExternalLink data-icon="inline-end" /></a></Button>}
-          </CardFooter>
-        </Card>
+        <section aria-label="GitHub connection" className={cn(sdkCardClass, "flex flex-col gap-4 p-4 sm:p-6")}>
+          <div className="flex flex-col gap-1">
+            <h2 className="text-base font-semibold">GitHub{selectedOrg ? ` · ${selectedOrg}` : ""}</h2>
+            <p className="text-sm text-muted-foreground">
+              App: {app.slug}. Choose repository access on GitHub; state-db completes the connection when you return.
+            </p>
+          </div>
+          <div className="flex flex-col gap-3 text-sm">
+            {!allowed ? (
+              <p>Select an organization you own to connect GitHub.</p>
+            ) : connectionsQuery.isLoading ? (
+              <SdkSkeleton className="h-20 w-full" />
+            ) : connectionsQuery.error ? (
+              <SdkLoadError
+                title="Could not load the connection"
+                error={connectionsQuery.error}
+                onRetry={() => void connectionsQuery.refetch()}
+                retryLabel="Retry loading the connection"
+              />
+            ) : connection ? (
+              <>
+                <div>
+                  <SdkToneBadge tone={connection.error ? "warning" : "success"}>
+                    {connection.error ? "Needs attention" : "Connected"}
+                  </SdkToneBadge>
+                </div>
+                {connection.error ? (
+                  <SdkCallout tone="warning" title="Check GitHub access">{connection.error}</SdkCallout>
+                ) : (
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                    <dt className="text-muted-foreground">Account</dt>
+                    <dd>{connection.accountLogin}</dd>
+                    <dt className="text-muted-foreground">Access</dt>
+                    <dd>{connection.repositorySelection === "all" ? "All repositories" : "Selected repositories"}</dd>
+                  </dl>
+                )}
+              </>
+            ) : (
+              <p>No GitHub account connected.{app.setupEnabled ? "" : ` ${SETUP_DISABLED}`}</p>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {allowed && app.setupEnabled && (!connection || connection.error) && (
+              <Button
+                disabled={connect.isPending || disconnect.isPending || connectionsQuery.isLoading}
+                onClick={() => connect.mutate(selectedOrg!)}
+                className={sdkButtonClass("primary")}
+              >
+                <GitPullRequest className="size-4" aria-hidden="true" />
+                {connection ? "Reconnect GitHub" : "Connect GitHub"}
+              </Button>
+            )}
+            {connection?.managementUrl && (
+              <a href={connection.managementUrl} target="_blank" rel="noreferrer" className={sdkButtonClass("outline")}>
+                Manage repositories
+                <ExternalLink className="size-4" aria-hidden="true" />
+              </a>
+            )}
+            {allowed && connection && selectedOrg && (
+              <SdkConfirmDialog
+                trigger={<><Unplug className="size-4" aria-hidden="true" />Disconnect</>}
+                triggerLabel={`Disconnect GitHub from ${selectedOrg}`}
+                triggerDisabled={disconnect.isPending || connect.isPending}
+                title={`Disconnect GitHub from ${selectedOrg}?`}
+                description="Completed runs stop publishing pull request reports for this organization. The GitHub App stays installed on GitHub; connect again to resume."
+                confirmLabel="Remove connection"
+                agentConfirmation={`Disconnects GitHub from ${selectedOrg}; pull request reports stop until it is connected again`}
+                pendingAnnouncement="Disconnecting GitHub"
+                onConfirm={() => disconnect.mutateAsync(selectedOrg).catch(() => undefined)}
+              />
+            )}
+            {user.siteAdmin && app.htmlUrl && (
+              <a href={app.htmlUrl} target="_blank" rel="noreferrer" className={sdkButtonClass("ghost")}>
+                View App
+                <ExternalLink className="size-4" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        </section>
       )}
     </div>
   );

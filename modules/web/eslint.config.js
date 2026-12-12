@@ -12,8 +12,6 @@ const widgetRoles =
 // Files that still use the legacy primitives. A port removes its files from this list.
 const legacyFiles = [
   "src/components/ui/**",
-  "src/components/console/ErrorAlert.tsx",
-  "src/routes/integrations.tsx",
 ];
 
 export default tseslint.config(
