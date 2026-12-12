@@ -198,20 +198,24 @@ export function SdkOptionSelect<T extends string>({
   className,
   itemClassName,
   disabled,
+  placeholder,
 }: {
   label: string;
   options: SelectOption<T>[];
-  value: T;
+  // An empty value shows `placeholder` until the user picks an option.
+  value: T | "";
   onValueChange: (value: T) => void;
   icon?: LucideIcon;
   className?: string;
   itemClassName?: string;
   disabled?: boolean;
+  placeholder?: string;
 }) {
   return (
     <Select
       items={options}
-      value={value}
+      value={value === "" ? null : value}
+      placeholder={placeholder}
       disabled={disabled}
       onValueChange={(next) => {
         if (next) onValueChange(next);
@@ -791,6 +795,7 @@ export function SdkFormDialog({
   trigger,
   triggerLabel,
   triggerClassName,
+  triggerDisabled,
   title,
   description,
   submitLabel,
@@ -802,6 +807,7 @@ export function SdkFormDialog({
   trigger: ReactNode;
   triggerLabel?: string;
   triggerClassName?: string;
+  triggerDisabled?: boolean;
   title: string;
   description?: ReactNode;
   submitLabel: string;
@@ -825,7 +831,7 @@ export function SdkFormDialog({
   }
   return (
     <Dialog open={open} onOpenChange={change}>
-      <DialogTrigger aria-label={triggerLabel} className={triggerClassName ?? sdkButtonClass("primary", "md")}>
+      <DialogTrigger disabled={triggerDisabled} aria-label={triggerLabel} className={triggerClassName ?? sdkButtonClass("primary", "md")}>
         {trigger}
       </DialogTrigger>
       <DialogBackdrop className={sdkDialogBackdropClass} />

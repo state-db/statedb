@@ -47,7 +47,7 @@ describe("service token lifecycle", () => {
   });
 
   test("same-name rotation can be distinguished by stable credential id", () => {
-    expect(serviceTokenShortId("12345678-aaaa-bbbb-cccc-1234567890ab")).toBe("12345678");
-    expect(serviceTokenShortId("87654321-aaaa-bbbb-cccc-1234567890ab")).toBe("87654321");
+    expect(serviceTokenShortId("7f000001-aaaa-bbbb-cccc-1234567890ab")).toBe("567890ab");
+    expect(serviceTokenShortId("7f000001-aaaa-bbbb-cccc-1234567891ab")).toBe("567891ab");
   });
 });

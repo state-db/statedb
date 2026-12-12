@@ -351,8 +351,12 @@ const adminTokensRoute = createRoute({
 });
 
 function AdminTokensRoute() {
-  const { user } = useShell();
-  return canManageServiceTokens(user) ? <AdminServiceTokensPage /> : <Navigate to="/console" replace />;
+  const { user, selectedOrg } = useShell();
+  return canManageServiceTokens(user) ? (
+    <AdminServiceTokensPage user={user} selectedOrg={selectedOrg} />
+  ) : (
+    <Navigate to="/console" replace />
+  );
 }
 
 const adminOperationsRoute = createRoute({
