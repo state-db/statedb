@@ -5,41 +5,22 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Unlock } from "lucide-react";
-import { useEffect, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
+import { formatDistanceToNow } from "date-fns";
+import { Unlock } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { ErrorAlert } from "@/components/console/ErrorAlert";
-import { Timestamp } from "@/components/console/Timestamp";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+  SdkConfirmDialog,
+  SdkDataTable,
+  SdkLoadError,
+  SdkSkeleton,
+  SdkTimestamp,
+  SdkToneBadge,
+  type SdkColumn,
+  type ToneVariant,
+} from "@/components/sdk/controls";
+import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
 import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
 import {
   api,
@@ -76,21 +57,31 @@ export function AdminOperationsPage() {
           Diagnose active stack locks and compaction queue health.
         </p>
       </div>
-      <LocksCard query={locks} />
-      <CompactionCard query={jobs} />
+      <LocksSection query={locks} />
+      <CompactionSection query={jobs} />
     </div>
   );
 }
 
-function LocksCard({ query }: { query: UseQueryResult<AdminLock[], Error> }) {
+function Section({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className={`${sdkCardClass} flex flex-col gap-4 p-4 sm:p-6`}>
+      <div className="flex flex-col gap-1">
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="text-sm text-muted-foreground">{description}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) {
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<AdminLock | null>(null);
   const unlock = useMutation({
     mutationFn: (lock: AdminLock) =>
       api.workspaces.forceUnlock(lock.org, lock.project, lock.stack, lock.lockId),
     onSuccess: async (_, lock) => {
-      setSelected(null);
-      toast.success(`${lock.org}/${lock.project}/${lock.stack} unlocked`);
+      toast.success(`${stackPath(lock)} unlocked`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: LOCKS_KEY }),
         queryClient.invalidateQueries({
@@ -101,169 +92,124 @@ function LocksCard({ query }: { query: UseQueryResult<AdminLock[], Error> }) {
     onError: (error) =>
       toast.error("Could not force unlock stack", { description: error.message }),
   });
+  const forceUnlock = unlock.mutateAsync;
+
+  const columns = useMemo<SdkColumn<AdminLock>[]>(
+    () => [
+      { id: "stack", header: "Stack", sortValue: stackPath, cell: (lock) => <StackLink item={lock} /> },
+      { id: "holder", header: "Locked by", sortValue: (lock) => holderLabel(lock).toLowerCase(), cell: (lock) => <LockHolder lock={lock} /> },
+      { id: "acquired", header: "Acquired", className: "whitespace-nowrap", sortValue: (lock) => lock.acquiredAt, cell: (lock) => <SdkTimestamp value={lock.acquiredAt} /> },
+      { id: "expires", header: "Expires", sortValue: (lock) => lock.expiresAt, cell: (lock) => <Countdown expiresAt={lock.expiresAt} /> },
+      { id: "update", header: "Update", cell: (lock) => <UpdateLink lock={lock} /> },
+      {
+        id: "action",
+        header: "Action",
+        hideHeader: true,
+        className: "text-right",
+        cell: (lock) => {
+          const path = stackPath(lock);
+          return (
+            <SdkConfirmDialog
+              trigger={<><Unlock className="size-4" aria-hidden="true" />Force unlock</>}
+              triggerLabel={`Force unlock ${path}`}
+              triggerClassName={sdkButtonClass("destructive", "sm", "whitespace-nowrap")}
+              title={`Force unlock ${path}?`}
+              description={`Held by ${holderLabel(lock)}, acquired ${formatDistanceToNow(new Date(lock.acquiredAt), { addSuffix: true })}. This cancels the update and releases its lease. A Pulumi process that is still running fails on its next request.`}
+              confirmLabel="Release lock"
+              agentConfirmation={`Cancels the running update on ${path} and releases its lock; a Pulumi process still running fails`}
+              pendingAnnouncement="Releasing lock"
+              onConfirm={() => forceUnlock(lock).catch(() => undefined)}
+            />
+          );
+        },
+      },
+    ],
+    [forceUnlock],
+  );
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Active locks</CardTitle>
-        <CardDescription>Live Pulumi update leases. Expired leases are excluded.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isLoading ? (
-          <TableSkeleton />
-        ) : query.error ? (
-          <ErrorAlert
-            title="Could not load active locks"
-            error={query.error}
-            onRetry={() => void query.refetch()}
-          />
-        ) : (
-          <div className="overflow-x-auto rounded-md border bg-card">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Stack</TableHead>
-                  <TableHead>Locked by</TableHead>
-                  <TableHead>Acquired</TableHead>
-                  <TableHead>Expires</TableHead>
-                  <TableHead>Update</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {query.data?.length ? (
-                  query.data.map((lock) => (
-                    <TableRow key={lock.lockId}>
-                      <TableCell><StackLink item={lock} /></TableCell>
-                      <TableCell><LockHolder lock={lock} /></TableCell>
-                      <TableCell><Timestamp value={lock.acquiredAt} /></TableCell>
-                      <TableCell><Countdown expiresAt={lock.expiresAt} /></TableCell>
-                      <TableCell><UpdateLink lock={lock} /></TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          size="sm"
-                          onClick={() => setSelected(lock)}
-                        >
-                          <Unlock />Force unlock
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <EmptyRow columns={6} title="No stacks are locked." />
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </CardContent>
-
-      <AlertDialog
-        open={selected !== null}
-        onOpenChange={(open) => !open && setSelected(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Force-unlock {selected
-                ? `${selected.org}/${selected.project}/${selected.stack}`
-                : "stack"}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              This cancels the associated update and releases its lease. A Pulumi
-              process that is still running will fail on its next request.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {selected && (
-            <dl className="grid gap-2 rounded-md border p-3 text-sm sm:grid-cols-[8rem_1fr]">
-              <dt className="text-muted-foreground">Holder</dt>
-              <dd>{holderLabel(selected)}</dd>
-              <dt className="text-muted-foreground">Acquired</dt>
-              <dd><Timestamp value={selected.acquiredAt} /></dd>
-              <dt className="text-muted-foreground">Last heartbeat</dt>
-              <dd><Timestamp value={selected.heartbeatAt} /></dd>
-            </dl>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className={buttonVariants({ variant: "destructive" })}
-              disabled={unlock.isPending}
-              onClick={() => selected && unlock.mutate(selected)}
-            >
-              Force unlock
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </Card>
+    <Section title="Active locks" description="Live Pulumi update leases. Expired leases are excluded.">
+      {query.isLoading ? (
+        <TableSkeleton />
+      ) : query.error ? (
+        <SdkLoadError
+          title="Could not load active locks"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          retryLabel="Retry loading locks"
+        />
+      ) : (
+        <SdkDataTable
+          label="Active locks"
+          noun="lock"
+          sortScope="locks"
+          rows={query.data ?? []}
+          rowKey={(lock) => lock.lockId}
+          columns={columns}
+          emptyTitle="No stacks are locked"
+          emptyDescription="Stacks with a running Pulumi update appear here."
+        />
+      )}
+    </Section>
   );
 }
 
-function CompactionCard({ query }: { query: UseQueryResult<AdminCompactionJob[], Error> }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Compaction</CardTitle>
-        <CardDescription>
-          Active queue entries followed by the 50 most recent completed or failed jobs.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isLoading ? (
-          <TableSkeleton />
-        ) : query.error ? (
-          <ErrorAlert
-            title="Could not load compaction jobs"
-            error={query.error}
-            onRetry={() => void query.refetch()}
-          />
+const jobColumns: SdkColumn<AdminCompactionJob>[] = [
+  { id: "stack", header: "Stack", className: "whitespace-nowrap", sortValue: stackPath, cell: (job) => <StackLink item={job} /> },
+  { id: "status", header: "Status", sortValue: (job) => job.status, cell: (job) => <CompactionStatus status={job.status} /> },
+  { id: "attempts", header: "Attempts", sortValue: (job) => job.attempts, cell: (job) => job.attempts },
+  { id: "queued", header: "Queued", className: "whitespace-nowrap", sortValue: (job) => job.createdAt, cell: (job) => <SdkTimestamp value={job.createdAt} /> },
+  {
+    id: "progress",
+    header: "Started / completed",
+    className: "whitespace-nowrap",
+    cell: (job) => (
+      <>
+        {job.startedAt ? (
+          <div>Started <SdkTimestamp value={job.startedAt} /></div>
         ) : (
-          <div className="overflow-x-auto rounded-md border bg-card">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Stack</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Attempts</TableHead>
-                  <TableHead>Queued</TableHead>
-                  <TableHead>Started / completed</TableHead>
-                  <TableHead>Error</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {query.data?.length ? (
-                  query.data.map((job) => (
-                    <TableRow key={job.id}>
-                      <TableCell><StackLink item={job} /></TableCell>
-                      <TableCell><CompactionStatus status={job.status} /></TableCell>
-                      <TableCell>{job.attempts}</TableCell>
-                      <TableCell><Timestamp value={job.createdAt} /></TableCell>
-                      <TableCell className="min-w-36">
-                        {job.startedAt ? (
-                          <div>Started <Timestamp value={job.startedAt} /></div>
-                        ) : (
-                          <span className="text-muted-foreground">Not started</span>
-                        )}
-                        {job.completedAt && (
-                          <div>Completed <Timestamp value={job.completedAt} /></div>
-                        )}
-                      </TableCell>
-                      <TableCell><CompactionError job={job} /></TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <EmptyRow columns={6} title="No compaction jobs." />
-                )}
-              </TableBody>
-            </Table>
-          </div>
+          <span className="text-muted-foreground">Not started</span>
         )}
-      </CardContent>
-    </Card>
+        {job.completedAt && <div>Completed <SdkTimestamp value={job.completedAt} /></div>}
+      </>
+    ),
+  },
+  { id: "error", header: "Error", cell: (job) => <CompactionError job={job} /> },
+];
+
+function CompactionSection({ query }: { query: UseQueryResult<AdminCompactionJob[], Error> }) {
+  return (
+    <Section
+      title="Compaction"
+      description="Active queue entries followed by the 50 most recent completed or failed jobs."
+    >
+      {query.isLoading ? (
+        <TableSkeleton />
+      ) : query.error ? (
+        <SdkLoadError
+          title="Could not load compaction jobs"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          retryLabel="Retry loading compaction jobs"
+        />
+      ) : (
+        <SdkDataTable
+          label="Compaction jobs"
+          noun="job"
+          sortScope="jobs"
+          rows={query.data ?? []}
+          rowKey={(job) => job.id}
+          columns={jobColumns}
+          emptyTitle="No compaction jobs"
+          emptyDescription="Queued and recent compaction jobs appear here."
+        />
+      )}
+    </Section>
   );
+}
+
+function stackPath(item: Pick<AdminLock, "org" | "project" | "stack">): string {
+  return `${item.org}/${item.project}/${item.stack}`;
 }
 
 function StackLink({ item }: { item: Pick<AdminLock, "org" | "project" | "stack"> }) {
@@ -273,7 +219,7 @@ function StackLink({ item }: { item: Pick<AdminLock, "org" | "project" | "stack"
       to="/console/$org/$project/$stack"
       params={item}
     >
-      {item.org}/{item.project}/{item.stack}
+      {stackPath(item)}
     </Link>
   );
 }
@@ -289,7 +235,7 @@ function UpdateLink({ lock }: { lock: AdminLock }) {
     </Link>
   ) : (
     <Link
-      className="hover:underline"
+      className="whitespace-nowrap hover:underline"
       to="/console/$org/$project/$stack/updates/$version"
       params={{ ...lock, version: String(lock.update.version) }}
     >
@@ -302,7 +248,7 @@ function LockHolder({ lock }: { lock: AdminLock }) {
   return (
     <div className="flex items-center gap-2">
       <span>{holderLabel(lock)}</span>
-      {lock.holder.kind === "service" && <Badge variant="outline">service</Badge>}
+      {lock.holder.kind === "service" && <SdkToneBadge tone="outline">service</SdkToneBadge>}
     </div>
   );
 }
@@ -317,13 +263,11 @@ function Countdown({ expiresAt }: { expiresAt: string }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, []);
+  const iso = new Date(expiresAt).toISOString();
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <time dateTime={expiresAt}>{formatCountdown(expiresAt, now)}</time>
-      </TooltipTrigger>
-      <TooltipContent>{new Date(expiresAt).toISOString()}</TooltipContent>
-    </Tooltip>
+    <time dateTime={iso} title={iso} className="tabular-nums">
+      {formatCountdown(expiresAt, now)}
+    </time>
   );
 }
 
@@ -335,47 +279,29 @@ export function formatCountdown(expiresAt: string, now: number): string {
   return minutes > 0 ? `${minutes}m ${remainder}s` : `${remainder}s`;
 }
 
+const statusTones: Record<AdminCompactionJob["status"], ToneVariant> = {
+  pending: "muted",
+  running: "info",
+  completed: "success",
+  failed: "destructive",
+};
+
 function CompactionStatus({ status }: { status: AdminCompactionJob["status"] }) {
-  const variants = {
-    pending: "muted",
-    running: "info",
-    completed: "success",
-    failed: "destructive",
-  } as const;
-  return <Badge variant={variants[status]}>{status}</Badge>;
+  return <SdkToneBadge tone={statusTones[status]}>{status}</SdkToneBadge>;
 }
 
 function CompactionError({ job }: { job: AdminCompactionJob }) {
   if (!job.errorMessage) return <span className="text-muted-foreground">—</span>;
   const prefix = job.status === "pending" ? "Last attempt: " : "";
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="block max-w-64 truncate">{prefix}{job.errorMessage}</span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-96 whitespace-normal">
-        {prefix}{job.errorMessage}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
-function EmptyRow({ columns, title }: { columns: number; title: string }) {
-  return (
-    <TableRow>
-      <TableCell colSpan={columns} className="h-32 text-center text-muted-foreground">
-        {title}
-      </TableCell>
-    </TableRow>
-  );
+  return <p className="min-w-48 max-w-96 break-words">{prefix}{job.errorMessage}</p>;
 }
 
 function TableSkeleton() {
   return (
     <div className="flex flex-col gap-3">
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-16 w-full" />
-      <Skeleton className="h-16 w-full" />
+      <SdkSkeleton className="h-10 w-full" />
+      <SdkSkeleton className="h-16 w-full" />
+      <SdkSkeleton className="h-16 w-full" />
     </div>
   );
 }
