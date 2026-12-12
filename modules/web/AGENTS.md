@@ -1,0 +1,106 @@
+# Web console agent guide
+
+The console is built on `@ui-sdk/react`. Read the `ui-sdk` skill
+(`.agents/skills/ui-sdk/SKILL.md`) for component APIs, composition, and agent
+support. This file records the console's own choices.
+
+## Components
+
+Use the component listed for each purpose. `Sdk*` wrappers live in
+`src/components/sdk/controls.tsx`; their styles are in `src/components/sdk/styles.ts`.
+
+| Purpose | Use |
+| --- | --- |
+| Action | `Button` with `sdkButtonClass` |
+| Navigation | `Button render={<Link />}` |
+| Search | `SdkSearchField` |
+| On/off | `SdkSwitch` |
+| Independent options | `SdkCheckbox` |
+| Few options | `SdkSegmentedTabs` |
+| Popup list | `SdkOptionSelect` |
+| Destructive confirmation | `SdkConfirmDialog` |
+| Row actions | `Menu` named for its row |
+| Side panel | `Drawer` |
+| Panels | `Tabs` |
+| Disclosure | `Collapsible` |
+| Hierarchy | `Tree` |
+| Paging | `SdkPagination` |
+| Load failure | `SdkLoadError` |
+| Status | `SdkStatusPill` or `SdkToneBadge` |
+| Time | `SdkTimestamp` |
+| Copy | `SdkCopyButton` |
+| Help text | `SdkInfoTooltip` |
+
+Add an `Sdk*` wrapper when the same composition appears on two or more screens,
+or when it enforces a naming or agent contract. Otherwise use the ui-sdk part
+with the `sdk*Class` styles. Interactive wrappers take a required `label`.
+
+## Imports
+
+- Import each component from its own entry, such as `@ui-sdk/react/select`.
+  Never import the package root or `@ui-sdk/core/internal/*`.
+- Change a part's element with `render`, not an `as` prop.
+- `eslint.config.js` bans the legacy primitives (`src/components/ui`,
+  `@radix-ui/*`, `sonner`, `react-hook-form`, `class-variance-authority`), raw
+  `button`/`input`/`select`/`textarea` elements, and hand-written widget roles.
+  `legacyFiles` lists the files not yet ported; never add to it.
+
+## Names
+
+- Every control has a name that is unique in its scope and starts with a verb:
+  "Revoke token ci-deploy".
+- Controls inside a row include the row's identity.
+- Icon-only buttons have an `aria-label`.
+- Confirm text differs from its trigger text, and dialog titles differ from
+  page labels.
+- Decorative icons and avatars are `aria-hidden`.
+
+## Agent safety
+
+- The confirming button of a destructive action carries `data-agent-confirm`,
+  a sentence built from app state that names the target. `SdkConfirmDialog`
+  sets it.
+- Secrets use `PasswordInput` or `data-agent-secret`.
+- One-time values sit inside `data-agent-hidden`; their dismiss control sits
+  outside it.
+
+## Layout and styling
+
+- One responsive tree. When a viewport needs a different structure, a single
+  `matchMedia` gate mounts one branch, never both.
+- 16px gutter at phone width and no horizontal page scroll.
+- Use semantic color tokens. The fixed-depth palette in `src/index.css` is for
+  surfaces that stay dark in both themes; a new token needs values for both
+  themes and measured contrast.
+- Style state from ui-sdk `data-*` attributes. Every custom focusable element
+  uses `focusRing`.
+
+## Tests
+
+Each screen has a `*.ui.test.tsx` that drives it through `createAgent()`, as
+in `src/routes/stack-detail.ui.test.tsx`:
+
+```tsx
+let approveConfirm = false;
+const agent = createAgent({ allow: (step) => !step.confirm || approveConfirm });
+
+afterEach(() => {
+  cleanup();
+  mock.restore();
+  approveConfirm = false;
+});
+```
+
+Cover: every snapshot entry is named; one `act` step per control; each
+`data-agent-confirm` refused, then allowed; keyboard on switches, checkboxes,
+and dialogs, with focus returning to the trigger; required fields submitted
+empty; secrets and hidden values absent from `agent.snapshot()`.
+
+## Verification
+
+- `./dev quick` while iterating and `./dev check` before a PR. Never run `bun`
+  directly; `./dev web-lock` updates `bun.lock` after a `package.json` change.
+- Screenshots: `make pulumi-workbench cmd=app-dev`, then `cmd=fixtures-up`, and
+  sign in at `http://localhost:5173` as `admin`, `developer`, or `viewer`.
+  Capture 375×812 and 1280×800 in light and dark, and check contrast in hover,
+  focus, open, disabled, and invalid states. Stop with `cmd=app-stop`.
