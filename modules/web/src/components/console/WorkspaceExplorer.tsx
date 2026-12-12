@@ -1,8 +1,10 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { Button } from "@ui-sdk/react/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import {
   ArrowUpRight,
-  ChevronDown,
+  Building2,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -16,24 +18,27 @@ import {
   Search,
   Users,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { EmptyState } from "@/components/console/EmptyState";
-import { ErrorAlert } from "@/components/console/ErrorAlert";
 import {
   hasMultipleKinds,
-  Pagination,
+  pluralize,
   StacksTable,
   StacksTableSkeleton,
   useScopedPage,
 } from "@/components/console/StacksTable";
-import { KindBadge } from "@/components/console/StatusBadge";
-import { Timestamp } from "@/components/console/Timestamp";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  SdkLoadError,
+  SdkPagination,
+  SdkSearchField,
+  SdkSegmentedTabs,
+  SdkSwitch,
+  SdkTimestamp,
+  SdkToneBadge,
+} from "@/components/sdk/controls";
+import { focusRing, sdkButtonClass, sdkSegmentedClass } from "@/components/sdk/styles";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
 import {
   api,
@@ -90,7 +95,7 @@ export function WorkspaceExplorer({
   org: string | null;
   scopedToOrg?: boolean;
   showManageMembers?: boolean;
-  emptyState?: React.ReactNode;
+  emptyState?: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const [viewMode, setViewModeState] = useState<HomeViewMode>(loadInitialViewMode);
@@ -102,12 +107,10 @@ export function WorkspaceExplorer({
 
   const setViewMode = (next: HomeViewMode) => {
     setViewModeState(next);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(HOME_VIEW_STORAGE_KEY, next);
-      } catch {
-        // Ignore storage restrictions (private browsing / blocked site data).
-      }
+    try {
+      window.localStorage.setItem(HOME_VIEW_STORAGE_KEY, next);
+    } catch {
+      // Storage can be blocked in private browsing.
     }
   };
 
@@ -129,7 +132,7 @@ export function WorkspaceExplorer({
   });
 
   // During a rolling deploy, a new browser bundle can hit an older backend replica
-  // that returns 404 for /api/workspaces/directory. Fall back to the classic Table view.
+  // that returns 404 for /api/workspaces/directory. Fall back to the table view.
   const directoryUnavailable = !scopedToOrg && directoryQuery.error instanceof NotFoundError;
   const effectiveViewMode: HomeViewMode = directoryUnavailable ? "table" : viewMode;
 
@@ -177,8 +180,8 @@ export function WorkspaceExplorer({
         : false,
   });
 
-  // When the Recent Updates rail observes new or finished runs while the directory is idle,
-  // refresh the directory and affected expanded projects so counts and badges stay live.
+  // When the recent updates rail sees runs start or finish while the directory is idle,
+  // refresh the directory and the touched projects so counts and badges stay live.
   const activitySignature = useMemo(() => {
     if (!recentQuery.data) return null;
     const runningKey = recentQuery.data.running.map((r) => `${r.id}:${r.status}`).join(",");
@@ -269,42 +272,45 @@ export function WorkspaceExplorer({
         icon={FolderX}
         title="No such organization"
         description={`The organization ${org} does not exist or you cannot access it.`}
-        action={
-          <Button asChild variant="outline">
-            <Link to="/console">Back to all stacks</Link>
-          </Button>
-        }
+        action={<BackToAllStacks />}
       />
     );
   }
 
   if (directoryQuery.error && !directoryUnavailable) {
     return (
-      <ErrorAlert
+      <SdkLoadError
         title="Could not load stacks"
         error={directoryQuery.error}
+        retryLabel="Retry loading stacks"
         onRetry={() => void directoryQuery.refetch()}
       />
     );
   }
 
+  const header = (
+    <ExplorerHeader
+      title={scopedToOrg && org ? org : "Stacks"}
+      scopedToOrg={scopedToOrg}
+      overview={overview}
+      repoCount={repoCount}
+      isLoading={directoryQuery.isLoading}
+      org={org}
+      showManageMembers={showManageMembers}
+      filter={dirFilter}
+      onFilterChange={setDirFilter}
+      search={search}
+      onSearchChange={setSearch}
+      viewMode={viewMode}
+      onViewModeChange={setViewMode}
+    />
+  );
+
   if (!directoryUnavailable && !directoryQuery.isLoading && overview.stacks === 0) {
     if (scopedToOrg) {
       return (
         <div className="flex flex-col gap-4">
-          <ExplorerHeader
-            title={org ?? "Stacks"}
-            overview={overview}
-            repoCount={0}
-            org={org}
-            showManageMembers={showManageMembers}
-            filter={dirFilter}
-            onFilterChange={setDirFilter}
-            search={search}
-            onSearchChange={setSearch}
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
-          />
+          {header}
           <EmptyState
             icon={FolderX}
             title="No stacks in this organization"
@@ -321,26 +327,15 @@ export function WorkspaceExplorer({
 
   return (
     <div className="flex flex-col gap-4">
-      <ExplorerHeader
-        title={scopedToOrg && org ? org : "Stacks"}
-        overview={overview}
-        repoCount={repoCount}
-        org={org}
-        showManageMembers={showManageMembers}
-        filter={dirFilter}
-        onFilterChange={setDirFilter}
-        search={search}
-        onSearchChange={setSearch}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
-      />
+      {header}
 
       {effectiveViewMode === "table" ? (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
           {tableListQuery.error && !(tableListQuery.error instanceof NotFoundError) ? (
-            <ErrorAlert
+            <SdkLoadError
               title="Could not load stacks"
               error={tableListQuery.error}
+              retryLabel="Retry loading stacks"
               onRetry={() => void tableListQuery.refetch()}
             />
           ) : tableListQuery.isLoading ? (
@@ -354,18 +349,21 @@ export function WorkspaceExplorer({
           ) : (
             <StacksTable rows={tableRows} grouped showKind={hasMultipleKinds(tableRows)} />
           )}
-          {tableResult && tableResult.total > tableResult.pageSize && (
-            <Pagination
+          {tableResult && (
+            <SdkPagination
+              label="Stack pages"
+              jumpLabel="Jump to stack page"
+              noun="stacks"
+              totalItems={tableResult.total}
               page={tableResult.page}
+              pageCount={Math.ceil(tableResult.total / tableResult.pageSize)}
               pageSize={tableResult.pageSize}
-              total={tableResult.total}
               onPageChange={setTablePage}
             />
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(310px,1fr)] lg:items-start">
-          {/* Left column: Split Explorer (Repos -> Folders -> Projects -> Lazy Stacks) */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(19rem,1fr)] lg:items-start">
           <section className="flex min-w-0 flex-col gap-3" aria-label="Repository and project explorer">
             {debouncedSearch.length >= 2 && (
               <MatchingStacksCard
@@ -397,7 +395,6 @@ export function WorkspaceExplorer({
             )}
           </section>
 
-          {/* Right column: Sticky Recent Updates Rail */}
           <aside className="min-w-0 lg:sticky lg:top-6" aria-label="Recent updates">
             <RecentUpdatesRail
               data={recentQuery.data}
@@ -417,10 +414,20 @@ export function WorkspaceExplorer({
   );
 }
 
+function BackToAllStacks() {
+  return (
+    <Button render={<Link to="/console" />} className={sdkButtonClass("outline", "sm")}>
+      Back to all stacks
+    </Button>
+  );
+}
+
 function ExplorerHeader({
   title,
+  scopedToOrg,
   overview,
   repoCount,
+  isLoading,
   org,
   showManageMembers,
   filter,
@@ -431,8 +438,10 @@ function ExplorerHeader({
   onViewModeChange,
 }: {
   title: string;
+  scopedToOrg: boolean;
   overview: WorkspaceOverview;
   repoCount: number;
+  isLoading: boolean;
   org: string | null;
   showManageMembers: boolean;
   filter: DirectoryStatusFilter;
@@ -442,145 +451,121 @@ function ExplorerHeader({
   viewMode: HomeViewMode;
   onViewModeChange: (next: HomeViewMode) => void;
 }) {
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-          <p className="text-sm text-muted-foreground">
-            {repoCount > 0 && (
-              <>
-                <span className="font-mono font-medium text-foreground">{repoCount}</span>{" "}
-                {pluralize("repo", repoCount)} ·{" "}
-              </>
-            )}
-            <span className="font-mono font-medium text-foreground">{overview.projects}</span>{" "}
-            {pluralize("project", overview.projects)} ·{" "}
-            <span className="font-mono font-medium text-foreground">{overview.stacks}</span>{" "}
-            {pluralize("stack", overview.stacks)} ·{" "}
-            <span className="font-mono font-medium text-foreground">
-              {overview.resources.toLocaleString()}
-            </span>{" "}
-            {pluralize("resource", overview.resources)}
-          </p>
-        </div>
+  const TitleIcon = scopedToOrg ? Building2 : FolderTree;
+  const stats: { label: string; value: number }[] = [
+    ...(repoCount > 0 ? [{ label: repoCount === 1 ? "Repository" : "Repositories", value: repoCount }] : []),
+    { label: pluralize("Project", overview.projects), value: overview.projects },
+    { label: pluralize("Stack", overview.stacks), value: overview.stacks },
+    { label: pluralize("Resource", overview.resources), value: overview.resources },
+  ];
 
-        <div className="flex items-center gap-2">
-          <div
-            role="group"
-            aria-label="Layout view"
-            className="inline-flex items-center rounded-md border bg-muted p-0.5"
-          >
-            <button
-              type="button"
-              aria-pressed={viewMode === "explorer"}
-              onClick={() => onViewModeChange("explorer")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
-                viewMode === "explorer"
-                  ? "bg-card text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <FolderTree className="size-3.5" />
-              Explorer
-            </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === "table"}
-              onClick={() => onViewModeChange("table")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
-                viewMode === "table"
-                  ? "bg-card text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <List className="size-3.5" />
-              Table
-            </button>
+  return (
+    <header className="overflow-clip rounded-xl border bg-card">
+      <div className="bg-linear-to-br from-primary/9 via-transparent to-transparent px-4 pt-3.5 sm:px-6 sm:pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/12 text-primary">
+              <TitleIcon size={18} aria-hidden="true" />
+            </span>
+            <h1 className="min-w-0 wrap-anywhere text-2xl leading-tight font-semibold tracking-tight">
+              {title}
+            </h1>
           </div>
 
           {showManageMembers && org && (
-            <Button asChild variant="outline" size="sm">
-              <Link to="/console/admin/orgs/$org" params={{ org }}>
-                <Users data-icon="inline-start" />
-                Manage members
-              </Link>
+            <Button
+              render={<Link to="/console/admin/orgs/$org" params={{ org }} />}
+              className={sdkButtonClass("outline", "sm")}
+            >
+              <Users size={14} aria-hidden="true" />
+              Manage members
             </Button>
           )}
         </div>
+
+        <dl className="my-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border pt-2.5 sm:flex sm:flex-wrap sm:gap-x-10">
+          {stats.map((stat) => (
+            <div key={stat.label}>
+              <dt className="text-[11px] font-medium text-muted-foreground">{stat.label}</dt>
+              <dd className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
+                {isLoading ? <Skeleton className="h-5 w-10" /> : stat.value.toLocaleString()}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Explorer status filter">
-          <StatusPill active={filter === "all"} tone="info" onClick={() => onFilterChange("all")}>
-            All{" "}
-            <span className="font-mono font-semibold">
-              {viewMode === "table" ? overview.stacks : overview.projects}
-            </span>
-          </StatusPill>
-          <StatusPill
-            active={filter === "running"}
-            tone="info"
-            pulse={overview.running > 0}
-            onClick={() => onFilterChange("running")}
-          >
-            Running <span className="font-mono font-semibold">{overview.running}</span>
-          </StatusPill>
-          <StatusPill
-            active={filter === "failed"}
-            tone="destructive"
-            onClick={() => onFilterChange("failed")}
-          >
-            Failed <span className="font-mono font-semibold">{overview.failed}</span>
-          </StatusPill>
-        </div>
-
-        <div className="relative w-full sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Search repos, folders, projects, stacks..."
-            className="h-9 pl-8"
-          />
-        </div>
+      <div className="flex flex-wrap items-center gap-2 border-t bg-muted/25 px-3 py-2.5 sm:px-4">
+        <SdkSegmentedTabs
+          label="Explorer status filter"
+          value={filter}
+          onValueChange={onFilterChange}
+          options={[
+            {
+              value: "all",
+              label: (
+                <>
+                  All
+                  <Count value={viewMode === "table" ? overview.stacks : overview.projects} />
+                </>
+              ),
+            },
+            {
+              value: "running",
+              label: (
+                <>
+                  {overview.running > 0 && (
+                    <span className="size-1.5 rounded-full bg-info animate-pulse" aria-hidden="true" />
+                  )}
+                  Running
+                  <Count value={overview.running} />
+                </>
+              ),
+            },
+            {
+              value: "failed",
+              label: (
+                <>
+                  Failed
+                  <Count value={overview.failed} tone={overview.failed > 0 ? "destructive" : undefined} />
+                </>
+              ),
+            },
+          ]}
+        />
+        <SdkSearchField
+          label="Search stacks"
+          clearLabel="Clear stack search"
+          placeholder="Search repos, folders, projects, stacks…"
+          value={search}
+          onValueChange={onSearchChange}
+          className="order-last w-full sm:order-0 sm:w-auto sm:min-w-56 sm:flex-1 lg:max-w-sm"
+        />
+        <SdkSegmentedTabs
+          label="Layout view"
+          value={viewMode}
+          onValueChange={onViewModeChange}
+          options={[
+            { value: "explorer", label: <><FolderTree size={14} aria-hidden="true" /> Explorer</> },
+            { value: "table", label: <><List size={14} aria-hidden="true" /> Table</> },
+          ]}
+          className={`${sdkSegmentedClass} ml-auto`}
+        />
       </div>
-    </div>
+    </header>
   );
 }
 
-function StatusPill({
-  active,
-  tone,
-  pulse,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  tone: "info" | "destructive";
-  pulse?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
+function Count({ value, tone }: { value: number; tone?: "destructive" }) {
   return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
+    <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-        active
-          ? tone === "destructive"
-            ? "border-transparent bg-destructive/15 text-destructive"
-            : "border-transparent bg-info/15 text-info"
-          : "border-border bg-card text-foreground hover:bg-muted",
+        "font-mono text-[11px] tabular-nums text-muted-foreground",
+        tone === "destructive" && "text-destructive",
       )}
     >
-      {pulse && <span className="size-1.5 rounded-full bg-current animate-pulse" />}
-      {children}
-    </button>
+      {value.toLocaleString()}
+    </span>
   );
 }
 
@@ -604,37 +589,46 @@ function MatchingStacksCard({
   const shown = prioritizeInlineStacks(items).slice(0, 10);
 
   return (
-    <div className="overflow-hidden rounded-md border bg-card">
-      <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
-        <span className="text-xs font-semibold tracking-tight">
+    <section aria-label="Matching stacks" className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2 sm:px-4">
+        <h2 className="min-w-0 truncate text-xs font-semibold">
           Matching stacks for &ldquo;{query}&rdquo;
-        </span>
+        </h2>
         {!isLoading && (
-          <Badge variant="muted" className="font-mono">
+          <SdkToneBadge tone="muted" className="font-mono">
             {total > shown.length ? `${shown.length} of ${total}` : total}
-          </Badge>
+          </SdkToneBadge>
         )}
       </div>
       {isLoading ? (
-        <div className="space-y-1.5 p-3">
+        <div className="flex flex-col gap-1.5 p-3">
           <Skeleton className="h-4 w-52" />
           <Skeleton className="h-4 w-44" />
         </div>
       ) : (
-        <div className="divide-y divide-border/50">
+        <ul className="divide-y divide-border/60">
           {shown.map((row) => (
-            <InlineStackRow
-              key={row.id}
-              row={row}
-              paddingLeft={12}
-              labelPrefix={showOrgPrefix ? `${row.org} / ${row.project} / ` : `${row.project} / `}
-            />
+            <li key={row.id}>
+              <InlineStackRow
+                row={row}
+                depth={0}
+                labelPrefix={showOrgPrefix ? `${row.org} / ${row.project} / ` : `${row.project} / `}
+                actionPrefix="Open matching stack"
+              />
+            </li>
           ))}
-        </div>
+        </ul>
       )}
-    </div>
+    </section>
   );
 }
+
+function depthStyle(depth: number) {
+  return { "--depth": depth } as CSSProperties;
+}
+
+const indentClass =
+  "pl-[calc(0.75rem+min(var(--depth),4)*0.75rem)] sm:pl-[calc(1rem+var(--depth)*1.125rem)]";
 
 function ExplorerTree({
   groups,
@@ -664,175 +658,195 @@ function ExplorerTree({
     allCollapsibleKeys.every((key) => collapsedNodes.has(key));
 
   const effectiveCollapsed = isSearching ? new Set<string>() : collapsedNodes;
+  const projectCount = groups.reduce((total, group) => total + group.projectCount, 0);
 
-  const toggleCollapse = (key: string) => {
+  const setCollapsed = (key: string, collapsed: boolean) => {
     setCollapsedNodes((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (collapsed) next.add(key);
+      else next.delete(key);
       return next;
     });
   };
 
-  const toggleProject = (key: string) => {
+  const setProjectExpanded = (key: string, expanded: boolean) => {
     setExpandedProjects((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (expanded) next.add(key);
+      else next.delete(key);
       return next;
     });
+  };
+
+  const tree: TreeContext = {
+    collapsedNodes: effectiveCollapsed,
+    setCollapsed,
+    expandedProjects,
+    setProjectExpanded,
+    showOrgPrefix,
   };
 
   return (
-    <div className="overflow-hidden rounded-md border bg-card">
-      {!isSearching && allCollapsibleKeys.length > 1 && (
-        <div className="flex items-center justify-end border-b bg-muted/25 px-2.5 py-1">
-          <button
-            type="button"
+    <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex min-h-10 items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5 sm:px-4">
+        <span role="status" className="text-xs font-medium text-muted-foreground">
+          {`${groups.length} ${groups.length === 1 ? "group" : "groups"} · ${projectCount} ${pluralize("project", projectCount)}`}
+        </span>
+        {!isSearching && allCollapsibleKeys.length > 1 && (
+          <Button
             onClick={() =>
               setCollapsedNodes(allCollapsed ? new Set() : new Set(allCollapsibleKeys))
             }
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className={sdkButtonClass("ghost", "xs")}
           >
             {allCollapsed ? (
               <>
-                <ChevronsUpDown className="size-3" />
+                <ChevronsUpDown size={14} aria-hidden="true" />
                 Expand all
               </>
             ) : (
               <>
-                <ChevronsDownUp className="size-3" />
+                <ChevronsDownUp size={14} aria-hidden="true" />
                 Collapse all
               </>
             )}
-          </button>
-        </div>
-      )}
+          </Button>
+        )}
+      </div>
 
-      {groups.map((group, groupIndex) => {
-        const repoOpen = !effectiveCollapsed.has(group.key);
-        return (
-          <div
-            key={group.key}
-            className={cn(groupIndex > 0 && "border-t border-border")}
-          >
-            {/* Level 1: Repository or Standalone root */}
-            <button
-              type="button"
-              onClick={() => toggleCollapse(group.key)}
-              aria-expanded={repoOpen}
-              className="flex w-full items-center justify-between gap-2 bg-muted/45 px-3 py-2 text-left transition-colors hover:bg-muted/75"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                {repoOpen ? (
-                  <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-                ) : (
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-                )}
-                {group.standalone ? (
-                  <Folder className="size-4 shrink-0 text-warning" />
-                ) : (
-                  <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
-                )}
-                <span className="truncate text-sm font-semibold">
-                  {group.standalone ? (
-                    <>
-                      Standalone projects{" "}
-                      <span className="font-normal text-muted-foreground">(no repository)</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-normal text-muted-foreground">{group.vcsOwner} / </span>
-                      {group.vcsRepo}
-                    </>
-                  )}
-                </span>
-                {!group.standalone && group.vcsKind && group.vcsKind !== "github.com" && (
-                  <Badge variant="outline" className="hidden font-mono text-[11px] sm:inline-flex">
-                    {group.vcsKind}
-                  </Badge>
-                )}
-              </span>
-
-              <span className="flex shrink-0 items-center gap-1.5">
-                {group.runningCount > 0 && (
-                  <Badge variant="info" className="gap-1">
-                    <span className="size-1.5 rounded-full bg-current animate-pulse" />
-                    {group.runningCount} running
-                  </Badge>
-                )}
-                {group.failedCount > 0 && (
-                  <Badge variant="destructive">{group.failedCount} failed</Badge>
-                )}
-                <Badge variant="muted" className="font-mono">
-                  {group.stackCount} {pluralize("stack", group.stackCount)}
-                </Badge>
-              </span>
-            </button>
-
-            {repoOpen && (
-              <div className="divide-y divide-border/50">
-                {group.rootProjects.map((project) => (
-                  <ProjectTreeRow
-                    key={`${project.org}/${project.project}`}
-                    entry={project}
-                    depth={1}
-                    expanded={expandedProjects.has(`${project.org}/${project.project}`)}
-                    onToggle={() => toggleProject(`${project.org}/${project.project}`)}
-                    showOrgPrefix={showOrgPrefix}
-                    isRepoRoot={!group.standalone}
-                  />
-                ))}
-                {group.folders.map((folder) => (
-                  <FolderTreeBranch
-                    key={`${group.key}:${folder.path}`}
-                    repoKey={group.key}
-                    folder={folder}
-                    depth={1}
-                    collapsedNodes={effectiveCollapsed}
-                    onToggleCollapse={toggleCollapse}
-                    expandedProjects={expandedProjects}
-                    onToggleProject={toggleProject}
-                    showOrgPrefix={showOrgPrefix}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
+      {groups.map((group) => (
+        <RepositoryBranch key={group.key} group={group} tree={tree} />
+      ))}
     </div>
   );
 }
 
-function FolderTreeBranch({
+type TreeContext = {
+  collapsedNodes: Set<string>;
+  setCollapsed: (key: string, collapsed: boolean) => void;
+  expandedProjects: Set<string>;
+  setProjectExpanded: (key: string, expanded: boolean) => void;
+  showOrgPrefix: boolean;
+};
+
+function repositoryLabel(group: RepositoryGroup) {
+  return group.standalone ? "standalone projects" : `${group.vcsOwner}/${group.vcsRepo}`;
+}
+
+function RepositoryBranch({ group, tree }: { group: RepositoryGroup; tree: TreeContext }) {
+  const open = !tree.collapsedNodes.has(group.key);
+  const label = repositoryLabel(group);
+
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={(next) => tree.setCollapsed(group.key, !next)}
+      className="border-t first-of-type:border-t-0"
+    >
+      <CollapsibleTrigger
+        aria-label={group.standalone ? "Toggle standalone projects" : `Toggle repository ${label}`}
+        className={cn(
+          "group/trigger flex w-full cursor-pointer items-center justify-between gap-2 bg-muted/45 px-3 py-2 text-left transition-colors hover:bg-muted/80 focus-visible:-outline-offset-2 sm:px-4",
+          focusRing,
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <ChevronRight
+            className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-open/trigger:rotate-90"
+            aria-hidden="true"
+          />
+          {group.standalone ? (
+            <Folder className="size-4 shrink-0 text-warning" aria-hidden="true" />
+          ) : (
+            <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          )}
+          <span className="min-w-0 truncate text-sm font-semibold">
+            {group.standalone ? (
+              <>
+                Standalone projects{" "}
+                <span className="hidden font-normal text-muted-foreground sm:inline">(no repository)</span>
+              </>
+            ) : (
+              <>
+                <span className="font-normal text-muted-foreground">{group.vcsOwner} / </span>
+                {group.vcsRepo}
+              </>
+            )}
+          </span>
+          {!group.standalone && group.vcsKind && group.vcsKind !== "github.com" && (
+            <SdkToneBadge tone="outline" className="hidden font-mono sm:inline-flex">
+              {group.vcsKind}
+            </SdkToneBadge>
+          )}
+        </span>
+
+        <span className="flex shrink-0 items-center gap-1.5">
+          {group.runningCount > 0 && (
+            <SdkToneBadge tone="info">
+              <span className="size-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />
+              {group.runningCount}
+              <span className="hidden sm:inline">running</span>
+            </SdkToneBadge>
+          )}
+          {group.failedCount > 0 && (
+            <SdkToneBadge tone="destructive">
+              {group.failedCount}
+              <span className="hidden sm:inline">failed</span>
+            </SdkToneBadge>
+          )}
+          <SdkToneBadge tone="muted" className="font-mono">
+            {group.stackCount} {pluralize("stack", group.stackCount)}
+          </SdkToneBadge>
+        </span>
+      </CollapsibleTrigger>
+
+      <CollapsiblePanel>
+        <div className="divide-y divide-border/60 border-t border-border/60">
+          {group.rootProjects.map((project) => (
+            <ProjectBranch
+              key={`${project.org}/${project.project}`}
+              entry={project}
+              depth={1}
+              tree={tree}
+              isRepoRoot={!group.standalone}
+            />
+          ))}
+          {group.folders.map((folder) => (
+            <FolderBranch
+              key={`${group.key}:${folder.path}`}
+              repoKey={group.key}
+              repoLabel={label}
+              folder={folder}
+              depth={1}
+              tree={tree}
+            />
+          ))}
+        </div>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+function FolderBranch({
   repoKey,
+  repoLabel,
   folder,
   depth,
-  collapsedNodes,
-  onToggleCollapse,
-  expandedProjects,
-  onToggleProject,
-  showOrgPrefix,
+  tree,
 }: {
   repoKey: string;
+  repoLabel: string;
   folder: DirectoryFolderNode;
   depth: number;
-  collapsedNodes: Set<string>;
-  onToggleCollapse: (key: string) => void;
-  expandedProjects: Set<string>;
-  onToggleProject: (key: string) => void;
-  showOrgPrefix: boolean;
+  tree: TreeContext;
 }) {
   const leaf = singleLeafProject(folder);
   if (leaf) {
     return (
-      <ProjectTreeRow
+      <ProjectBranch
         entry={leaf.project}
         depth={depth}
-        expanded={expandedProjects.has(`${leaf.project.org}/${leaf.project.project}`)}
-        onToggle={() => onToggleProject(`${leaf.project.org}/${leaf.project.project}`)}
-        showOrgPrefix={showOrgPrefix}
+        tree={tree}
         isRepoRoot={false}
         pathPrefix={leaf.pathPrefix}
       />
@@ -840,28 +854,28 @@ function FolderTreeBranch({
   }
 
   const folderKey = `${repoKey}:${folder.path}`;
-  const isOpen = !collapsedNodes.has(folderKey);
-  const paddingLeft = 12 + depth * 18;
+  const open = !tree.collapsedNodes.has(folderKey);
 
   return (
-    <div>
-      <button
-        type="button"
-        onClick={() => onToggleCollapse(folderKey)}
-        aria-expanded={isOpen}
-        style={{ paddingLeft }}
-        className="flex w-full items-center justify-between gap-2 py-1.5 pr-3 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
+    <Collapsible open={open} onOpenChange={(next) => tree.setCollapsed(folderKey, !next)}>
+      <CollapsibleTrigger
+        aria-label={`Toggle folder ${folder.path} in ${repoLabel}`}
+        style={depthStyle(depth)}
+        className={cn(
+          "group/trigger flex w-full cursor-pointer items-center justify-between gap-2 py-1.5 pr-3 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground focus-visible:-outline-offset-2 sm:pr-4",
+          indentClass,
+          focusRing,
+        )}
       >
         <span className="flex min-w-0 items-center gap-1.5 font-mono">
-          {isOpen ? (
-            <ChevronDown className="size-3.5 shrink-0" />
+          <ChevronRight
+            className="size-3.5 shrink-0 transition-transform duration-150 group-data-open/trigger:rotate-90"
+            aria-hidden="true"
+          />
+          {open ? (
+            <FolderOpen className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
           ) : (
-            <ChevronRight className="size-3.5 shrink-0" />
-          )}
-          {isOpen ? (
-            <FolderOpen className="size-3.5 shrink-0 text-primary/80" />
-          ) : (
-            <Folder className="size-3.5 shrink-0 text-primary/80" />
+            <Folder className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
           )}
           <span className="truncate">{folder.label}/</span>
         </span>
@@ -874,59 +888,51 @@ function FolderTreeBranch({
           )}
           <span>{folder.stackCount}</span>
         </span>
-      </button>
+      </CollapsibleTrigger>
 
-      {isOpen && (
-        <div className="divide-y divide-border/40">
+      <CollapsiblePanel>
+        <div className="divide-y divide-border/50 border-t border-border/50">
           {folder.projects.map((project) => (
-            <ProjectTreeRow
+            <ProjectBranch
               key={`${project.org}/${project.project}`}
               entry={project}
               depth={depth + 1}
-              expanded={expandedProjects.has(`${project.org}/${project.project}`)}
-              onToggle={() => onToggleProject(`${project.org}/${project.project}`)}
-              showOrgPrefix={showOrgPrefix}
+              tree={tree}
               isRepoRoot={false}
             />
           ))}
           {folder.folders.map((child) => (
-            <FolderTreeBranch
+            <FolderBranch
               key={`${repoKey}:${child.path}`}
               repoKey={repoKey}
+              repoLabel={repoLabel}
               folder={child}
               depth={depth + 1}
-              collapsedNodes={collapsedNodes}
-              onToggleCollapse={onToggleCollapse}
-              expandedProjects={expandedProjects}
-              onToggleProject={onToggleProject}
-              showOrgPrefix={showOrgPrefix}
+              tree={tree}
             />
           ))}
         </div>
-      )}
-    </div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 
-function ProjectTreeRow({
+function ProjectBranch({
   entry,
   depth,
-  expanded,
-  onToggle,
-  showOrgPrefix,
+  tree,
   isRepoRoot,
   pathPrefix,
 }: {
   entry: ProjectDirectoryEntry;
   depth: number;
-  expanded: boolean;
-  onToggle: () => void;
-  showOrgPrefix: boolean;
+  tree: TreeContext;
   isRepoRoot: boolean;
   pathPrefix?: string | null;
 }) {
   const queryClient = useQueryClient();
-  const paddingLeft = 12 + depth * 18;
+  const key = `${entry.org}/${entry.project}`;
+  const expanded = tree.expandedProjects.has(key);
 
   const prefetchProjectStacks = () => {
     void queryClient.prefetchQuery({
@@ -937,101 +943,92 @@ function ProjectTreeRow({
   };
 
   return (
-    <div>
+    <Collapsible open={expanded} onOpenChange={(next) => tree.setProjectExpanded(key, next)}>
       <div
-        style={{ paddingLeft }}
+        style={depthStyle(depth)}
         onMouseEnter={prefetchProjectStacks}
         className={cn(
-          "group flex items-center justify-between gap-2 py-2 pr-3 transition-colors hover:bg-accent/50",
-          expanded && "bg-primary/5",
+          "flex items-center justify-between gap-2 py-2 pr-3 transition-colors hover:bg-accent/45 sm:pr-4",
+          indentClass,
+          expanded && "bg-primary/6",
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-expanded={expanded}
-            aria-label={expanded ? `Collapse ${entry.project} stacks` : `Expand ${entry.project} stacks`}
-            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          <CollapsibleTrigger
+            aria-label={`Toggle stacks for ${key}`}
+            className={cn(
+              "group/trigger grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground",
+              focusRing,
+            )}
           >
-            {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-          </button>
+            <ChevronRight
+              className="size-3.5 transition-transform duration-150 group-data-open/trigger:rotate-90"
+              aria-hidden="true"
+            />
+          </CollapsibleTrigger>
 
-          <Layers className="size-3.5 shrink-0 text-primary" />
+          <Layers className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
 
-          <Link
-            to="/console/$org/$project"
-            params={{ org: entry.org, project: entry.project }}
-            className="flex min-w-0 items-center gap-1.5 truncate text-sm font-medium hover:underline"
+          <Button
+            aria-label={`Open project ${key}`}
+            render={<Link to="/console/$org/$project" params={{ org: entry.org, project: entry.project }} />}
+            className={cn(
+              "flex min-w-0 items-center gap-1.5 rounded text-sm font-medium hover:text-primary hover:underline",
+              focusRing,
+            )}
           >
-            {showOrgPrefix && (
+            {tree.showOrgPrefix && (
               <span className="shrink-0 font-normal text-muted-foreground">{entry.org} /</span>
             )}
             {pathPrefix && (
-              <span className="shrink-0 font-mono text-xs font-normal text-muted-foreground">
+              <span className="hidden shrink-0 font-mono text-xs font-normal text-muted-foreground sm:inline">
                 {pathPrefix}
               </span>
             )}
             <span className="truncate">{entry.project}</span>
             {isRepoRoot && (
-              <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">
-                /
-              </span>
+              <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">/</span>
             )}
-          </Link>
+          </Button>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
           {entry.runningCount > 0 && (
-            <Badge variant="info" className="gap-1">
-              <span className="size-1.5 rounded-full bg-current animate-pulse" />
+            <SdkToneBadge tone="info">
+              <span className="size-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />
               {entry.runningCount}
-            </Badge>
+            </SdkToneBadge>
           )}
           {entry.failedCount > 0 && (
-            <Badge variant="destructive">{entry.failedCount} failed</Badge>
+            <SdkToneBadge tone="destructive">
+              {entry.failedCount}
+              <span className="hidden sm:inline">failed</span>
+            </SdkToneBadge>
           )}
-          <button
-            type="button"
-            onClick={onToggle}
-            className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            title="Expand stacks inline"
-          >
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
             {entry.stackCount} {pluralize("stack", entry.stackCount)}
-          </button>
-          <span className="hidden w-16 text-right font-mono text-xs text-muted-foreground sm:inline">
+          </span>
+          <span className="hidden w-16 text-right font-mono text-xs text-muted-foreground tabular-nums sm:inline">
             {entry.resourceCount.toLocaleString()} res
           </span>
-          <Link
-            to="/console/$org/$project"
-            params={{ org: entry.org, project: entry.project }}
-            aria-label={`Open ${entry.project}`}
-            className="flex size-6 items-center justify-center rounded text-muted-foreground opacity-60 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
-          >
-            <ArrowUpRight className="size-3.5" />
-          </Link>
         </div>
       </div>
 
-      {expanded && (
-        <InlineProjectStacks
-          org={entry.org}
-          project={entry.project}
-          paddingLeft={paddingLeft + 22}
-        />
-      )}
-    </div>
+      <CollapsiblePanel>
+        {expanded && <InlineProjectStacks org={entry.org} project={entry.project} depth={depth + 1} />}
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 
 function InlineProjectStacks({
   org,
   project,
-  paddingLeft,
+  depth,
 }: {
   org: string;
   project: string;
-  paddingLeft: number;
+  depth: number;
 }) {
   const query = useQuery({
     queryKey: ["workspaces", { org, project }],
@@ -1046,7 +1043,7 @@ function InlineProjectStacks({
 
   if (query.isLoading) {
     return (
-      <div className="space-y-1.5 bg-muted/30 py-2 pr-3" style={{ paddingLeft }}>
+      <div style={depthStyle(depth)} className={cn("flex flex-col gap-1.5 bg-muted/30 py-2 pr-3", indentClass)}>
         <Skeleton className="h-5 w-48" />
         <Skeleton className="h-5 w-40" />
       </div>
@@ -1055,9 +1052,9 @@ function InlineProjectStacks({
 
   if (query.error) {
     return (
-      <div className="bg-muted/30 py-2 pr-3 text-xs text-destructive" style={{ paddingLeft }}>
+      <p role="alert" style={depthStyle(depth)} className={cn("bg-muted/30 py-2 pr-3 text-xs text-destructive", indentClass)}>
         Could not load stacks for {project}.
-      </div>
+      </p>
     );
   }
 
@@ -1066,101 +1063,112 @@ function InlineProjectStacks({
   const remaining = allStacks.length - shown.length;
 
   return (
-    <div className="divide-y divide-border/40 border-t border-border/40 bg-muted/30">
+    <ul
+      aria-label={`Stacks in ${org}/${project}`}
+      className="divide-y divide-border/40 border-t border-border/40 bg-muted/30"
+    >
       {shown.map((row) => (
-        <InlineStackRow key={row.id} row={row} paddingLeft={paddingLeft} />
+        <li key={row.id}>
+          <InlineStackRow row={row} depth={depth} actionPrefix="Open stack" />
+        </li>
       ))}
       {remaining > 0 && (
-        <Link
-          to="/console/$org/$project"
-          params={{ org, project }}
-          style={{ paddingLeft }}
-          className="flex items-center gap-1 py-1.5 pr-3 text-xs font-medium text-primary transition-colors hover:bg-accent/55 hover:underline"
-        >
-          View all {allStacks.length} stacks
-          <ArrowUpRight className="size-3.5" />
-        </Link>
+        <li>
+          <Button
+            render={<Link to="/console/$org/$project" params={{ org, project }} />}
+            aria-label={`View all ${allStacks.length} stacks in ${org}/${project}`}
+            style={depthStyle(depth)}
+            className={cn(
+              "flex items-center gap-1 py-1.5 pr-3 text-xs font-medium text-primary hover:bg-accent/55 hover:underline focus-visible:-outline-offset-2",
+              indentClass,
+              focusRing,
+            )}
+          >
+            View all {allStacks.length} stacks
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </Button>
+        </li>
       )}
-    </div>
+    </ul>
   );
 }
 
-function InlineStackRow({
-  row,
-  paddingLeft,
-  labelPrefix,
-}: {
-  row: Workspace;
-  paddingLeft: number;
-  labelPrefix?: string;
-}) {
+type StackDotStatus = "running" | "failed" | "succeeded" | "idle";
+
+function inlineStackStatus(row: Workspace): StackDotStatus {
   const running = row.lock !== null || row.lastUpdate?.status === "in-progress";
+  if (running) return "running";
   const isApplied = row.lastUpdate?.version !== null;
   const failed =
-    !running &&
-    (typeof row.failed === "boolean"
+    typeof row.failed === "boolean"
       ? row.failed
-      : isApplied && row.lastUpdate?.status === "failed");
-  const succeeded = !running && !failed && isApplied && row.lastUpdate?.status === "succeeded";
-  const statusLabel = running
-    ? "running"
-    : failed
-      ? "failed"
-      : succeeded
-        ? "succeeded"
-        : "idle";
+      : isApplied && row.lastUpdate?.status === "failed";
+  if (failed) return "failed";
+  if (isApplied && row.lastUpdate?.status === "succeeded") return "succeeded";
+  return "idle";
+}
+
+const dotClass: Record<StackDotStatus, string> = {
+  running: "bg-info animate-pulse",
+  failed: "bg-destructive",
+  succeeded: "bg-success",
+  idle: "bg-muted-foreground/40",
+};
+
+function InlineStackRow({
+  row,
+  depth,
+  labelPrefix,
+  actionPrefix,
+}: {
+  row: Workspace;
+  depth: number;
+  labelPrefix?: string;
+  actionPrefix: string;
+}) {
+  const status = inlineStackStatus(row);
 
   return (
-    <Link
-      to="/console/$org/$project/$stack"
-      params={{ org: row.org, project: row.project, stack: row.stack }}
-      style={{ paddingLeft }}
-      className="flex items-center justify-between gap-2 py-1.5 pr-3 text-xs transition-colors hover:bg-accent/55"
+    <Button
+      aria-label={`${actionPrefix} ${row.org}/${row.project}/${row.stack}`}
+      render={
+        <Link
+          to="/console/$org/$project/$stack"
+          params={{ org: row.org, project: row.project, stack: row.stack }}
+        />
+      }
+      style={depthStyle(depth)}
+      className={cn(
+        "flex items-center justify-between gap-2 py-1.5 pr-3 text-xs transition-colors hover:bg-accent/55 focus-visible:-outline-offset-2 sm:pr-4",
+        indentClass,
+        focusRing,
+      )}
     >
       <span className="flex min-w-0 items-center gap-2">
-        <span
-          aria-hidden="true"
-          title={statusLabel}
-          className={cn(
-            "size-2 shrink-0 rounded-full",
-            running
-              ? "bg-info animate-pulse"
-              : failed
-                ? "bg-destructive"
-                : succeeded
-                  ? "bg-success"
-                  : "bg-muted-foreground/40",
-          )}
-        />
-        <span className="sr-only">Status: {statusLabel}.</span>
+        <span aria-hidden="true" title={status} className={cn("size-2 shrink-0 rounded-full", dotClass[status])} />
+        <span className="sr-only">Status: {status}.</span>
         <span className="truncate font-medium text-foreground">
-          {labelPrefix && (
-            <span className="font-normal text-muted-foreground">{labelPrefix}</span>
-          )}
+          {labelPrefix && <span className="font-normal text-muted-foreground">{labelPrefix}</span>}
           {row.stack}
         </span>
-        {(running || failed) && (
-          <Badge variant={running ? "info" : "destructive"} className="h-4 px-1.5 text-[10px]">
-            {statusLabel}
-          </Badge>
+        {(status === "running" || status === "failed") && (
+          <SdkToneBadge tone={status === "running" ? "info" : "destructive"} className="px-1.5 py-0 text-[10px]">
+            {status}
+          </SdkToneBadge>
         )}
         {row.lastUpdate && (
           <span className="hidden items-center gap-1 text-muted-foreground sm:inline-flex">
             <span>{row.lastUpdate.kind}</span>
-            {row.lastUpdate.version !== null && (
-              <span className="font-mono">v{row.lastUpdate.version}</span>
-            )}
+            {row.lastUpdate.version !== null && <span className="font-mono">v{row.lastUpdate.version}</span>}
           </span>
         )}
       </span>
 
       <span className="flex shrink-0 items-center gap-3 text-muted-foreground">
-        {row.lastUpdate && <Timestamp value={row.lastUpdate.startedAt} />}
-        <span className="w-16 text-right font-mono">
-          {row.resourceCount ?? 0} res
-        </span>
+        {row.lastUpdate && <SdkTimestamp value={row.lastUpdate.startedAt} className="hidden sm:inline" />}
+        <span className="text-right font-mono tabular-nums sm:w-16">{row.resourceCount ?? 0} res</span>
       </span>
-    </Link>
+    </Button>
   );
 }
 
@@ -1189,44 +1197,33 @@ function RecentUpdatesRail({
   const recent = data?.recent ?? [];
 
   return (
-    <div className="overflow-hidden rounded-md border bg-card">
-      <div className="flex flex-col gap-2 border-b bg-muted/40 px-3 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold tracking-tight">Recent Updates</h2>
-          <div className="flex items-center gap-1" role="group" aria-label="Recent updates filter">
-            {(["all", "running", "failed"] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={filter === option}
-                onClick={() => onFilterChange(option)}
-                className={cn(
-                  "rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize transition-colors",
-                  filter === option
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-card text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {option}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span>Show previews</span>
-          <Switch
-            checked={includePreviews}
-            onCheckedChange={onIncludePreviewsChange}
-            aria-label="Show previews"
+    <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex flex-col gap-2 border-b bg-muted/30 px-3 py-2.5 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold tracking-tight">Recent updates</h2>
+          <SdkSegmentedTabs
+            label="Recent updates filter"
+            value={filter}
+            onValueChange={onFilterChange}
+            options={[
+              { value: "all", label: "All" },
+              { value: "running", label: "Running" },
+              { value: "failed", label: "Failed" },
+            ]}
+            itemClassName="relative z-1 inline-flex h-6 items-center rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer select-none text-muted-foreground hover:text-foreground data-checked:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           />
-        </label>
+        </div>
+        <SdkSwitch
+          label="Include previews"
+          checked={includePreviews}
+          onCheckedChange={onIncludePreviewsChange}
+        />
       </div>
 
       {isLoading ? (
-        <div className="divide-y divide-border/50">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <div key={index} className="space-y-1.5 px-3 py-2.5">
+        <div aria-busy="true" aria-label="Loading recent updates" className="divide-y divide-border/60">
+          {["a", "b", "c", "d", "e", "f"].map((key) => (
+            <div key={key} className="flex flex-col gap-1.5 px-3 py-2.5 sm:px-4">
               <Skeleton className="h-4 w-44" />
               <Skeleton className="h-3.5 w-32" />
             </div>
@@ -1234,53 +1231,59 @@ function RecentUpdatesRail({
         </div>
       ) : error ? (
         <div className="p-3">
-          <ErrorAlert title="Could not load updates" error={error} onRetry={onRetry} />
+          <SdkLoadError
+            title="Could not load updates"
+            error={error}
+            retryLabel="Retry recent updates"
+            onRetry={onRetry}
+          />
         </div>
       ) : running.length === 0 && recent.length === 0 ? (
-        <div className="px-3 py-8 text-center text-xs text-muted-foreground">
+        <p className="px-4 py-8 text-center text-xs text-muted-foreground">
           {filter === "running"
             ? "No updates running right now."
             : filter === "failed"
               ? "No recent failed updates."
               : includePreviews
                 ? "No recent updates yet."
-                : "No recent applied updates. Toggle Show previews to include dry runs."}
-        </div>
+                : "No recent applied updates. Turn on Include previews to show dry runs."}
+        </p>
       ) : (
         <div>
           {running.length > 0 && (
-            <div className="border-b border-info/25 bg-info/8">
-              <div className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-info">
-                <span className="size-1.5 rounded-full bg-info animate-pulse" />
+            <section aria-label="Running now" className="border-b border-info/25 bg-info/8">
+              <h3 className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-[10px] font-semibold tracking-wider text-info uppercase sm:px-4">
+                <span className="size-1.5 rounded-full bg-info animate-pulse" aria-hidden="true" />
                 Running now · {running.length}
-              </div>
-              <div className="divide-y divide-info/15">
+              </h3>
+              <ul className="divide-y divide-info/15">
                 {running.map((item) => (
-                  <RecentUpdateItemRow
-                    key={item.id}
-                    item={item}
-                    showOrgPrefix={showOrgPrefix}
-                  />
+                  <li key={item.id}>
+                    <RecentUpdateItemRow item={item} showOrgPrefix={showOrgPrefix} />
+                  </li>
                 ))}
-              </div>
-            </div>
+              </ul>
+            </section>
           )}
 
           {recent.length > 0 && (
-            <div className="divide-y divide-border/50">
+            <ul aria-label="Recent runs" className="divide-y divide-border/60">
               {recent.map((item) => (
-                <RecentUpdateItemRow
-                  key={item.id}
-                  item={item}
-                  showOrgPrefix={showOrgPrefix}
-                />
+                <li key={item.id}>
+                  <RecentUpdateItemRow item={item} showOrgPrefix={showOrgPrefix} />
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       )}
     </div>
   );
+}
+
+function recentRunLabel(item: RecentUpdateRow) {
+  const run = item.version !== null && !item.dryRun ? `${item.kind} v${item.version}` : `${item.kind} ${item.id.slice(0, 8)}`;
+  return `Open ${run} of ${item.org}/${item.project}/${item.stack}`;
 }
 
 function RecentUpdateItemRow({
@@ -1297,9 +1300,39 @@ function RecentUpdateItemRow({
   const actorLabel = item.actor?.displayName ?? item.actor?.email ?? item.actor?.fallback ?? null;
   const counts = extractChangeCounts(item.summary);
 
-  const content = (
-    <div className="flex flex-col gap-1 px-3 py-2 transition-colors hover:bg-accent/50">
-      <div className="flex items-center justify-between gap-2">
+  const link =
+    !item.dryRun && item.version !== null ? (
+      <Link
+        to="/console/$org/$project/$stack/updates/$version"
+        params={{
+          org: item.org,
+          project: item.project,
+          stack: item.stack,
+          version: String(item.version),
+        }}
+      />
+    ) : (
+      <Link
+        to="/console/$org/$project/$stack/previews/$updateId"
+        params={{
+          org: item.org,
+          project: item.project,
+          stack: item.stack,
+          updateId: item.id,
+        }}
+      />
+    );
+
+  return (
+    <Button
+      aria-label={recentRunLabel(item)}
+      render={link}
+      className={cn(
+        "flex flex-col gap-1 px-3 py-2 transition-colors hover:bg-accent/50 focus-visible:-outline-offset-2 sm:px-4",
+        focusRing,
+      )}
+    >
+      <span className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2 text-xs">
           <span
             aria-hidden="true"
@@ -1317,92 +1350,48 @@ function RecentUpdateItemRow({
           />
           <span className="sr-only">Status: {statusLabel}.</span>
           <span className="truncate font-medium text-foreground">
-            {showOrgPrefix && (
-              <span className="font-normal text-muted-foreground">{item.org} / </span>
-            )}
+            {showOrgPrefix && <span className="font-normal text-muted-foreground">{item.org} / </span>}
             <span className="font-normal text-muted-foreground">{item.project} / </span>
             {item.stack}
           </span>
         </span>
-        <span className="shrink-0 text-[11px] text-muted-foreground">
-          <Timestamp value={item.startedAt} />
-        </span>
-      </div>
+        <SdkTimestamp value={item.startedAt} className="shrink-0 text-[11px]" />
+      </span>
 
-      <div className="flex flex-wrap items-center gap-1.5 pl-4 text-[11px] text-muted-foreground">
-        <KindBadge kind={item.kind} />
+      <span className="flex flex-wrap items-center gap-1.5 pl-4 text-[11px] text-muted-foreground">
+        <SdkToneBadge tone="secondary" className="font-mono">{item.kind}</SdkToneBadge>
         {(isFailed || item.status === "cancelled") && (
-          <Badge variant={isFailed ? "destructive" : "muted"} className="h-4 px-1.5 text-[10px]">
-            {statusLabel}
-          </Badge>
+          <SdkToneBadge tone={isFailed ? "destructive" : "muted"}>{statusLabel}</SdkToneBadge>
         )}
         {item.version !== null && <span className="font-mono">v{item.version}</span>}
         {item.prNumber !== null && (
-          <Badge variant="outline" className="h-4 px-1.5 font-mono text-[10px]">
-            PR #{item.prNumber}
-          </Badge>
+          <SdkToneBadge tone="outline" className="font-mono">PR #{item.prNumber}</SdkToneBadge>
         )}
         {counts && (
-          <span className="inline-flex items-center gap-1 font-mono text-[11px]">
+          <span className="inline-flex items-center gap-1 font-mono">
             {counts.creates > 0 && <span className="text-success">+{counts.creates}</span>}
             {counts.updates > 0 && <span className="text-warning">~{counts.updates}</span>}
             {counts.deletes > 0 && <span className="text-destructive">-{counts.deletes}</span>}
           </span>
         )}
-        {actorLabel && <span className="truncate">· {actorLabel}</span>}
-      </div>
-    </div>
-  );
-
-  if (!item.dryRun && item.version !== null) {
-    return (
-      <Link
-        to="/console/$org/$project/$stack/updates/$version"
-        params={{
-          org: item.org,
-          project: item.project,
-          stack: item.stack,
-          version: String(item.version),
-        }}
-        className="block"
-      >
-        {content}
-      </Link>
-    );
-  }
-
-  return (
-    <Link
-      to="/console/$org/$project/$stack/previews/$updateId"
-      params={{
-        org: item.org,
-        project: item.project,
-        stack: item.stack,
-        updateId: item.id,
-      }}
-      className="block"
-    >
-      {content}
-    </Link>
+        {actorLabel && <span className="min-w-0 truncate">· {actorLabel}</span>}
+      </span>
+    </Button>
   );
 }
 
 function ExplorerTreeSkeleton() {
   return (
-    <div className="divide-y rounded-md border bg-card">
-      {Array.from({ length: 4 }).map((_, index) => (
-        <div key={index} className="space-y-2 p-3">
-          <Skeleton className="h-5 w-52" />
-          <div className="space-y-1.5 pl-5">
-            <Skeleton className="h-4 w-64" />
-            <Skeleton className="h-4 w-56" />
+    <div aria-busy="true" aria-label="Loading projects" className="divide-y overflow-hidden rounded-xl border bg-card">
+      {["a", "b", "c", "d"].map((key) => (
+        <div key={key} className="flex flex-col gap-2 p-3 sm:px-4">
+          <Skeleton className="h-5 w-52 max-w-full" />
+          <div className="flex flex-col gap-1.5 pl-5">
+            <Skeleton className="h-4 w-64 max-w-full" />
+            <Skeleton className="h-4 w-56 max-w-full" />
           </div>
         </div>
       ))}
     </div>
   );
-}
-
-function pluralize(noun: string, count: number) {
-  return count === 1 ? noun : `${noun}s`;
 }

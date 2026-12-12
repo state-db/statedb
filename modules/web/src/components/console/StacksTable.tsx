@@ -1,44 +1,20 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { Layers } from "lucide-react";
+import { useState } from "react";
 
-import { KindBadge, StatusBadge } from "@/components/console/StatusBadge";
-import { Timestamp } from "@/components/console/Timestamp";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  SdkInfoTooltip,
+  SdkStatusPill,
+  SdkTimestamp,
+  SdkToneBadge,
+} from "@/components/sdk/controls";
+import { focusRing } from "@/components/sdk/styles";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { type Workspace, type WorkspaceLastUpdate } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 export type StackFilter = "all" | "running" | "failed";
-
-export function useDebouncedValue<T>(value: T, delayMs: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const id = window.setTimeout(() => setDebounced(value), delayMs);
-    return () => window.clearTimeout(id);
-  }, [value, delayMs]);
-  return debounced;
-}
 
 export function useScopedPage(scopeKey: string) {
   const [state, setState] = useState({ scopeKey, page: 1 });
@@ -47,50 +23,8 @@ export function useScopedPage(scopeKey: string) {
   return [page, setPage] as const;
 }
 
-export function Pagination({
-  page,
-  pageSize,
-  total,
-  onPageChange,
-}: {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPageChange: (page: number) => void;
-}) {
-  const start = (page - 1) * pageSize + 1;
-  const end = Math.min(page * pageSize, total);
-  const lastPage = Math.ceil(total / pageSize);
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <p className="text-sm text-muted-foreground">
-        {start}–{end} of {total.toLocaleString()}
-      </p>
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
-        >
-          <ChevronLeft data-icon="inline-start" />
-          Previous
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={page >= lastPage}
-          onClick={() => onPageChange(page + 1)}
-        >
-          Next
-          <ChevronRight data-icon="inline-end" />
-        </Button>
-      </div>
-    </div>
-  );
-}
+const rowGridClass =
+  "md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)_5.5rem_6.5rem] md:items-center md:gap-4";
 
 export function StacksTable({
   rows,
@@ -101,216 +35,156 @@ export function StacksTable({
   grouped: boolean;
   showKind: boolean;
 }) {
-  const projectGroups = groupByProject(rows);
   return (
-    <>
-      <div className="flex flex-col gap-3 md:hidden">
-        {grouped
-          ? projectGroups.map((group) => (
-              <MobileProjectGroup
-                key={`${group.org}/${group.project}`}
-                group={group}
-                showKind={showKind}
-              />
-            ))
-          : rows.map((row) => (
-              <MobileStackCard key={row.id} row={row} showKind={showKind} />
-            ))}
-      </div>
-      <div className="hidden rounded-md border bg-card md:block">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-[34%]">Stack</TableHead>
-              <TableHead>Last update</TableHead>
-              <TableHead className="w-28 text-right">Resources</TableHead>
-              <TableHead className="w-32">Status</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {grouped
-              ? projectGroups.map((group) => (
-                  <ProjectRows
-                    key={`${group.org}/${group.project}`}
-                    group={group}
-                    showKind={showKind}
-                  />
-                ))
-              : rows.map((row) => <StackRow key={row.id} row={row} showKind={showKind} />)}
-          </TableBody>
-        </Table>
-      </div>
-    </>
-  );
-}
-
-function MobileProjectGroup({
-  group,
-  showKind,
-}: {
-  group: ProjectGroup;
-  showKind: boolean;
-}) {
-  return (
-    <section className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div className="min-w-0 font-medium">
-          <span className="text-muted-foreground">{group.org}</span>
-          <span className="px-2 text-muted-foreground">/</span>
-          {group.project}
-        </div>
-        <ProjectGroupSummary rows={group.rows} />
-      </div>
-      <div className="flex flex-col gap-2">
-        {group.rows.map((row) => (
-          <MobileStackCard key={row.id} row={row} showKind={showKind} />
-        ))}
-      </div>
+    <section aria-label="Stacks" className="overflow-hidden rounded-xl border bg-card">
+      <StacksTableHead />
+      {grouped ? (
+        groupByProject(rows).map((group) => (
+          <section
+            key={`${group.org}/${group.project}`}
+            aria-label={`${group.org}/${group.project} stacks`}
+            className="border-t first:border-t-0 md:first:border-t"
+          >
+            <ProjectGroupHeading group={group} />
+            <StackRows rows={group.rows} showKind={showKind} />
+          </section>
+        ))
+      ) : (
+        <StackRows rows={rows} showKind={showKind} />
+      )}
     </section>
   );
 }
 
-function MobileStackCard({ row, showKind }: { row: Workspace; showKind: boolean }) {
+function StacksTableHead() {
   return (
-    <Card className="rounded-lg shadow-none">
-      <CardHeader className="flex flex-row items-start justify-between gap-3 pb-2">
-        <div className="min-w-0">
-          <CardTitle className="truncate text-base">
-            <Link
-              to="/console/$org/$project/$stack"
-              params={{ org: row.org, project: row.project, stack: row.stack }}
-              className="hover:underline"
-            >
-              {row.stack}
-            </Link>
-          </CardTitle>
-          <CardDescription className="truncate">
-            {row.org} / {row.project}
-          </CardDescription>
-        </div>
-        <div className="shrink-0 text-right font-mono text-sm">
-          {row.resourceCount ?? <span className="text-muted-foreground">-</span>}
-        </div>
-      </CardHeader>
-      <CardContent className="flex flex-wrap items-center gap-2">
-        {showKind && <Badge variant="outline" className="font-mono">{row.kind}</Badge>}
-        {row.lastUpdate ? (
-          <>
-            <StatusBadge status={row.lastUpdate.status} />
-            <KindBadge kind={row.lastUpdate.kind} />
-            <Timestamp value={row.lastUpdate.startedAt} />
-            <LastUpdateVersion update={row.lastUpdate} />
-          </>
-        ) : (
-          <span className="text-sm text-muted-foreground">No updates</span>
-        )}
-        {isActiveUpdate(row) ? <RunningIndicator row={row} /> : <Badge variant="muted">idle</Badge>}
-      </CardContent>
-    </Card>
-  );
-}
-
-function ProjectRows({
-  group,
-  showKind,
-}: {
-  group: ProjectGroup;
-  showKind: boolean;
-}) {
-  return (
-    <>
-      <TableRow className="bg-muted/40 hover:bg-muted/40">
-        <TableCell colSpan={4} className="py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 font-medium">
-              <span className="text-muted-foreground">{group.org}</span>
-              <span className="px-2 text-muted-foreground">/</span>
-              {group.project}
-            </div>
-            <ProjectGroupSummary rows={group.rows} />
-          </div>
-        </TableCell>
-      </TableRow>
-      {group.rows.map((row) => (
-        <StackRow key={row.id} row={row} showKind={showKind} />
-      ))}
-    </>
-  );
-}
-
-function ProjectGroupSummary({ rows }: { rows: Workspace[] }) {
-  const summary = summarizeStacks(rows);
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Badge variant="muted">
-        {summary.stacks} {pluralize("stack", summary.stacks)}
-      </Badge>
-      <Badge variant="muted">{summary.resources.toLocaleString()} resources</Badge>
-      {summary.failed > 0 && (
-        <Badge variant="warning">{summary.failed} failed</Badge>
+    <div
+      aria-hidden="true"
+      className={cn(
+        "hidden border-b bg-muted/30 px-4 py-2 text-[11px] font-medium text-muted-foreground",
+        rowGridClass,
       )}
+    >
+      <span>Stack</span>
+      <span>Last update</span>
+      <span className="text-right">Resources</span>
+      <span>State</span>
     </div>
   );
 }
 
-function StackRow({ row, showKind }: { row: Workspace; showKind: boolean }) {
+function ProjectGroupHeading({ group }: { group: ProjectGroup }) {
+  const summary = summarizeStacks(group.rows);
   return (
-    <TableRow>
-      <TableCell>
-        <div className="flex min-w-0 items-center gap-2">
-          <Link
-            to="/console/$org/$project/$stack"
-            params={{ org: row.org, project: row.project, stack: row.stack }}
-            className="truncate font-medium hover:underline"
-          >
-            {row.stack}
-          </Link>
-          {showKind && (
-            <Badge variant="outline" className="font-mono">
-              {row.kind}
-            </Badge>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/45 px-3 py-2 sm:px-4">
+      <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+        <Layers className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+        <span className="min-w-0 wrap-anywhere">
+          <span className="font-normal text-muted-foreground">{group.org} / </span>
+          {group.project}
+        </span>
+      </h2>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {summary.failed > 0 && (
+          <SdkToneBadge tone="destructive">{summary.failed} failed</SdkToneBadge>
+        )}
+        <SdkToneBadge tone="muted" className="font-mono">
+          {summary.stacks} {pluralize("stack", summary.stacks)}
+        </SdkToneBadge>
+        <SdkToneBadge tone="muted" className="font-mono">
+          {summary.resources.toLocaleString()} {pluralize("resource", summary.resources)}
+        </SdkToneBadge>
+      </div>
+    </div>
+  );
+}
+
+function StackRows({ rows, showKind }: { rows: Workspace[]; showKind: boolean }) {
+  return (
+    <ul className="divide-y divide-border/70">
+      {rows.map((row) => (
+        <StackRow key={row.id} row={row} showKind={showKind} />
+      ))}
+    </ul>
+  );
+}
+
+function StackRow({ row, showKind }: { row: Workspace; showKind: boolean }) {
+  const running = isActiveUpdate(row);
+  return (
+    <li
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 px-3 py-2.5 transition-colors hover:bg-accent/40 sm:px-4",
+        rowGridClass,
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <Button
+          aria-label={`Open stack ${row.org}/${row.project}/${row.stack}`}
+          render={
+            <Link
+              to="/console/$org/$project/$stack"
+              params={{ org: row.org, project: row.project, stack: row.stack }}
+            />
+          }
+          className={cn(
+            "min-w-0 truncate rounded text-sm font-semibold text-primary hover:underline",
+            focusRing,
           )}
-        </div>
-      </TableCell>
-      <TableCell>
+        >
+          {row.stack}
+        </Button>
+        {showKind && (
+          <SdkToneBadge tone="outline" className="font-mono">
+            {row.kind}
+          </SdkToneBadge>
+        )}
+      </div>
+
+      <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs md:col-span-1 md:row-start-auto">
         {row.lastUpdate ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={row.lastUpdate.status} />
-            <KindBadge kind={row.lastUpdate.kind} />
-            <Timestamp value={row.lastUpdate.startedAt} />
+          <>
+            <SdkStatusPill status={row.lastUpdate.status} />
+            <SdkToneBadge tone="secondary" className="font-mono">
+              {row.lastUpdate.kind}
+            </SdkToneBadge>
             <LastUpdateVersion update={row.lastUpdate} />
-          </div>
+            <SdkTimestamp value={row.lastUpdate.startedAt} />
+          </>
         ) : (
           <span className="text-muted-foreground">No updates</span>
         )}
-      </TableCell>
-      <TableCell className="text-right font-mono">
-        {row.resourceCount ?? <span className="text-muted-foreground">-</span>}
-      </TableCell>
-      <TableCell>
-        <div className="flex items-center gap-2">
-          {isActiveUpdate(row) ? (
-            <RunningIndicator row={row} />
-          ) : (
-            <Badge variant="muted">idle</Badge>
-          )}
-        </div>
-      </TableCell>
-    </TableRow>
+      </div>
+
+      <div className="col-span-2 row-start-3 font-mono text-xs text-muted-foreground tabular-nums md:col-span-1 md:row-start-auto md:text-right md:text-sm md:text-foreground">
+        {row.resourceCount === null ? (
+          <span className="text-muted-foreground">-</span>
+        ) : (
+          <>
+            {row.resourceCount.toLocaleString()}
+            <span className="md:sr-only"> {pluralize("resource", row.resourceCount)}</span>
+          </>
+        )}
+      </div>
+
+      <div className="col-start-2 row-start-1 flex items-center justify-end md:col-start-auto md:row-start-auto md:justify-start">
+        {running ? <RunningIndicator row={row} /> : <SdkToneBadge tone="muted">idle</SdkToneBadge>}
+      </div>
+    </li>
   );
 }
 
 function RunningIndicator({ row }: { row: Workspace }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge variant="info">
-          <span className="size-1.5 rounded-full bg-current animate-pulse" />
-          running
-        </Badge>
-      </TooltipTrigger>
-      <TooltipContent>{runningIndicatorLabel(row)}</TooltipContent>
-    </Tooltip>
+    <SdkInfoTooltip
+      label={`Run details for ${row.org}/${row.project}/${row.stack}`}
+      content={runningIndicatorLabel(row)}
+    >
+      <SdkToneBadge tone="info">
+        <span className="size-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />
+        running
+      </SdkToneBadge>
+    </SdkInfoTooltip>
   );
 }
 
@@ -326,7 +200,7 @@ export function runningIndicatorLabel(row: Workspace): string {
 
 function LastUpdateVersion({ update }: { update: WorkspaceLastUpdate }) {
   const label = lastUpdateVersionLabel(update);
-  return label ? <span className="font-mono text-xs text-muted-foreground">{label}</span> : null;
+  return label ? <span className="font-mono text-muted-foreground">{label}</span> : null;
 }
 
 export function lastUpdateVersionLabel(update: WorkspaceLastUpdate): string | null {
@@ -340,35 +214,18 @@ function formatLockTimestamp(value: string) {
 
 export function StacksTableSkeleton() {
   return (
-    <div className="rounded-md border bg-card">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Stack</TableHead>
-            <TableHead>Last update</TableHead>
-            <TableHead className="text-right">Resources</TableHead>
-            <TableHead>Status</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {Array.from({ length: 5 }).map((_, index) => (
-            <TableRow key={index}>
-              <TableCell>
-                <Skeleton className="h-5 w-48" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-5 w-72" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="ml-auto h-5 w-12" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-5 w-20" />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+    <div aria-busy="true" aria-label="Loading stacks" className="overflow-hidden rounded-xl border bg-card">
+      <StacksTableHead />
+      <ul className="divide-y divide-border/70">
+        {["a", "b", "c", "d", "e"].map((key) => (
+          <li key={key} className={cn("flex flex-col gap-2 px-3 py-3 sm:px-4", rowGridClass)}>
+            <Skeleton className="h-4 w-36" />
+            <Skeleton className="h-4 w-full max-w-72" />
+            <Skeleton className="h-4 w-12 md:ml-auto" />
+            <Skeleton className="h-4 w-16" />
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -428,7 +285,7 @@ export function summarizeStacks(rows: Workspace[]) {
   };
 }
 
-function pluralize(noun: string, count: number) {
+export function pluralize(noun: string, count: number) {
   return count === 1 ? noun : `${noun}s`;
 }
 

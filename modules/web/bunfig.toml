@@ -14,3 +14,6 @@ ignoreScripts = true
 # bun-plugin-tailwind peer-depends on `bun`, whose npm package shadows the runtime's built-in
 # module and needs the postinstall that ignoreScripts blocks. The runtime satisfies the peer.
 peer = false
+
+[test]
+preload = ["./src/test/dom.ts"]

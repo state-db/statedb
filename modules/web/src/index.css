@@ -1,3 +1,5 @@
+@layer ui-sdk;
+
 @import "tailwindcss";
 
 @custom-variant dark (&:is(.dark *));
@@ -77,6 +79,7 @@
   --success: var(--kelp);
   --warning: var(--gold);
   --info: var(--tide);
+  --replace: #0b7591;
   --border: var(--edge);
   --input: var(--edge);
   /* Fields are the surface you type into. They read as white paper in the
@@ -120,6 +123,7 @@
   --success: var(--kelp-lit);
   --warning: var(--gold-lit);
   --info: var(--tide-lit);
+  --replace: var(--biolume);
   --border: #263a52;
   --input: #34506d;
   --field: #142238;
@@ -157,6 +161,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-info: var(--info);
+  --color-replace: var(--replace);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-field: var(--field);
@@ -232,4 +237,80 @@ html, body, #root {
 }
 .scroll-thin::-webkit-scrollbar-thumb:hover {
   background-color: var(--haze);
+}
+
+[data-slot="button"]:not([data-pending]) [data-show="pending"],
+[data-slot="button"][data-pending] [data-show="idle"] {
+  display: none;
+}
+
+[data-slot="segmented-control-indicator"] {
+  position: absolute;
+  z-index: 0;
+  top: var(--segmented-control-indicator-top);
+  left: var(--segmented-control-indicator-left);
+  width: var(--segmented-control-indicator-width);
+  height: var(--segmented-control-indicator-height);
+  transition: top 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-slot="segmented-control-indicator"]:not([data-visible]) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-slot="segmented-control-indicator"][data-activation-direction="none"] {
+  transition: none;
+}
+
+[data-slot="tabs-indicator"] {
+  position: absolute;
+  bottom: -1px;
+  left: var(--active-tab-left);
+  width: var(--active-tab-width);
+  height: 2px;
+  transition: left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-slot="tabs-indicator"]:not([data-visible]) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-slot="tabs-indicator"][data-activation-direction="none"] {
+  transition: none;
+}
+
+[data-slot="collapsible-panel"] {
+  height: var(--collapsible-panel-height);
+  overflow: hidden;
+  transition: height 180ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease;
+}
+
+[data-slot="collapsible-panel"]:is([data-starting-style], [data-ending-style]) {
+  height: 0;
+  opacity: 0;
+}
+
+[data-slot="tree-group"] {
+  height: var(--tree-group-height);
+  overflow: hidden;
+  transition: height 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-slot="tree-group"]:is([data-starting-style], [data-ending-style]) {
+  height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="segmented-control-indicator"],
+  [data-slot="tabs-indicator"],
+  [data-slot="collapsible-panel"],
+  [data-slot="tree-group"] {
+    transition: none;
+  }
 }

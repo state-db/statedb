@@ -1,0 +1,1095 @@
+import { afterEach, describe, expect, mock, test } from "bun:test";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createAgent } from "@ui-sdk/react/agent";
+import { useState } from "react";
+
+import { PULUMI_SECRET_SIG, PULUMI_SIG_KEY } from "@/components/console/SecretBadge";
+import {
+  defaultRunTab,
+  type RunEventFeedState,
+  type RunTab,
+} from "@/components/run/run-model";
+import { useRunEvents, type RunEventsFetcher } from "@/components/run/use-run-events";
+import type { RunDetail, RunEvent, UpdateHistoryPage, UpdateHistoryRow } from "@/lib/api";
+import { RunDetailView } from "@/routes/run-detail";
+import { createTestRouter } from "@/test/dom";
+
+const agent = createAgent();
+
+afterEach(() => {
+  cleanup();
+  mock.restore();
+});
+
+const STACK_URN = "urn:pulumi:prod::platform::pulumi:pulumi:Stack::platform-prod";
+const BUCKET_URN = "urn:pulumi:prod::platform::aws:s3/bucket:Bucket::assets";
+const POLICY_URN = "urn:pulumi:prod::platform::aws:s3/bucketPolicy:BucketPolicy::assets";
+const WORKER_URN = "urn:pulumi:prod::platform::aws:lambda/function:Function::worker";
+const UNCHANGED_URN = "urn:pulumi:prod::platform::aws:ec2/vpc:Vpc::core-vpc";
+const REFRESH_URN = "urn:pulumi:prod::platform::aws:rds/instance:Instance::primary-db";
+
+function makeRun(overrides: Partial<RunDetail> = {}): RunDetail {
+  return {
+    id: "run-42-uuid",
+    version: 42,
+    kind: "update",
+    status: "succeeded",
+    message: "Roll out bucket policy and worker memory bump",
+    runtime: "nodejs",
+    pulumiVersion: "3.234.0",
+    startedAt: "2026-11-30T15:00:00Z",
+    endedAt: "2026-11-30T15:01:12Z",
+    summary: {
+      resourceChanges: {
+        create: 1,
+        update: 1,
+        replace: 1,
+        same: 1,
+      },
+    },
+    changes: {
+      changed: [
+        {
+          sequence: 1,
+          urn: POLICY_URN,
+          type: "aws:s3/bucketPolicy:BucketPolicy",
+          name: "assets",
+          op: "update",
+          properties: [
+            {
+              path: "policy",
+              kind: "update",
+              internal: false,
+              secret: false,
+              oldPresent: true,
+              oldValue: '{"Version":"2012-10-17","Effect":"Deny"}',
+              newPresent: true,
+              newValue: '{"Version":"2012-10-17","Effect":"Allow"}',
+            },
+            {
+              path: "__defaults",
+              kind: "update",
+              internal: true,
+              secret: false,
+              oldPresent: true,
+              oldValue: ["acl"],
+              newPresent: true,
+              newValue: ["acl", "policy"],
+            },
+          ],
+        },
+        {
+          sequence: 2,
+          urn: BUCKET_URN,
+          type: "aws:s3/bucket:Bucket",
+          name: "assets",
+          op: "create",
+          properties: [
+            {
+              path: "bucket",
+              kind: "add",
+              internal: false,
+              secret: false,
+              oldPresent: false,
+              oldValue: null,
+              newPresent: true,
+              newValue: "assets-prod-9f2a",
+            },
+          ],
+        },
+        {
+          sequence: 3,
+          urn: WORKER_URN,
+          type: "aws:lambda/function:Function",
+          name: "worker",
+          op: "replace",
+          properties: [
+            {
+              path: "memorySize",
+              kind: "update-replace",
+              internal: false,
+              secret: false,
+              oldPresent: true,
+              oldValue: 256,
+              newPresent: true,
+              newValue: 512,
+            },
+          ],
+        },
+      ],
+      unchanged: [
+        {
+          sequence: 4,
+          urn: UNCHANGED_URN,
+          type: "aws:ec2/vpc:Vpc",
+          name: "core-vpc",
+          op: "same",
+          properties: [],
+        },
+      ],
+      activity: [
+        {
+          sequence: 5,
+          urn: REFRESH_URN,
+          type: "aws:rds/instance:Instance",
+          name: "primary-db",
+          op: "refresh",
+          properties: [],
+        },
+      ],
+      outputs: [
+        {
+          key: "bucketName",
+          kind: "update",
+          oldPresent: true,
+          oldValue: "assets-old",
+          newPresent: true,
+          newValue: "assets-prod-9f2a",
+        },
+        {
+          key: "emptyOutput",
+          kind: "add",
+          oldPresent: false,
+          oldValue: null,
+          newPresent: true,
+          newValue: null,
+        },
+        {
+          key: "apiToken",
+          kind: "same",
+          oldPresent: true,
+          oldValue: {
+            [PULUMI_SIG_KEY]: PULUMI_SECRET_SIG,
+            ciphertext: "v1:never-leak-output-cipher",
+          },
+          newPresent: true,
+          newValue: {
+            [PULUMI_SIG_KEY]: PULUMI_SECRET_SIG,
+            ciphertext: "v1:never-leak-output-cipher",
+          },
+        },
+      ],
+    },
+    changesTruncated: false,
+    config: {
+      "aws:region": { object: false, string: "us-east-1", secret: false },
+      "db:password": { object: false, string: "do-not-render-config-secret", secret: true },
+      "app:nested": {
+        object: true,
+        string: JSON.stringify({
+          host: "db.internal",
+          token: { secure: "v1:nested-config-cipher" },
+        }),
+        secret: false,
+      },
+    },
+    options: {
+      parallel: 16,
+      refresh: true,
+      dryRun: false,
+    },
+    metadata: {
+      customField: "top-level-value",
+      environment: {
+        "vcs.kind": "github.com",
+        "git.branch": "main",
+        "git.author": "Grace Hopper",
+        "exec.kind": "cli",
+        "custom.extra": "env-level-value",
+      },
+    },
+    ...overrides,
+  };
+}
+
+const SAMPLE_HISTORY: UpdateHistoryPage = {
+  page: 1,
+  pageSize: 20,
+  total: 4,
+  updates: [
+    {
+      id: "run-42-uuid",
+      version: 42,
+      kind: "update",
+      status: "succeeded",
+      message: "Current run",
+      summary: { resourceChanges: { create: 1 } },
+      actor: {
+        kind: "human",
+        principalId: "user-1",
+        credentialId: "cred-1",
+        displayName: "Ada Lovelace",
+        email: "ada@acme.test",
+        fallback: "user:1",
+        accessProfile: null,
+        revoked: false,
+      },
+      startedAt: "2026-11-30T15:00:00Z",
+      endedAt: "2026-11-30T15:01:12Z",
+    },
+    {
+      id: "run-41-uuid",
+      version: 41,
+      kind: "refresh",
+      status: "succeeded",
+      message: "Nightly refresh",
+      summary: null,
+      actor: null,
+      startedAt: "2026-11-29T15:00:00Z",
+      endedAt: "2026-11-29T15:00:10Z",
+    },
+    {
+      id: "aaaa1111-2222-3333-4444-555555555551",
+      version: null,
+      kind: "preview",
+      status: "succeeded",
+      message: "PR preview 1",
+      summary: null,
+      actor: null,
+      startedAt: "2026-11-29T14:00:00Z",
+      endedAt: "2026-11-29T14:00:05Z",
+    },
+    {
+      id: "aaaa1111-2222-3333-4444-555555555552",
+      version: null,
+      kind: "preview",
+      status: "failed",
+      message: "PR preview 2",
+      summary: null,
+      actor: null,
+      startedAt: "2026-11-29T14:00:00Z",
+      endedAt: "2026-11-29T14:00:05Z",
+    },
+  ],
+};
+
+const SAMPLE_EVENTS: RunEvent[] = [
+  {
+    sequence: 1,
+    kind: "resourcePre",
+    severity: null,
+    payload: {
+      timestamp: 1000,
+      resourcePreEvent: {
+        metadata: {
+          op: "same",
+          urn: STACK_URN,
+          type: "pulumi:pulumi:Stack",
+        },
+      },
+    },
+  },
+  {
+    sequence: 2,
+    kind: "resourcePre",
+    severity: null,
+    payload: {
+      timestamp: 1001,
+      resourcePreEvent: {
+        metadata: {
+          op: "update",
+          urn: POLICY_URN,
+          type: "aws:s3/bucketPolicy:BucketPolicy",
+          new: { parent: STACK_URN },
+        },
+      },
+    },
+  },
+  {
+    sequence: 3,
+    kind: "diagnostic",
+    severity: "warning",
+    payload: {
+      diagnosticEvent: {
+        urn: POLICY_URN,
+        message: "policy statement broadened\n",
+      },
+    },
+  },
+  {
+    sequence: 4,
+    kind: "resOutputs",
+    severity: null,
+    payload: {
+      timestamp: 1005,
+      resOutputsEvent: {
+        metadata: {
+          op: "update",
+          urn: POLICY_URN,
+          type: "aws:s3/bucketPolicy:BucketPolicy",
+          new: { parent: STACK_URN },
+        },
+      },
+    },
+  },
+  {
+    sequence: 5,
+    kind: "resourcePre",
+    severity: null,
+    payload: {
+      timestamp: 1006,
+      resourcePreEvent: {
+        metadata: {
+          op: "replace",
+          urn: WORKER_URN,
+          type: "aws:lambda/function:Function",
+          new: { parent: STACK_URN },
+        },
+      },
+    },
+  },
+  {
+    sequence: 6,
+    kind: "diagnostic",
+    severity: "error",
+    payload: {
+      diagnosticEvent: {
+        urn: WORKER_URN,
+        message: "worker bundle exceeded size limit",
+      },
+    },
+  },
+  {
+    sequence: 7,
+    kind: "resOpFailed",
+    severity: null,
+    payload: {
+      timestamp: 1009,
+      resOpFailedEvent: {
+        metadata: {
+          op: "replace",
+          urn: WORKER_URN,
+          type: "aws:lambda/function:Function",
+          new: { parent: STACK_URN },
+        },
+      },
+    },
+  },
+  {
+    sequence: 8,
+    kind: "diagnostic",
+    severity: "warning",
+    payload: {
+      diagnosticEvent: {
+        urn: "",
+        message: "stack-level deprecation warning",
+      },
+    },
+  },
+  {
+    sequence: 9,
+    kind: "diagnostic",
+    severity: "debug",
+    payload: {
+      diagnosticEvent: {
+        urn: "",
+        message: "hidden debug noise",
+      },
+    },
+  },
+  {
+    sequence: 10,
+    kind: "summary",
+    severity: null,
+    payload: {
+      summaryEvent: {
+        durationSeconds: 72,
+        resourceChanges: { create: 1, update: 1, replace: 1, same: 1 },
+      },
+    },
+  },
+];
+
+function assertEveryControlNamed() {
+  const entries = agent
+    .snapshot()
+    .filter(
+      (entry) =>
+        !entry.offPage && entry.component !== "more" && entry.component !== "closed",
+    );
+  for (const entry of entries) {
+    expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
+  }
+  return entries;
+}
+
+async function agentAct(steps: Parameters<typeof agent.act>[0]["steps"]) {
+  return agent.act({ steps });
+}
+
+async function renderRun({
+  run = makeRun(),
+  history = SAMPLE_HISTORY,
+  eventFeed = { events: SAMPLE_EVENTS, phase: "ready", error: null },
+  initialTab,
+  onSelectRun = mock(() => {}),
+  runRefreshError = null,
+  onRetryRun = mock(() => {}),
+  onRetryEvents = mock(() => {}),
+  now = Date.parse("2026-11-30T15:02:00Z"),
+}: {
+  run?: RunDetail;
+  history?: UpdateHistoryPage | null;
+  eventFeed?: RunEventFeedState;
+  initialTab?: RunTab;
+  onSelectRun?: (row: UpdateHistoryRow) => void;
+  runRefreshError?: unknown;
+  onRetryRun?: () => void;
+  onRetryEvents?: () => void;
+  now?: number;
+} = {}) {
+  function Harness() {
+    const [tab, setTab] = useState<RunTab>(initialTab ?? defaultRunTab(run.status));
+    return (
+      <RunDetailView
+        org="acme"
+        project="platform"
+        stack="prod"
+        run={run}
+        history={history ?? undefined}
+        eventFeed={eventFeed}
+        tab={tab}
+        onTabChange={setTab}
+        onSelectRun={onSelectRun}
+        runRefreshError={runRefreshError}
+        onRetryRun={onRetryRun}
+        onRetryEvents={onRetryEvents}
+        now={now}
+      />
+    );
+  }
+
+  const { Provider } = createTestRouter(() => <Harness />, "/console/acme/platform/prod/updates/42");
+  render(<Provider />);
+  await screen.findByRole("heading", {
+    level: 1,
+    name: run.message?.trim() || (run.version === null ? "Preview" : /v\d+/),
+  });
+  return { onSelectRun, onRetryRun, onRetryEvents };
+}
+
+describe("Run detail workspace", () => {
+  test("names every control and supports agent discovery and actions across Changes, Log, and Configuration", async () => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          copied = text;
+          return Promise.resolve();
+        },
+      },
+    });
+
+    const { onSelectRun, onRetryRun, onRetryEvents } = await renderRun({
+      runRefreshError: new Error("temporary 503"),
+      eventFeed: { events: SAMPLE_EVENTS, phase: "error", error: new Error("stream dropped") },
+    });
+
+    const initialLabels = assertEveryControlNamed().map((entry) => entry.label);
+    for (const label of [
+      "Run navigation",
+      "Recent runs",
+      "Run sections",
+      "Retry loading run",
+      "Filter changes",
+      "Filter by operation",
+      "Collapse all changes",
+      "Show internal properties",
+      "Show unchanged resources",
+    ]) {
+      expect(initialLabels, `${label} missing from Changes snapshot`).toContain(label);
+    }
+
+    // Inline diffs render immediately: replacement cause, JSON document diff, plain create value, diagnostics
+    expect(screen.getByText("forces replacement")).toBeTruthy();
+    expect(screen.getByText("JSON document")).toBeTruthy();
+    expect(screen.getByText("… 1 unchanged key")).toBeTruthy();
+    expect(screen.getAllByText('"assets-prod-9f2a"').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("worker bundle exceeded size limit")).toBeTruthy();
+
+    // Retry loading run banner works
+    const retryRun = await agentAct([{ ref: "Retry loading run", action: "press" }]);
+    expect(retryRun.ok, retryRun.error?.message).toBe(true);
+    expect(onRetryRun).toHaveBeenCalledTimes(1);
+
+    // Recent runs menu shows distinct preview prefixes, All activity, and routes cleanly
+    const openRecent = await agentAct([{ ref: "Recent runs", action: "press" }]);
+    expect(openRecent.ok, openRecent.error?.message).toBe(true);
+    assertEveryControlNamed();
+    expect(screen.getByRole("menuitem", { name: "Open Refresh (v41)" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "All activity" })).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "Open preview (aaaa1111-2222-3333-4444-555555555551)" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "Open preview (aaaa1111-2222-3333-4444-555555555552)" }),
+    ).toBeTruthy();
+
+    const pickRefresh = await agentAct([
+      { ref: "Recent runs", action: "press", args: ["Open Refresh (v41)"] },
+    ]);
+    expect(pickRefresh.ok, pickRefresh.error?.message).toBe(true);
+    expect(onSelectRun).toHaveBeenCalledWith(SAMPLE_HISTORY.updates[1]);
+
+    // Filter resources and toggle internal properties inline
+    const searchPolicy = await agentAct([
+      { ref: "Filter changes", action: "setValue", args: ["policy"] },
+    ]);
+    expect(searchPolicy.ok, searchPolicy.error?.message).toBe(true);
+    expect(screen.getByText("JSON document")).toBeTruthy();
+    expect(screen.queryByText("forces replacement")).toBeNull();
+
+    const toggleInternal = await agentAct([
+      { ref: "Show internal properties", action: "toggle" },
+    ]);
+    expect(toggleInternal.ok, toggleInternal.error?.message).toBe(true);
+    expect(screen.getByText("__defaults")).toBeTruthy();
+
+    const clearQuery = await agentAct([{ ref: "Clear change filters", action: "press" }]);
+    expect(clearQuery.ok, clearQuery.error?.message).toBe(true);
+    expect(screen.getByText("forces replacement")).toBeTruthy();
+
+    // Unchanged card expands to show unchanged and refreshed resources
+    const expandUnchanged = await agentAct([
+      { ref: "Show unchanged resources", action: "press" },
+    ]);
+    expect(expandUnchanged.ok, expandUnchanged.error?.message).toBe(true);
+    expect(screen.getByText("core-vpc")).toBeTruthy();
+    expect(screen.getByText("primary-db")).toBeTruthy();
+    expect(screen.getByText("refreshed")).toBeTruthy();
+
+    // Switch to Log tab and exercise output mode, trace disclosure, jump to bottom, reconnect
+    const toLog = await agentAct([{ ref: "Run sections", action: "select", args: ["Log"] }]);
+    expect(toLog.ok, toLog.error?.message).toBe(true);
+    const logLabels = assertEveryControlNamed().map((entry) => entry.label);
+    for (const label of [
+      "Output mode",
+      "Jump to bottom",
+      "Reconnect event stream",
+      "Details for trace E0002",
+      "Details for trace E0005",
+    ]) {
+      expect(logLabels, `${label} missing from Log snapshot`).toContain(label);
+    }
+
+    // Failed worker trace is auto-expanded; warning policy trace starts collapsed; stack diagnostic appears once in Log
+    const logRegion = within(screen.getByRole("region", { name: "Run log output" }));
+    expect(logRegion.getByText("worker bundle exceeded size limit")).toBeTruthy();
+    expect(logRegion.getByText("stack-level deprecation warning")).toBeTruthy();
+    expect(logRegion.queryByText("hidden debug noise")).toBeNull();
+    expect(logRegion.getAllByText("worker bundle exceeded size limit")).toHaveLength(1);
+    const logText = screen.getByRole("region", { name: "Run log output" }).textContent ?? "";
+    expect(logText).toContain("[secret]");
+    expect(logText).not.toContain("never-leak-output-cipher");
+
+    const reconnect = await agentAct([{ ref: "Reconnect event stream", action: "press" }]);
+    expect(reconnect.ok, reconnect.error?.message).toBe(true);
+    expect(onRetryEvents).toHaveBeenCalledTimes(1);
+
+    const diagOnly = await agentAct([
+      { ref: "Output mode", action: "setValue", args: ["Diagnostics only"] },
+    ]);
+    expect(diagOnly.ok, diagOnly.error?.message).toBe(true);
+    expect(logRegion.getByText("policy statement broadened")).toBeTruthy();
+    expect(logRegion.getByText("worker bundle exceeded size limit")).toBeTruthy();
+
+    // Switch to Configuration tab and verify search, metadata disclosure, and secret redaction
+    const toConfig = await agentAct([
+      { ref: "Run sections", action: "select", args: ["Configuration"] },
+    ]);
+    expect(toConfig.ok, toConfig.error?.message).toBe(true);
+    const configLabels = assertEveryControlNamed().map((entry) => entry.label);
+    for (const label of [
+      "Find setting key",
+      "Reveal additional metadata",
+      "Copy recorded outputs",
+    ]) {
+      expect(configLabels, `${label} missing from Configuration snapshot`).toContain(label);
+    }
+
+    expect(document.body.textContent).not.toContain("do-not-render-config-secret");
+    expect(document.body.textContent).not.toContain("v1:nested-config-cipher");
+    expect(document.body.textContent).not.toContain("never-leak-output-cipher");
+
+    const filterConfig = await agentAct([
+      { ref: "Find setting key", action: "setValue", args: ["aws:region"] },
+    ]);
+    expect(filterConfig.ok, filterConfig.error?.message).toBe(true);
+    expect(screen.getByText("us-east-1")).toBeTruthy();
+    expect(screen.queryByText("db:password")).toBeNull();
+
+    const revealMeta = await agentAct([
+      { ref: "Reveal additional metadata", action: "press" },
+    ]);
+    expect(revealMeta.ok, revealMeta.error?.message).toBe(true);
+    expect(screen.getByText(/top-level-value/)).toBeTruthy();
+    expect(screen.getByText(/env-level-value/)).toBeTruthy();
+
+    const copyOutputs = await agentAct([{ ref: "Copy recorded outputs", action: "press" }]);
+    expect(copyOutputs.ok, copyOutputs.error?.message).toBe(true);
+    expect(copied).toContain('"bucketName": "assets-prod-9f2a"');
+    expect(copied).toContain('"emptyOutput": null');
+    expect(copied).toContain('"apiToken": "[secret]"');
+    expect(copied).not.toContain("never-leak-output-cipher");
+  });
+
+  test("hides nested __defaults until enabled, omits forces replacement on refresh updates, and formats text-to-JSON swaps", async () => {
+    const user = userEvent.setup();
+    const driftRefresh = makeRun({
+      kind: "refresh",
+      changes: {
+        changed: [
+          {
+            sequence: 1,
+            urn: "urn:pulumi:prod::app::docker:index/volume:Volume::config-volume",
+            type: "docker:index/volume:Volume",
+            name: "config-volume",
+            op: "update",
+            properties: [
+              {
+                path: "labels[0].value",
+                kind: "update-replace",
+                internal: false,
+                secret: false,
+                oldPresent: true,
+                oldValue: "prod",
+                newPresent: true,
+                newValue: "staging",
+              },
+              {
+                path: "labels[1]",
+                kind: "update-replace",
+                internal: false,
+                secret: false,
+                oldPresent: true,
+                oldValue: { label: "policy", value: '{"Effect":"Allow"}' },
+                newPresent: true,
+                newValue: { label: "hotfix", value: "manual-override", __defaults: [] },
+              },
+              {
+                path: "labels[2].value",
+                kind: "update-replace",
+                internal: false,
+                secret: false,
+                oldPresent: true,
+                oldValue: "core",
+                newPresent: true,
+                newValue: '{"Version":"2012-10-17"}',
+              },
+            ],
+          },
+        ],
+        unchanged: [],
+        activity: [],
+        outputs: [],
+      },
+    });
+
+    await renderRun({ run: driftRefresh, initialTab: "changes" });
+
+    // Refresh updates must never display "forces replacement" even when property kinds end with -replace
+    expect(screen.queryByText("forces replacement")).toBeNull();
+    // Nested __defaults is stripped until "Show internal properties" is checked
+    expect(screen.queryByText(/__defaults/)).toBeNull();
+    // String -> JSON swap renders pretty-printed JSON with hint
+    expect(screen.getByText("text → JSON")).toBeTruthy();
+    expect(screen.getByText(/"Version": "2012-10-17"/)).toBeTruthy();
+
+    const internalCheckbox = screen.getByRole("checkbox", { name: "Show internal properties" });
+    internalCheckbox.focus();
+    await user.keyboard(" ");
+    expect(internalCheckbox.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/__defaults/)).toBeTruthy();
+    assertEveryControlNamed();
+  });
+
+  test("handles attribution fallbacks, missing history, and terminal runs without endedAt", async () => {
+    const runWithGit = makeRun({
+      id: "unlisted-run",
+      endedAt: null,
+      status: "failed",
+      runtime: null,
+      pulumiVersion: null,
+      metadata: {
+        environment: {
+          "git.author": "Margaret Hamilton",
+          "pulumi.version": "3.240.0",
+          "runtime.name": "python",
+        },
+      },
+    });
+
+    await renderRun({ run: runWithGit, history: null, initialTab: "log" });
+    expect(screen.getByText("Git author · Margaret Hamilton")).toBeTruthy();
+    expect(screen.getByText("3.240.0")).toBeTruthy();
+    expect(screen.getByText("python")).toBeTruthy();
+    expect(screen.getByText("—")).toBeTruthy();
+
+    cleanup();
+    const runWithExec = makeRun({
+      id: "exec-run",
+      metadata: { environment: { "exec.agent": "github-actions" } },
+    });
+    await renderRun({ run: runWithExec, history: null });
+    expect(screen.getByText("Execution · github-actions")).toBeTruthy();
+
+    cleanup();
+    const runNoActor = makeRun({ id: "bare-run", metadata: {} });
+    await renderRun({ run: runNoActor, history: null });
+    expect(screen.getByText("Actor not recorded")).toBeTruthy();
+
+    expect(defaultRunTab("in-progress")).toBe("log");
+    expect(defaultRunTab("failed")).toBe("log");
+    expect(defaultRunTab("cancelled")).toBe("log");
+    expect(defaultRunTab("succeeded")).toBe("changes");
+  });
+
+  test("shows No drift detected for clean refresh, truncated warning, output-only runs, and pagination at scale", async () => {
+    // Clean refresh
+    const cleanRefresh = makeRun({
+      kind: "refresh",
+      status: "succeeded",
+      summary: { resourceChanges: { same: 3 } },
+      changes: {
+        changed: [],
+        unchanged: [
+          { sequence: 1, urn: UNCHANGED_URN, type: "aws:ec2/vpc:Vpc", name: "core-vpc", op: "same", properties: [] },
+        ],
+        activity: [],
+        outputs: [],
+      },
+    });
+    await renderRun({ run: cleanRefresh, initialTab: "changes" });
+    expect(screen.getByText("No drift detected")).toBeTruthy();
+
+    // Truncated refresh must NOT claim no drift
+    cleanup();
+    await renderRun({
+      run: { ...cleanRefresh, changesTruncated: true },
+      initialTab: "changes",
+    });
+    expect(screen.getByText("Change list truncated")).toBeTruthy();
+    expect(screen.getByText("No state changes recorded")).toBeTruthy();
+    expect(screen.queryByText("No drift detected")).toBeNull();
+
+    // Output-only run still renders the outputs block
+    cleanup();
+    const outputOnly = makeRun({
+      changes: {
+        changed: [],
+        unchanged: [],
+        activity: [],
+        outputs: [
+          {
+            key: "nullableOut",
+            kind: "update",
+            oldPresent: false,
+            oldValue: null,
+            newPresent: true,
+            newValue: null,
+          },
+        ],
+      },
+    });
+    await renderRun({ run: outputOnly, initialTab: "changes" });
+    expect(screen.getByRole("region", { name: "Stack outputs" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Outputs:" })).toBeTruthy();
+    expect(screen.getByText("added")).toBeTruthy();
+    expect(screen.getByText("null")).toBeTruthy();
+
+    // >25 changed resources paginate at 25, small diffs start open, and >50 unchanged paginate at 50
+    cleanup();
+    const manyChanges = Array.from({ length: 30 }, (_, i) => ({
+      sequence: i + 1,
+      urn: `urn:pulumi:prod::app::aws:s3/bucket:Bucket::bucket-${i + 1}`,
+      type: "aws:s3/bucket:Bucket",
+      name: `bucket-${i + 1}`,
+      op: "create",
+      properties: [
+        {
+          path: "bucket",
+          kind: "add",
+          internal: false,
+          secret: false,
+          oldPresent: false,
+          oldValue: null,
+          newPresent: true,
+          newValue: `b-${i + 1}`,
+        },
+      ],
+    }));
+    const manyUnchanged = Array.from({ length: 55 }, (_, i) => ({
+      sequence: 100 + i,
+      urn: `urn:pulumi:prod::app::aws:ec2/vpc:Vpc::vpc-${String(i + 1).padStart(2, "0")}`,
+      type: "aws:ec2/vpc:Vpc",
+      name: `vpc-${String(i + 1).padStart(2, "0")}`,
+      op: "same",
+      properties: [],
+    }));
+    await renderRun({
+      run: makeRun({
+        changes: { changed: manyChanges, unchanged: manyUnchanged, activity: [], outputs: [] },
+      }),
+      initialTab: "changes",
+    });
+    const firstCreateTrigger = screen.getByRole("button", {
+      name: "Toggle bucket-1 (aws:s3/bucket:Bucket) changes",
+    });
+    expect(firstCreateTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen.queryByRole("button", { name: "Toggle bucket-30 (aws:s3/bucket:Bucket) changes" }),
+    ).toBeNull();
+    expect(screen.getByText("Showing 1–25 of 30 changed resources")).toBeTruthy();
+
+    const expandUnchanged = await agentAct([
+      { ref: "Show unchanged resources", action: "press" },
+    ]);
+    expect(expandUnchanged.ok, expandUnchanged.error?.message).toBe(true);
+    expect(screen.getByText("Showing 1–50 of 55 resources")).toBeTruthy();
+  });
+
+  test("clamps large diff blocks over 40 lines and expands them on demand", async () => {
+    const largePolicy = JSON.stringify({
+      Version: "2012-10-17",
+      Statement: Array.from({ length: 10 }, (_, index) => ({
+        Sid: `Stmt${index + 1}`,
+        Effect: "Allow",
+        Action: [`s3:GetObject`, `s3:ListBucket`],
+        Resource: `arn:aws:s3:::bucket-${index + 1}/*`,
+      })),
+    });
+
+    const run = makeRun({
+      changes: {
+        changed: [
+          {
+            sequence: 1,
+            urn: POLICY_URN,
+            type: "aws:s3/bucketPolicy:BucketPolicy",
+            name: "assets",
+            op: "update",
+            properties: [
+              {
+                path: "policy",
+                kind: "update",
+                internal: false,
+                secret: false,
+                oldPresent: true,
+                oldValue: "none",
+                newPresent: true,
+                newValue: largePolicy,
+              },
+            ],
+          },
+        ],
+        unchanged: [],
+        activity: [],
+        outputs: [],
+      },
+    });
+
+    await renderRun({ run, initialTab: "changes" });
+
+    assertEveryControlNamed();
+    // A diff longer than the small-diff limit starts collapsed
+    const toggleLabel = "Toggle assets (aws:s3/bucketPolicy:BucketPolicy) changes";
+    const toggle = screen.getByRole("button", { name: toggleLabel });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const openResource = await agentAct([{ ref: toggleLabel, action: "press" }]);
+    expect(openResource.ok, openResource.error?.message).toBe(true);
+    expect(screen.getByText("text → JSON")).toBeTruthy();
+    expect(screen.queryByText(/"Stmt10"/)).toBeNull();
+    const showAllBtn = screen.getByRole("button", { name: /Show all \d+ lines/ });
+    const expandLines = await agentAct([{ ref: showAllBtn.textContent, action: "press" }]);
+    expect(expandLines.ok, expandLines.error?.message).toBe(true);
+    expect(screen.getByText(/"Stmt10"/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show fewer lines" })).toBeTruthy();
+    assertEveryControlNamed();
+  });
+
+  test("omits zero unchanged counts on create-only runs and activity-only unchanged cards", async () => {
+    const createOnly = makeRun({
+      summary: { resourceChanges: { create: 6 } },
+      changes: {
+        changed: [
+          {
+            sequence: 1,
+            urn: BUCKET_URN,
+            type: "aws:s3/bucket:Bucket",
+            name: "assets",
+            op: "create",
+            properties: [],
+          },
+        ],
+        unchanged: [],
+        activity: [
+          {
+            sequence: 2,
+            urn: REFRESH_URN,
+            type: "aws:rds/instance:Instance",
+            name: "primary-db",
+            op: "refresh",
+            properties: [],
+          },
+        ],
+        outputs: [],
+      },
+    });
+    await renderRun({ run: createOnly, initialTab: "changes" });
+    expect(screen.queryByText("unchanged")).toBeNull();
+    expect(screen.getByText("1 refreshed without changes")).toBeTruthy();
+    expect(screen.queryByText(/0 unchanged/)).toBeNull();
+
+    cleanup();
+    const emptyRun = makeRun({
+      summary: { resourceChanges: {} },
+      changes: { changed: [], unchanged: [], activity: [], outputs: [] },
+    });
+    await renderRun({ run: emptyRun, initialTab: "changes" });
+    expect(screen.getByText("unchanged")).toBeTruthy();
+  });
+
+  test("pauses follow on upward scroll and resumes on Jump to bottom in live Log", async () => {
+    const liveRun = makeRun({ status: "in-progress", endedAt: null });
+    await renderRun({
+      run: liveRun,
+      eventFeed: { events: SAMPLE_EVENTS, phase: "streaming", error: null },
+      initialTab: "log",
+    });
+
+    expect(screen.getByText("Receiving run events")).toBeTruthy();
+    expect(screen.getByText("Following live output")).toBeTruthy();
+
+    const viewport = screen.getByRole("region", { name: "Run log output" });
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 300 });
+    viewport.scrollTop = 100;
+    fireEvent.scroll(viewport);
+
+    expect(screen.getByText("Follow paused")).toBeTruthy();
+
+    const jump = await agentAct([{ ref: "Jump to bottom", action: "press" }]);
+    expect(jump.ok, jump.error?.message).toBe(true);
+    expect(viewport.scrollTop).toBe(1000);
+    expect(screen.getByText("Following live output")).toBeTruthy();
+  });
+
+  test("useRunEvents drains multiple pages, preserves buffer on error, retries from cursor, and serializes final drain", async () => {
+    const calls: { after: number; aborted?: boolean }[] = [];
+    let failSecondPage = true;
+    let resolveInFlight: ((val: { events: RunEvent[]; nextAfter: number | null }) => void) | null = null;
+    let blockInFlight = false;
+
+    const fetchEvents: RunEventsFetcher = (_org, _project, _stack, _id, after, signal) => {
+      const record: { after: number; aborted?: boolean } = { after };
+      calls.push(record);
+      signal?.addEventListener("abort", () => {
+        record.aborted = true;
+      });
+
+      if (after === -1) {
+        return Promise.resolve({
+          events: [{ sequence: 1, kind: "prelude", severity: null, payload: {} }],
+          nextAfter: 1,
+        });
+      }
+      if (after === 1 && failSecondPage) {
+        failSecondPage = false;
+        return Promise.reject(new Error("transient network error"));
+      }
+      if (after === 1) {
+        return Promise.resolve({
+          events: [{ sequence: 2, kind: "stdout", severity: null, payload: { stdoutEvent: { message: "ok" } } }],
+          nextAfter: null,
+        });
+      }
+      if (after === 2 && blockInFlight) {
+        blockInFlight = false;
+        return new Promise((resolve) => {
+          resolveInFlight = resolve;
+        });
+      }
+      return Promise.resolve({
+        events: [{ sequence: 3, kind: "summary", severity: null, payload: { summaryEvent: {} } }],
+        nextAfter: null,
+      });
+    };
+
+    let latestState: ReturnType<typeof useRunEvents> | null = null;
+    function HookHarness({ status }: { status: string }) {
+      const state = useRunEvents({
+        org: "acme",
+        project: "platform",
+        stack: "prod",
+        runId: "run-live",
+        status,
+        fetchEvents,
+        pollIntervalMs: 60_000,
+      });
+      latestState = state;
+      return <div data-testid="count">{state.events.length}</div>;
+    }
+
+    const { rerender, unmount } = render(<HookHarness status="in-progress" />);
+
+    await waitFor(() => expect(latestState?.phase).toBe("error"));
+    // Page 1 stayed buffered despite page 2 failure
+    expect(latestState!.events.map((e) => e.sequence)).toEqual([1]);
+
+    // Retry resumes from cursor 1 (not -1)
+    act(() => {
+      latestState!.retry();
+    });
+    await waitFor(() => expect(latestState?.phase).toBe("streaming"));
+    expect(latestState!.events.map((e) => e.sequence)).toEqual([1, 2]);
+    expect(calls.map((c) => c.after)).toEqual([-1, 1, 1]);
+
+    // Start an in-flight drain, then transition to succeeded before it completes -> serialized final drain
+    blockInFlight = true;
+    act(() => {
+      latestState!.retry();
+    });
+    await waitFor(() => expect(resolveInFlight).not.toBeNull());
+
+    rerender(<HookHarness status="succeeded" />);
+    // Still only one request for after=2 in flight; final drain waits until it settles
+    expect(calls.filter((c) => c.after === 2)).toHaveLength(1);
+
+    act(() => {
+      resolveInFlight!({
+        events: [],
+        nextAfter: null,
+      });
+    });
+
+    await waitFor(() => expect(latestState?.phase).toBe("ready"));
+    expect(latestState!.events.map((e) => e.sequence)).toEqual([1, 2, 3]);
+
+    // Unmount aborts an in-flight request cleanly
+    unmount();
+    let aborted = false;
+    const hangingFetch: RunEventsFetcher = (_o, _p, _s, _id, _after, signal) =>
+      new Promise(() => {
+        signal?.addEventListener("abort", () => {
+          aborted = true;
+        });
+      });
+    function AbortHarness() {
+      useRunEvents({
+        org: "acme",
+        project: "platform",
+        stack: "prod",
+        runId: "run-abort",
+        status: "in-progress",
+        fetchEvents: hangingFetch,
+        pollIntervalMs: 60_000,
+      });
+      return null;
+    }
+    const mounted = render(<AbortHarness />);
+    mounted.unmount();
+    expect(aborted).toBe(true);
+  });
+});

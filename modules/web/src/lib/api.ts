@@ -653,8 +653,10 @@ export const api = {
       request<StackDetail>(
         `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}`,
       ),
-    exportUrl: (org: string, project: string, stack: string) =>
-      `${BASE}/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}/export`,
+    exportState: (org: string, project: string, stack: string) =>
+      request<{ version: number; deployment: Record<string, unknown> }>(
+        `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}/export`,
+      ),
     updates: (
       org: string,
       project: string,
