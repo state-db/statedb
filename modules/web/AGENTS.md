@@ -30,7 +30,7 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | Disclosure | `Collapsible` |
 | Hierarchy | `Tree` |
 | Paging | `SdkPagination` |
-| Table | `SdkDataTable`; a column with `sortValue` gets a sort button |
+| Table | `SdkDataTable`; a column with `sortValue` gets a sort button, and two tables on one page set `sortScope` |
 | One-time secret | `OneTimeTokenDialog` |
 | Notification | `toast` from `@ui-sdk/react/toast`; `SdkToaster` renders them from `main.tsx` |
 | Loading | `SdkSkeleton` |
@@ -50,10 +50,10 @@ with the `sdk*Class` styles. Interactive wrappers take a required `label`.
 - Import each component from its own entry, such as `@ui-sdk/react/select`.
   Never import the package root or `@ui-sdk/core/internal/*`.
 - Change a part's element with `render`, not an `as` prop.
-- `eslint.config.js` bans the legacy primitives (`src/components/ui`,
-  `@radix-ui/*`, `sonner`, `react-hook-form`, `class-variance-authority`), raw
+- `eslint.config.js` bans `src/components/ui`, `@radix-ui/*`, `sonner`,
+  `react-hook-form`, `@tanstack/react-table`, `class-variance-authority`, raw
   `button`/`input`/`select`/`textarea` elements, and hand-written widget roles.
-  `legacyFiles` lists the files not yet ported; never add to it.
+  Do not add shadcn components or the shadcn CLI.
 
 ## Names
 
@@ -108,7 +108,8 @@ afterEach(() => {
 });
 ```
 
-Cover: every snapshot entry is named; one `act` step per control; each
+Render `<SdkToaster />` beside the screen to assert toast text. Cover: every
+snapshot entry is named; one `act` step per control; each
 `data-agent-confirm` refused, then allowed; keyboard on switches, checkboxes,
 and dialogs, with focus returning to the trigger; required fields submitted
 empty; secrets and hidden values absent from `agent.snapshot()`.

@@ -58,7 +58,7 @@
   --gold-lit: #f2b457;
 }
 
-/* ─── shadcn/ui CSS variables — light (the shallows) ──────────────────────── */
+/* ─── Semantic color tokens — light (the shallows) ───────────────────────── */
 :root {
   --background: var(--foam);
   --foreground: var(--ink);
@@ -102,7 +102,7 @@
   --sidebar-ring: var(--lagoon);
 }
 
-/* ─── shadcn/ui CSS variables — dark (the deep) ───────────────────────────── */
+/* ─── Semantic color tokens — dark (the deep) ────────────────────────────── */
 .dark {
   --background: var(--deep);
   --foreground: #e6eff8;
@@ -218,8 +218,7 @@ html, body, #root {
 
 /* Small inline scroll containers (raw-JSON preview blocks, etc.) get a
    themed hairline scrollbar instead of the platform's full-width default —
-   the default reads as a UI glitch at this size. Radix's ScrollArea covers
-   the sheet body itself; this covers the raw <pre> blocks nested inside it. */
+   the default reads as a UI glitch at this size. */
 .scroll-thin {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;

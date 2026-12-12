@@ -9,6 +9,8 @@ The React application lives in [modules/web](../modules/web/). TanStack Router
 owns navigation, TanStack Query owns server queries, and shared components live
 under `src/components`. The application calls the session-authenticated console
 API under `/api`.
+Components come from `@ui-sdk/react`; [modules/web/AGENTS.md](../modules/web/AGENTS.md)
+lists which one to use for each purpose.
 
 ## URL space
 
