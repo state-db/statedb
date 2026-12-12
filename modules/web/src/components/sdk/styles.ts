@@ -124,7 +124,7 @@ export const sdkCheckboxClass = cn(
 
 export const sdkCardClass = "rounded-xl border border-border bg-card text-card-foreground shadow-xs";
 
-export const sdkTableFrameClass = "relative overflow-x-auto rounded-xl border border-border bg-card";
+export const sdkTableFrameClass = "scroll-thin relative overflow-x-auto rounded-xl border border-border bg-card";
 
 export const sdkTableClass = "w-full border-collapse text-sm";
 

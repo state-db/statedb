@@ -12,7 +12,6 @@ const widgetRoles =
 // Files that still use the legacy primitives. A port removes its files from this list.
 const legacyFiles = [
   "src/components/ui/**",
-  "src/components/console/CopyableId.tsx",
   "src/components/console/DataTable.tsx",
   "src/components/console/ErrorAlert.tsx",
   "src/components/console/Timestamp.tsx",
@@ -20,7 +19,6 @@ const legacyFiles = [
   "src/routes/admin-operations.tsx",
   "src/routes/admin-providers.tsx",
   "src/routes/admin-service-tokens.tsx",
-  "src/routes/admin-users.tsx",
   "src/routes/integrations.tsx",
 ];
 
