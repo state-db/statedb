@@ -28,7 +28,7 @@ import { canManageOrganizationMembers } from "@/routes/org-members";
 export function OrgStacksPage({ org }: { org: string }) {
   const { user, setSelectedOrg } = useShell();
 
-  useEffect(() => setSelectedOrg(org), [org]);
+  useEffect(() => setSelectedOrg(org), [org, setSelectedOrg]);
 
   return (
     <WorkspaceExplorer
@@ -61,7 +61,7 @@ export function ProjectStacksPage({
 
   const unauthorized = useUnauthorizedRedirect(query.error);
 
-  const rows = query.data?.items ?? [];
+  const rows = useMemo(() => query.data?.items ?? [], [query.data?.items]);
   const visibleRows = useMemo(
     () => rows.filter((row) => matchesSearch(row, search)).sort(compareWorkspace),
     [rows, search],

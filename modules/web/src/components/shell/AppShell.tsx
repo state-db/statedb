@@ -22,7 +22,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { BrandMark } from "@/components/brand/BrandMark";
 import { SdkSkeleton } from "@/components/sdk/controls";
@@ -73,14 +73,14 @@ export function AppShell() {
   });
 
   const unauthorized = useUnauthorizedRedirect(error);
-  const setSelectedOrg = (org: string | null) => {
+  const setSelectedOrg = useCallback((org: string | null) => {
     setSelectedOrgState(org);
     if (org) {
       localStorage.setItem("state-db-selected-org", org);
     } else {
       localStorage.removeItem("state-db-selected-org");
     }
-  };
+  }, []);
 
   if (isLoading || unauthorized) {
     return (
