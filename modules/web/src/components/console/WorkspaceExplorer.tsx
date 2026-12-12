@@ -33,12 +33,12 @@ import {
   SdkPagination,
   SdkSearchField,
   SdkSegmentedTabs,
+  SdkSkeleton,
   SdkSwitch,
   SdkTimestamp,
   SdkToneBadge,
 } from "@/components/sdk/controls";
 import { focusRing, sdkButtonClass, sdkSegmentedClass } from "@/components/sdk/styles";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
 import {
   api,
@@ -488,7 +488,7 @@ function ExplorerHeader({
             <div key={stat.label}>
               <dt className="text-[11px] font-medium text-muted-foreground">{stat.label}</dt>
               <dd className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
-                {isLoading ? <Skeleton className="h-5 w-10" /> : stat.value.toLocaleString()}
+                {isLoading ? <SdkSkeleton className="h-5 w-10" /> : stat.value.toLocaleString()}
               </dd>
             </div>
           ))}
@@ -602,8 +602,8 @@ function MatchingStacksCard({
       </div>
       {isLoading ? (
         <div className="flex flex-col gap-1.5 p-3">
-          <Skeleton className="h-4 w-52" />
-          <Skeleton className="h-4 w-44" />
+          <SdkSkeleton className="h-4 w-52" />
+          <SdkSkeleton className="h-4 w-44" />
         </div>
       ) : (
         <ul className="divide-y divide-border/60">
@@ -1044,8 +1044,8 @@ function InlineProjectStacks({
   if (query.isLoading) {
     return (
       <div style={depthStyle(depth)} className={cn("flex flex-col gap-1.5 bg-muted/30 py-2 pr-3", indentClass)}>
-        <Skeleton className="h-5 w-48" />
-        <Skeleton className="h-5 w-40" />
+        <SdkSkeleton className="h-5 w-48" />
+        <SdkSkeleton className="h-5 w-40" />
       </div>
     );
   }
@@ -1224,8 +1224,8 @@ function RecentUpdatesRail({
         <div aria-busy="true" aria-label="Loading recent updates" className="divide-y divide-border/60">
           {["a", "b", "c", "d", "e", "f"].map((key) => (
             <div key={key} className="flex flex-col gap-1.5 px-3 py-2.5 sm:px-4">
-              <Skeleton className="h-4 w-44" />
-              <Skeleton className="h-3.5 w-32" />
+              <SdkSkeleton className="h-4 w-44" />
+              <SdkSkeleton className="h-3.5 w-32" />
             </div>
           ))}
         </div>
@@ -1385,10 +1385,10 @@ function ExplorerTreeSkeleton() {
     <div aria-busy="true" aria-label="Loading projects" className="divide-y overflow-hidden rounded-xl border bg-card">
       {["a", "b", "c", "d"].map((key) => (
         <div key={key} className="flex flex-col gap-2 p-3 sm:px-4">
-          <Skeleton className="h-5 w-52 max-w-full" />
+          <SdkSkeleton className="h-5 w-52 max-w-full" />
           <div className="flex flex-col gap-1.5 pl-5">
-            <Skeleton className="h-4 w-64 max-w-full" />
-            <Skeleton className="h-4 w-56 max-w-full" />
+            <SdkSkeleton className="h-4 w-64 max-w-full" />
+            <SdkSkeleton className="h-4 w-56 max-w-full" />
           </div>
         </div>
       ))}

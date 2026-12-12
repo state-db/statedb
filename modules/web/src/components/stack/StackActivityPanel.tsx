@@ -5,11 +5,12 @@ import { Button } from "@ui-sdk/react/button";
 import { Activity, ArrowUpRight, Filter, LoaderCircle, RefreshCw, X } from "lucide-react";
 
 import { EmptyState } from "@/components/console/EmptyState";
-import { StackLoadError } from "@/components/stack/StackLoadError";
 import {
   SdkInfoTooltip,
   SdkOptionSelect,
   SdkPagination,
+  SdkLoadError,
+  SdkSkeleton,
   SdkStatusPill,
   SdkTimestamp,
   SdkToneBadge,
@@ -20,7 +21,6 @@ import {
   formatDuration,
   lastUpdateActorLabel,
 } from "@/components/stack/stack-model";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   api,
   type ActivityActor,
@@ -145,7 +145,7 @@ export function StackActivityView({
     return (
       <div className="flex flex-col gap-2">
         {Array.from({ length: 5 }, (_, index) => (
-          <Skeleton key={index} className="h-11 w-full rounded-lg" />
+          <SdkSkeleton key={index} className="h-11 w-full rounded-lg" />
         ))}
       </div>
     );
@@ -153,7 +153,7 @@ export function StackActivityView({
 
   if (error || !data) {
     return (
-      <StackLoadError
+      <SdkLoadError
         title="Could not load activity"
         error={error}
         onRetry={onRetry}

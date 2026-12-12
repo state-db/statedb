@@ -4,10 +4,10 @@ import { FolderX, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "@/components/console/EmptyState";
-import { ErrorAlert } from "@/components/console/ErrorAlert";
 import { WorkspaceExplorer } from "@/components/console/WorkspaceExplorer";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { SdkLoadError, SdkSearchField } from "@/components/sdk/controls";
+import { sdkButtonClass } from "@/components/sdk/styles";
+import { Button } from "@ui-sdk/react/button";
 import {
   compareWorkspace,
   hasMultipleKinds,
@@ -75,8 +75,8 @@ export function ProjectStacksPage({
         title="No such project"
         description={`The project ${org}/${project} does not exist or you cannot access it.`}
         action={
-          <Button asChild variant="outline">
-            <Link to="/console">Back to all stacks</Link>
+          <Button render={<Link to="/console" />} className={sdkButtonClass("outline")}>
+            Back to all stacks
           </Button>
         }
       />
@@ -84,8 +84,9 @@ export function ProjectStacksPage({
   }
   if (query.error) {
     return (
-      <ErrorAlert
+      <SdkLoadError
         title="Could not load stacks"
+        retryLabel="Retry loading stacks"
         error={query.error}
         onRetry={() => void query.refetch()}
       />
@@ -142,15 +143,14 @@ function ScopedHeader({
           {createdAt && ` · Created ${formatDate(createdAt)}`}
         </p>
       </div>
-      <div className="relative w-full sm:max-w-sm">
-        <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-        <Input
-          value={search}
-          onChange={(event) => onSearchChange(event.target.value)}
-          placeholder="Search stacks..."
-          className="pl-8"
-        />
-      </div>
+      <SdkSearchField
+        label={`Search stacks in ${project}`}
+        clearLabel="Clear stack search"
+        value={search}
+        onValueChange={onSearchChange}
+        placeholder="Search stacks..."
+        className="w-full sm:max-w-sm"
+      />
     </div>
   );
 }

@@ -16,10 +16,7 @@ const legacyFiles = [
   "src/components/console/DataTable.tsx",
   "src/components/console/ErrorAlert.tsx",
   "src/components/console/OneTimeTokenDialog.tsx",
-  "src/components/console/StacksTable.tsx",
   "src/components/console/Timestamp.tsx",
-  "src/components/console/WorkspaceExplorer.tsx",
-  "src/components/stack/StackActivityPanel.tsx",
   "src/main.tsx",
   "src/routes/account-tokens.tsx",
   "src/routes/admin-operations.tsx",
@@ -29,11 +26,7 @@ const legacyFiles = [
   "src/routes/admin-users.tsx",
   "src/routes/integrations.tsx",
   "src/routes/login.tsx",
-  "src/routes/not-found.tsx",
   "src/routes/org-members.tsx",
-  "src/routes/run-detail.tsx",
-  "src/routes/scoped-stacks.tsx",
-  "src/routes/stack-detail.tsx",
 ];
 
 export default tseslint.config(

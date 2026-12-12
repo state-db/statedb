@@ -5,12 +5,12 @@ import { useState } from "react";
 
 import {
   SdkInfoTooltip,
+  SdkSkeleton,
   SdkStatusPill,
   SdkTimestamp,
   SdkToneBadge,
 } from "@/components/sdk/controls";
 import { focusRing } from "@/components/sdk/styles";
-import { Skeleton } from "@/components/ui/skeleton";
 import { type Workspace, type WorkspaceLastUpdate } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -219,10 +219,10 @@ export function StacksTableSkeleton() {
       <ul className="divide-y divide-border/70">
         {["a", "b", "c", "d", "e"].map((key) => (
           <li key={key} className={cn("flex flex-col gap-2 px-3 py-3 sm:px-4", rowGridClass)}>
-            <Skeleton className="h-4 w-36" />
-            <Skeleton className="h-4 w-full max-w-72" />
-            <Skeleton className="h-4 w-12 md:ml-auto" />
-            <Skeleton className="h-4 w-16" />
+            <SdkSkeleton className="h-4 w-36" />
+            <SdkSkeleton className="h-4 w-full max-w-72" />
+            <SdkSkeleton className="h-4 w-12 md:ml-auto" />
+            <SdkSkeleton className="h-4 w-16" />
           </li>
         ))}
       </ul>

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
 
 import { EmptyState } from "@/components/console/EmptyState";
-import { SdkLoadError } from "@/components/sdk/controls";
+import { SdkLoadError, SdkSkeleton } from "@/components/sdk/controls";
 import { sdkButtonClass } from "@/components/sdk/styles";
 import { RunDetailView } from "@/components/run/RunDetailView";
 import {
@@ -16,7 +16,6 @@ import {
   type RunTab,
 } from "@/components/run/run-model";
 import { useRunEvents } from "@/components/run/use-run-events";
-import { Skeleton } from "@/components/ui/skeleton";
 import { api, NotFoundError, type RunDetail, type UpdateHistoryPage, type UpdateHistoryRow } from "@/lib/api";
 
 export { RunDetailView } from "@/components/run/RunDetailView";
@@ -240,16 +239,16 @@ function RunDetailSkeleton() {
     >
       <div className="space-y-4 rounded-t-xl border bg-card p-5">
         <div className="flex items-center justify-between gap-4">
-          <Skeleton className="h-9 w-56" />
-          <Skeleton className="h-8 w-44" />
+          <SdkSkeleton className="h-9 w-56" />
+          <SdkSkeleton className="h-8 w-44" />
         </div>
         <div className="grid grid-cols-2 gap-4 border-t pt-3 sm:grid-cols-3">
-          <Skeleton className="h-9 w-28" />
-          <Skeleton className="h-9 w-40" />
-          <Skeleton className="col-span-2 h-9 w-56 sm:col-span-1" />
+          <SdkSkeleton className="h-9 w-28" />
+          <SdkSkeleton className="h-9 w-40" />
+          <SdkSkeleton className="col-span-2 h-9 w-56 sm:col-span-1" />
         </div>
       </div>
-      <Skeleton className="h-96 w-full rounded-xl" />
+      <SdkSkeleton className="h-96 w-full rounded-xl" />
     </div>
   );
 }

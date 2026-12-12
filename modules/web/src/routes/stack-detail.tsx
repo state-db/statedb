@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { toast } from "@ui-sdk/react/toast";
 
 import { EmptyState } from "@/components/console/EmptyState";
-import { StackLoadError } from "@/components/stack/StackLoadError";
 import { StackActivityPanel } from "@/components/stack/StackActivityPanel";
 import { StackHeader } from "@/components/stack/StackHeader";
 import { StackOutputsPanel } from "@/components/stack/StackOutputsPanel";
@@ -15,7 +14,6 @@ import {
   stackOutputs,
   type StackTab,
 } from "@/components/stack/stack-model";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { api, NotFoundError, type StackDetail, type Workspace } from "@/lib/api";
 
@@ -49,6 +47,7 @@ export {
   type ResourceTreeModel,
   type StackTab,
 } from "@/components/stack/stack-model";
+import { SdkLoadError, SdkSkeleton } from "@/components/sdk/controls";
 
 export interface StackDetailViewProps {
   detail: StackDetail;
@@ -208,7 +207,7 @@ export function StackDetailPage({
   }
   if (!query.data) {
     return (
-      <StackLoadError
+      <SdkLoadError
         title="Could not load stack"
         error={query.error}
         onRetry={() => void query.refetch()}
@@ -247,14 +246,14 @@ function StackDetailSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading stack" className="mx-auto w-full max-w-[92rem] space-y-5">
       <div className="space-y-5 rounded-t-xl border bg-card p-5">
-        <Skeleton className="h-10 w-44" />
+        <SdkSkeleton className="h-10 w-44" />
         <div className="flex gap-6 border-t pt-4">
-          <Skeleton className="h-10 w-24" />
-          <Skeleton className="h-10 w-40" />
-          <Skeleton className="h-10 w-24" />
+          <SdkSkeleton className="h-10 w-24" />
+          <SdkSkeleton className="h-10 w-40" />
+          <SdkSkeleton className="h-10 w-24" />
         </div>
       </div>
-      <Skeleton className="h-96 w-full rounded-xl" />
+      <SdkSkeleton className="h-96 w-full rounded-xl" />
     </div>
   );
 }
