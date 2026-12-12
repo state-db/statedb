@@ -380,6 +380,7 @@ export interface PulumiResource {
   outputs?: Record<string, PulumiValue>;
   created?: string;
   modified?: string;
+  delete?: boolean;
   [key: string]: unknown;
 }
 
