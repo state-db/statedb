@@ -23,6 +23,7 @@ import {
 } from "@ui-sdk/react/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
+import { PasswordInput, PasswordInputControl, PasswordInputToggle } from "@ui-sdk/react/password-input";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
   Pagination,
@@ -62,6 +63,8 @@ import {
   ChevronRight,
   Copy,
   Ellipsis,
+  Eye,
+  EyeOff,
   Search,
   X,
   type LucideIcon,
@@ -567,12 +570,15 @@ export function SdkSwitch({
   checked,
   onCheckedChange,
   disabled,
+  hideLabel,
   className,
 }: {
   label: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
+  // For table cells, where the column header already says what the switch does.
+  hideLabel?: boolean;
   className?: string;
 }) {
   return (
@@ -585,7 +591,9 @@ export function SdkSwitch({
       >
         <SwitchThumb className={sdkSwitchThumbClass} />
       </Switch>
-      <FieldLabel className="cursor-pointer select-none text-xs font-medium text-muted-foreground">
+      <FieldLabel
+        className={hideLabel ? "sr-only" : "cursor-pointer select-none text-xs font-medium text-muted-foreground"}
+      >
         {label}
       </FieldLabel>
     </Field>
@@ -780,6 +788,62 @@ export function SdkTextField({
         autoComplete={autoComplete}
         className={cn(sdkStandaloneInputClass, inputClassName)}
       />
+      {description && <FieldDescription className="text-xs text-muted-foreground">{description}</FieldDescription>}
+      {error && (
+        <FieldError match className="text-xs text-destructive">
+          {error}
+        </FieldError>
+      )}
+    </Field>
+  );
+}
+
+// Secret entry: PasswordInput keeps the value out of agent snapshots.
+export function SdkPasswordField({
+  label,
+  value,
+  onValueChange,
+  description,
+  error,
+  required,
+  placeholder,
+  autoComplete = "new-password",
+}: {
+  label: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  description?: ReactNode;
+  error?: string;
+  required?: boolean;
+  placeholder?: string;
+  autoComplete?: string;
+}) {
+  return (
+    <Field invalid={error ? true : undefined} className="flex flex-col gap-1.5">
+      <FieldLabel className="text-sm font-medium">{label}</FieldLabel>
+      <PasswordInput
+        value={value}
+        onValueChange={onValueChange}
+        autoComplete={autoComplete}
+        className={cn(sdkInputGroupClass, "h-9 text-sm has-[[aria-invalid=true]]:border-destructive")}
+      >
+        <PasswordInputControl
+          aria-required={required || undefined}
+          placeholder={placeholder}
+          className="w-full min-w-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+        />
+        <PasswordInputToggle
+          aria-label={`Show ${label.toLowerCase()}`}
+          className={cn(
+            "inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer",
+            focusRing,
+          )}
+        >
+          {(state) =>
+            state.visible ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />
+          }
+        </PasswordInputToggle>
+      </PasswordInput>
       {description && <FieldDescription className="text-xs text-muted-foreground">{description}</FieldDescription>}
       {error && (
         <FieldError match className="text-xs text-destructive">

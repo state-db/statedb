@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { isHttpUrl, parseScopes, providerWrite } from "@/routes/admin-providers";
+import { isHttpUrl, parseScopes, providerErrors, providerWrite } from "@/routes/admin-providers";
 
 describe("OIDC provider form", () => {
   test("normalizes comma-separated scopes", () => {
@@ -29,5 +29,23 @@ describe("OIDC provider form", () => {
 
     expect(providerWrite(values, false).enabled).toBe(false);
     expect(providerWrite(values, true)).not.toHaveProperty("enabled");
+  });
+
+  test("validates every field and requires a secret only when creating", () => {
+    const empty = { name: "", issuerUrl: "", clientId: "", clientSecret: "", scopes: "" };
+    expect(Object.keys(providerErrors(empty, false)).sort()).toEqual(
+      ["clientId", "clientSecret", "issuerUrl", "name", "scopes"],
+    );
+    expect(providerErrors(empty, true)).not.toHaveProperty("clientSecret");
+
+    const invalid = { name: "Company SSO", issuerUrl: "id.example.com", clientId: "console", clientSecret: "s", scopes: "profile" };
+    expect(providerErrors(invalid, false)).toEqual({
+      name: "Use 1–63 lowercase letters, numbers, or hyphens.",
+      issuerUrl: "Enter an absolute HTTP(S) URL.",
+      scopes: "Scopes must include openid.",
+    });
+
+    const valid = { name: "company-sso", issuerUrl: "https://id.example.com", clientId: "console", clientSecret: "s", scopes: "openid" };
+    expect(providerErrors(valid, false)).toEqual({});
   });
 });

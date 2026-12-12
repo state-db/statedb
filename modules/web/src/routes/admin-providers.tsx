@@ -1,61 +1,38 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ColumnDef } from "@tanstack/react-table";
-import { Check, Copy, Pencil, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
-import { useForm } from "react-hook-form";
-import { toast } from "@ui-sdk/react/toast";
-
-import { DataTable, sortableHeader } from "@/components/console/DataTable";
-import { ErrorAlert } from "@/components/console/ErrorAlert";
 import {
   AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
+  AlertDialogBackdrop,
+  AlertDialogClose,
   AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+} from "@ui-sdk/react/alert-dialog";
+import { toast } from "@ui-sdk/react/toast";
+import { Pencil, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
+
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+  SdkCopyButton,
+  SdkDataTable,
+  SdkFormDialog,
+  SdkInfoTooltip,
+  SdkLoadError,
+  SdkPasswordField,
+  SdkSkeleton,
+  SdkSwitch,
+  SdkTextField,
+  SdkToneBadge,
+  type SdkColumn,
+} from "@/components/sdk/controls";
+import { sdkButtonClass, sdkCardClass, sdkDialogBackdropClass, sdkDialogContentClass } from "@/components/sdk/styles";
 import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
-import {
-  api,
-  type OidcProvider,
-  type OidcProviderWrite,
-  UnauthorizedError,
-} from "@/lib/api";
+import { api, type OidcProvider, type OidcProviderWrite, UnauthorizedError } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const PROVIDERS_KEY = ["admin", "providers"] as const;
 const NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-type ProviderForm = {
+export type ProviderForm = {
   name: string;
   issuerUrl: string;
   clientId: string;
@@ -65,7 +42,7 @@ type ProviderForm = {
 
 export function AdminProvidersPage() {
   const queryClient = useQueryClient();
-  const [editing, setEditing] = useState<OidcProvider | null | undefined>();
+  // The last enabled provider shows as off while its disable is awaiting confirmation.
   const [confirmDisable, setConfirmDisable] = useState<OidcProvider | null>(null);
   const query = useQuery({
     queryKey: PROVIDERS_KEY,
@@ -77,335 +54,289 @@ export function AdminProvidersPage() {
   const toggle = useMutation({
     mutationFn: ({ provider, enabled }: { provider: OidcProvider; enabled: boolean }) =>
       api.admin.providers.update(provider.id, { enabled }),
-    onSuccess: (provider) => {
+    // Show the new state at once; the refetch below restores the server's value if the change fails.
+    onMutate: ({ provider, enabled }) => {
       queryClient.setQueryData<OidcProvider[]>(PROVIDERS_KEY, (providers = []) =>
-        providers.map((item) => item.id === provider.id ? provider : item),
+        providers.map((item) => (item.id === provider.id ? { ...item, enabled } : item)),
       );
+    },
+    onSuccess: (provider) => {
       toast.success(provider.enabled ? `${provider.name} enabled` : `${provider.name} disabled`);
     },
     onError: (error) => toast.error(errorMessage(error)),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY }),
   });
+  const toggleProvider = toggle.mutate;
 
-  const providers = query.data ?? [];
-  const enabledCount = providers.filter((provider) => provider.enabled).length;
-
-  const setEnabled = (provider: OidcProvider, enabled: boolean) => {
-    if (!enabled && provider.enabled && enabledCount === 1) {
-      setConfirmDisable(provider);
-      return;
-    }
-    toggle.mutate({ provider, enabled });
-  };
-
-  const columns = useMemo<ColumnDef<OidcProvider>[]>(() => [
-    {
-      accessorKey: "name",
-      header: sortableHeader("Name"),
-      cell: ({ row }) => (
-        <div className="flex items-center gap-2">
-          <span className="font-medium">{row.original.name}</span>
-          {row.original.envManaged && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="secondary">env-managed</Badge>
-              </TooltipTrigger>
-              <TooltipContent>
-                Environment configuration wins on every boot, so this provider is read-only.
-              </TooltipContent>
-            </Tooltip>
-          )}
-        </div>
-      ),
-    },
-    {
-      accessorKey: "issuerUrl",
-      header: "Issuer URL",
-      cell: ({ row }) => (
-        <span className="block max-w-72 truncate" title={row.original.issuerUrl}>
-          {row.original.issuerUrl}
-        </span>
-      ),
-    },
-    {
-      accessorKey: "clientId",
-      header: "Client ID",
-      cell: ({ row }) => (
-        <code className="block max-w-56 truncate text-xs" title={row.original.clientId}>
-          {row.original.clientId}
-        </code>
-      ),
-    },
-    {
-      id: "callbackUrl",
-      header: "Callback URL",
-      cell: ({ row }) => <CallbackUrl provider={row.original} />,
-    },
-    {
-      accessorKey: "enabled",
-      header: "Enabled",
-      cell: ({ row }) => (
-        <Switch
-          checked={row.original.enabled}
-          disabled={row.original.envManaged || toggle.isPending}
-          aria-label={`${row.original.enabled ? "Disable" : "Enable"} ${row.original.name}`}
-          onCheckedChange={(enabled) => setEnabled(row.original, enabled)}
-        />
-      ),
-    },
-    {
-      id: "edit",
-      cell: ({ row }) => row.original.envManaged ? null : (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={`Edit ${row.original.name}`}
-          onClick={() => setEditing(row.original)}
-        >
-          <Pencil />
-        </Button>
-      ),
-    },
-  ], [enabledCount, toggle.isPending]);
+  const providers = query.data;
+  const columns = useMemo<SdkColumn<OidcProvider>[]>(() => {
+    const enabledCount = (providers ?? []).filter((provider) => provider.enabled).length;
+    return [
+      {
+        id: "name",
+        header: "Name",
+        sortValue: (provider) => provider.name,
+        cell: (provider) => (
+          <div className="flex items-center gap-2">
+            <span className="font-medium">{provider.name}</span>
+            {provider.envManaged && (
+              <SdkInfoTooltip
+                label={`Why ${provider.name} is read-only`}
+                content="Environment configuration wins on every boot, so this provider is read-only."
+              >
+                <SdkToneBadge>env-managed</SdkToneBadge>
+              </SdkInfoTooltip>
+            )}
+          </div>
+        ),
+      },
+      {
+        id: "issuer",
+        header: "Issuer URL",
+        cell: (provider) => (
+          <span className="block max-w-72 truncate" title={provider.issuerUrl}>
+            {provider.issuerUrl}
+          </span>
+        ),
+      },
+      {
+        id: "client",
+        header: "Client ID",
+        cell: (provider) => (
+          <code className="block max-w-56 truncate text-xs" title={provider.clientId}>
+            {provider.clientId}
+          </code>
+        ),
+      },
+      {
+        id: "callback",
+        header: "Callback URL",
+        cell: (provider) => {
+          const value = callbackUrl(provider);
+          return (
+            <div className="flex max-w-80 items-center gap-1">
+              <code className="truncate text-xs" title={value}>
+                {value}
+              </code>
+              <SdkCopyButton
+                value={value}
+                label={`Copy callback URL for ${provider.name}`}
+                toastMessage="Callback URL copied"
+              />
+            </div>
+          );
+        },
+      },
+      {
+        id: "enabled",
+        header: "Enabled",
+        cell: (provider) => (
+          <SdkSwitch
+            label={`Enable ${provider.name}`}
+            hideLabel
+            checked={provider.enabled && confirmDisable?.id !== provider.id}
+            disabled={provider.envManaged}
+            onCheckedChange={(enabled) => {
+              if (!enabled && provider.enabled && enabledCount === 1) {
+                setConfirmDisable(provider);
+                return;
+              }
+              toggleProvider({ provider, enabled });
+            }}
+          />
+        ),
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        hideHeader: true,
+        className: "w-12 text-right",
+        cell: (provider) => (provider.envManaged ? null : <ProviderDialog provider={provider} />),
+      },
+    ];
+  }, [providers, confirmDisable, toggleProvider]);
 
   if (unauthorized) return null;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">OIDC providers</h1>
-        <p className="text-sm text-muted-foreground">
-          Manage the identity providers users can use to sign in to the console.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">OIDC providers</h1>
+          <p className="text-sm text-muted-foreground">
+            Manage the identity providers users can use to sign in to the console.
+          </p>
+        </div>
+        <ProviderDialog provider={null} />
       </div>
 
-      {query.error ? (
-        <ErrorAlert
+      {query.isLoading && (
+        <div className={cn(sdkCardClass, "flex flex-col gap-2 p-4")}>
+          <SdkSkeleton className="h-8 w-full" />
+          <SdkSkeleton className="h-12 w-full" />
+          <SdkSkeleton className="h-12 w-full" />
+        </div>
+      )}
+      {query.isError && !unauthorized && (
+        <SdkLoadError
           title="Could not load OIDC providers"
+          retryLabel="Retry loading providers"
           error={query.error}
           onRetry={() => void query.refetch()}
         />
-      ) : query.isLoading ? (
-        <ProvidersSkeleton />
-      ) : (
-        <DataTable
+      )}
+      {query.isSuccess && (
+        <SdkDataTable
+          label="OIDC providers"
+          noun="providers"
+          rows={query.data}
+          rowKey={(provider) => provider.id}
           columns={columns}
-          data={providers}
-          filterColumn="name"
-          filterPlaceholder="Filter providers..."
+          filter={{
+            label: "Filter providers",
+            placeholder: "Filter providers",
+            matches: (provider, needle) => provider.name.toLowerCase().includes(needle),
+          }}
           emptyTitle="No OIDC providers"
           emptyDescription="Add a provider to enable OIDC sign-in."
-          toolbar={
-            <div className="flex justify-end">
-              <Button type="button" onClick={() => setEditing(null)}>
-                <Plus data-icon="inline-start" />
-                Add provider
-              </Button>
-            </div>
-          }
         />
       )}
 
-      <ProviderDialog
-        provider={editing}
-        onOpenChange={(open) => { if (!open) setEditing(undefined); }}
-      />
-
       <AlertDialog
-        open={Boolean(confirmDisable)}
-        onOpenChange={(open) => { if (!open) setConfirmDisable(null); }}
+        open={confirmDisable !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDisable(null);
+        }}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Disable the last OIDC provider?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Users will no longer be able to sign in with OIDC. Only break-glass access will
-              remain until a provider is enabled again.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (confirmDisable) toggle.mutate({ provider: confirmDisable, enabled: false });
-                setConfirmDisable(null);
+        <AlertDialogBackdrop className={sdkDialogBackdropClass} />
+        <AlertDialogContent className={sdkDialogContentClass}>
+          <AlertDialogTitle className="text-lg font-semibold">Disable the last OIDC provider?</AlertDialogTitle>
+          <AlertDialogDescription className="mt-1 text-sm text-muted-foreground">
+            Users will no longer be able to sign in with OIDC. Only break-glass access will remain until a provider
+            is enabled again.
+          </AlertDialogDescription>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <AlertDialogClose className={sdkButtonClass("outline")}>Cancel</AlertDialogClose>
+            <AlertDialogClose
+              value="confirm"
+              action={() => {
+                if (confirmDisable) toggleProvider({ provider: confirmDisable, enabled: false });
               }}
+              data-agent-confirm={`Disables ${confirmDisable?.name ?? "the provider"}, the last enabled OIDC provider; only break-glass sign-in remains`}
+              className={sdkButtonClass("destructive")}
             >
               Disable provider
-            </AlertDialogAction>
-          </AlertDialogFooter>
+            </AlertDialogClose>
+          </div>
         </AlertDialogContent>
       </AlertDialog>
     </div>
   );
 }
 
-function ProviderDialog({
-  provider,
-  onOpenChange,
-}: {
-  provider: OidcProvider | null | undefined;
-  onOpenChange: (open: boolean) => void;
-}) {
+function ProviderDialog({ provider }: { provider: OidcProvider | null }) {
   const queryClient = useQueryClient();
-  const editing = provider != null;
-  const values = useMemo(() => formValues(provider), [provider]);
-  const form = useForm<ProviderForm>({ values });
+  const editing = provider !== null;
+  const [values, setValues] = useState<ProviderForm>(() => formValues(provider));
+  const [submitted, setSubmitted] = useState(false);
+  const errors = submitted ? providerErrors(values, editing) : {};
   const mutation = useMutation({
-    mutationFn: (values: ProviderForm) => {
-      const body = providerWrite(values, editing);
-      return editing
-        ? api.admin.providers.update(provider.id, body)
-        : api.admin.providers.create(body);
+    mutationFn: (form: ProviderForm) => {
+      const body = providerWrite(form, editing);
+      return provider ? api.admin.providers.update(provider.id, body) : api.admin.providers.create(body);
     },
     onSuccess: (saved) => {
       void queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY });
       toast.success(`${saved.name} ${editing ? "updated" : "added"}`);
-      onOpenChange(false);
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
+  const set = (field: keyof ProviderForm) => (value: string) => setValues((current) => ({ ...current, [field]: value }));
 
   return (
-    <Dialog open={provider !== undefined} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{editing ? `Edit ${provider.name}` : "Add OIDC provider"}</DialogTitle>
-          <DialogDescription>
-            {editing
-              ? "Update the connection settings. Leave the secret blank to keep it unchanged."
-              : "Enter the OIDC application details from your identity provider."}
-          </DialogDescription>
-        </DialogHeader>
-        <Form {...form}>
-          <form className="flex flex-col gap-4" onSubmit={(event) => void form.handleSubmit((values) => mutation.mutate(values))(event)}>
-            <FormField
-              control={form.control}
-              name="name"
-              rules={{
-                required: "Name is required.",
-                pattern: { value: NAME_PATTERN, message: "Use 1–63 lowercase letters, numbers, or hyphens." },
-              }}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Name</FormLabel>
-                  <FormControl><Input autoComplete="off" placeholder="company-sso" {...field} /></FormControl>
-                  <FormDescription>Used in the callback URL and cannot contain spaces.</FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="issuerUrl"
-              rules={{
-                required: "Issuer URL is required.",
-                validate: (value) => isHttpUrl(value) || "Enter an absolute HTTP(S) URL.",
-              }}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Issuer URL</FormLabel>
-                  <FormControl><Input type="url" placeholder="https://id.example.com" {...field} /></FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="clientId"
-              rules={{ required: "Client ID is required." }}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Client ID</FormLabel>
-                  <FormControl><Input autoComplete="off" {...field} /></FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="clientSecret"
-              rules={{ required: editing ? false : "Client secret is required." }}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Client secret</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="password"
-                      autoComplete="new-password"
-                      placeholder={editing ? "••• unchanged" : undefined}
-                      {...field}
-                    />
-                  </FormControl>
-                  {editing && <FormDescription>The saved secret is never returned by the API.</FormDescription>}
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="scopes"
-              rules={{
-                required: "At least one scope is required.",
-                validate: (value) => parseScopes(value).includes("openid") || "Scopes must include openid.",
-              }}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Scopes</FormLabel>
-                  <FormControl><Input placeholder="openid, profile, email" {...field} /></FormControl>
-                  <FormDescription>Comma-separated. The openid scope is required.</FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button type="submit" disabled={mutation.isPending}>
-                {mutation.isPending ? "Saving…" : editing ? "Save changes" : "Add provider"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+    <SdkFormDialog
+      trigger={
+        editing ? (
+          <Pencil className="size-4" aria-hidden="true" />
+        ) : (
+          <>
+            <Plus className="size-4" aria-hidden="true" />
+            Add provider
+          </>
+        )
+      }
+      triggerLabel={provider ? `Edit ${provider.name}` : undefined}
+      triggerClassName={editing ? sdkButtonClass("ghost", "icon") : undefined}
+      title={provider ? `Edit ${provider.name}` : "Add an OIDC provider"}
+      description={
+        editing
+          ? "Update the connection settings. Leave the secret blank to keep it unchanged."
+          : "Enter the OIDC application details from your identity provider."
+      }
+      submitLabel={mutation.isPending ? "Saving…" : editing ? "Save changes" : "Create provider"}
+      pending={mutation.isPending}
+      onOpenChange={(open) => {
+        if (!open) return;
+        setValues(formValues(provider));
+        setSubmitted(false);
+      }}
+      onSubmit={async () => {
+        setSubmitted(true);
+        if (Object.keys(providerErrors(values, editing)).length > 0) return false;
+        await mutation.mutateAsync(values);
+      }}
+    >
+      <SdkTextField
+        label="Provider name"
+        value={values.name}
+        onValueChange={set("name")}
+        required
+        placeholder="company-sso"
+        description="Used in the callback URL and cannot contain spaces."
+        error={errors.name}
+      />
+      <SdkTextField
+        label="Issuer URL"
+        value={values.issuerUrl}
+        onValueChange={set("issuerUrl")}
+        required
+        placeholder="https://id.example.com"
+        error={errors.issuerUrl}
+      />
+      <SdkTextField
+        label="Client ID"
+        value={values.clientId}
+        onValueChange={set("clientId")}
+        required
+        error={errors.clientId}
+      />
+      <SdkPasswordField
+        label="Client secret"
+        value={values.clientSecret}
+        onValueChange={set("clientSecret")}
+        required={!editing}
+        placeholder={editing ? "••• unchanged" : undefined}
+        description={editing ? "The saved secret is never returned by the API." : undefined}
+        error={errors.clientSecret}
+      />
+      <SdkTextField
+        label="Scopes"
+        value={values.scopes}
+        onValueChange={set("scopes")}
+        required
+        placeholder="openid, profile, email"
+        description="Comma-separated. The openid scope is required."
+        error={errors.scopes}
+      />
+    </SdkFormDialog>
   );
 }
 
-function CallbackUrl({ provider }: { provider: OidcProvider }) {
-  const [copied, setCopied] = useState(false);
-  const value = `${window.location.origin}/api/auth/callback/${provider.name}`;
-  return (
-    <div className="flex max-w-80 items-center gap-1">
-      <code className="truncate text-xs" title={value}>{value}</code>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={`Copy callback URL for ${provider.name}`}
-        onClick={() => {
-          void navigator.clipboard.writeText(value).then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1_500);
-          });
-        }}
-      >
-        {copied ? <Check /> : <Copy />}
-      </Button>
-    </div>
-  );
+function callbackUrl(provider: OidcProvider) {
+  return `${window.location.origin}/api/auth/callback/${provider.name}`;
 }
 
-function ProvidersSkeleton() {
-  return (
-    <div className="flex flex-col gap-3">
-      <Skeleton className="ml-auto h-9 w-32" />
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-56 w-full" />
-    </div>
-  );
-}
-
-function formValues(provider: OidcProvider | null | undefined): ProviderForm {
+function formValues(provider: OidcProvider | null): ProviderForm {
   return {
     name: provider?.name ?? "",
     issuerUrl: provider?.issuerUrl ?? "",
@@ -413,6 +344,22 @@ function formValues(provider: OidcProvider | null | undefined): ProviderForm {
     clientSecret: "",
     scopes: provider?.scopes.join(", ") ?? "openid, profile, email",
   };
+}
+
+export function providerErrors(values: ProviderForm, editing: boolean): Partial<Record<keyof ProviderForm, string>> {
+  const errors: Partial<Record<keyof ProviderForm, string>> = {};
+  const name = values.name.trim();
+  if (!name) errors.name = "Name is required.";
+  else if (!NAME_PATTERN.test(name)) errors.name = "Use 1–63 lowercase letters, numbers, or hyphens.";
+  const issuer = values.issuerUrl.trim();
+  if (!issuer) errors.issuerUrl = "Issuer URL is required.";
+  else if (!isHttpUrl(issuer)) errors.issuerUrl = "Enter an absolute HTTP(S) URL.";
+  if (!values.clientId.trim()) errors.clientId = "Client ID is required.";
+  if (!editing && !values.clientSecret) errors.clientSecret = "Client secret is required.";
+  const scopes = parseScopes(values.scopes);
+  if (scopes.length === 0) errors.scopes = "At least one scope is required.";
+  else if (!scopes.includes("openid")) errors.scopes = "Scopes must include openid.";
+  return errors;
 }
 
 export function parseScopes(value: string) {

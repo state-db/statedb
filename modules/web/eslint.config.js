@@ -12,12 +12,10 @@ const widgetRoles =
 // Files that still use the legacy primitives. A port removes its files from this list.
 const legacyFiles = [
   "src/components/ui/**",
-  "src/components/console/DataTable.tsx",
   "src/components/console/ErrorAlert.tsx",
   "src/components/console/Timestamp.tsx",
   "src/main.tsx",
   "src/routes/admin-operations.tsx",
-  "src/routes/admin-providers.tsx",
   "src/routes/integrations.tsx",
 ];
 
@@ -49,6 +47,7 @@ export default tseslint.config(
         paths: [
           { name: "sonner", message: "Use @ui-sdk/react/toast." },
           { name: "react-hook-form", message: "Use controlled state with Field invalid." },
+          { name: "@tanstack/react-table", message: "Use SdkDataTable." },
           { name: "class-variance-authority", message: "Use sdkButtonClass and the sdk*Class styles." },
           { name: "@ui-sdk/react", message: "Import from the component entry, e.g. @ui-sdk/react/button." },
         ],

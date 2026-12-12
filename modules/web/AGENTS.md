@@ -14,7 +14,7 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | Action | `Button` with `sdkButtonClass` |
 | Navigation | `Button render={<Link />}` |
 | Text | `SdkTextField`; pass `error` from app validation |
-| Secret | `PasswordInput` in a `Field`, as on the login page |
+| Secret | `SdkPasswordField` |
 | Search | `SdkSearchField` |
 | On/off | `SdkSwitch` |
 | Independent options | `SdkCheckbox` |
@@ -74,7 +74,7 @@ with the `sdk*Class` styles. Interactive wrappers take a required `label`.
   sets it.
 - A control bound to server data writes its new value into the query cache
   when it changes, so the choice shows at once and an agent sees it take.
-- Secrets use `PasswordInput` or `data-agent-secret`.
+- Secrets use `SdkPasswordField` (`PasswordInput`) or `data-agent-secret`.
 - One-time values sit inside `data-agent-hidden`; their dismiss control sits
   outside it.
 
