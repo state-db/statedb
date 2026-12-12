@@ -7,7 +7,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { Unlock } from "lucide-react";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { ErrorAlert } from "@/components/console/ErrorAlert";
 import { Timestamp } from "@/components/console/Timestamp";

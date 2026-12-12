@@ -3,7 +3,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Check, Copy, Pencil, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { DataTable, sortableHeader } from "@/components/console/DataTable";
 import { ErrorAlert } from "@/components/console/ErrorAlert";

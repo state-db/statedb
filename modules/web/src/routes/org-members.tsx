@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 import { DataTable } from "@/components/console/DataTable";
 import { Timestamp } from "@/components/console/Timestamp";
 import { Button } from "@/components/ui/button";

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
 import type { ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { EmptyState } from "@/components/console/EmptyState";
 import { StackLoadError } from "@/components/stack/StackLoadError";

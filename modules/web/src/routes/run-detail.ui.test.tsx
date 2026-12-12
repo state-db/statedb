@@ -2,6 +2,7 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createAgent } from "@ui-sdk/react/agent";
+import { toast } from "@ui-sdk/react/toast";
 import { useState } from "react";
 
 import { PULUMI_SECRET_SIG, PULUMI_SIG_KEY } from "@/components/console/SecretBadge";
@@ -20,6 +21,7 @@ const agent = createAgent();
 afterEach(() => {
   cleanup();
   mock.restore();
+  toast.dismiss();
 });
 
 const STACK_URN = "urn:pulumi:prod::platform::pulumi:pulumi:Stack::platform-prod";

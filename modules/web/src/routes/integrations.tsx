@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, GitPullRequest, Unplug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { ErrorAlert } from "@/components/console/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";

@@ -5,7 +5,7 @@ import { TabsIndicator, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { ArrowUpRight, ChevronDown, Download, Layers, Lock, RefreshCw } from "lucide-react";
 import { useId, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { SdkStatusPill, SdkTimestamp } from "@/components/sdk/controls";
 import {

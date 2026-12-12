@@ -25,6 +25,7 @@ Use the component listed for each purpose. `Sdk*` wrappers live in
 | Disclosure | `Collapsible` |
 | Hierarchy | `Tree` |
 | Paging | `SdkPagination` |
+| Notification | `toast` from `@ui-sdk/react/toast`; `SdkToaster` renders them from `main.tsx` |
 | Load failure | `SdkLoadError` |
 | Status | `SdkStatusPill` or `SdkToneBadge` |
 | Time | `SdkTimestamp` |
@@ -88,6 +89,7 @@ afterEach(() => {
   cleanup();
   mock.restore();
   approveConfirm = false;
+  toast.dismiss();
 });
 ```
 

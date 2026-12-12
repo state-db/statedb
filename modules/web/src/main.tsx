@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 
+import { SdkToaster } from "@/components/sdk/controls";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { queryClient } from "@/lib/query-client";
 import { router } from "@/router";
@@ -13,6 +14,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <RouterProvider router={router} />
+        <SdkToaster />
       </ThemeProvider>
     </QueryClientProvider>
   </React.StrictMode>,
