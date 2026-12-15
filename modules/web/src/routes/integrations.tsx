@@ -103,7 +103,9 @@ export function IntegrationsPage({
         <p className="text-sm text-muted-foreground">Connect GitHub pull requests to state-db previews.</p>
       </div>
       {notice && <SdkCallout title={`GitHub setup${org ? ` · ${org}` : ""}`}>{notice}</SdkCallout>}
-      {appQuery.error ? (
+      {!user.siteAdmin && !allowed ? (
+        <SdkCallout title="Select an organization">Select an organization you own to connect GitHub.</SdkCallout>
+      ) : appQuery.error ? (
         <SdkLoadError
           title="Could not load the GitHub App"
           error={appQuery.error}
@@ -188,9 +190,9 @@ export function IntegrationsPage({
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            {allowed && app.setupEnabled && (!connection || connection.error) && (
+            {allowed && connectionsQuery.isSuccess && app.setupEnabled && (!connection || connection.error) && (
               <Button
-                disabled={connect.isPending || disconnect.isPending || connectionsQuery.isLoading}
+                disabled={connect.isPending || disconnect.isPending}
                 onClick={() => connect.mutate(selectedOrg!)}
                 className={sdkButtonClass("primary")}
               >
