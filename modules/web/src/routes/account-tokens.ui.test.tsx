@@ -14,6 +14,7 @@ import {
 } from "@/lib/api";
 import { createQueryClient } from "@/lib/query-client";
 import { AccountTokensPage } from "@/routes/account-tokens";
+import { assertNoLabelCollisions } from "@/test/agent";
 
 let approveConfirm = false;
 const agent = createAgent({
@@ -55,13 +56,7 @@ function renderPage(tokens: ApiToken[]) {
 }
 
 function namedControls() {
-  const entries = agent
-    .snapshot()
-    .filter((entry) => !entry.offPage && entry.component !== "more" && entry.component !== "closed");
-  for (const entry of entries) {
-    expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
-  }
-  return entries.map((entry) => entry.label);
+  return assertNoLabelCollisions(agent).map((entry) => entry.label);
 }
 
 function descriptions() {
@@ -77,7 +72,8 @@ describe("Account tokens page", () => {
     renderPage([
       token("7f000001-0000-0000-0000-0000aaaaaaaa", "CLI token", { lastUsedAt: new Date().toISOString() }),
       token("7f000001-0000-0000-0000-0000bbbbbbbb", "CLI token"),
-      token("cccccccc-3", "build laptop"),
+      token("7f000001-0000-0000-0000-0000cccccccc", "deploy"),
+      token("7f000001-0000-0000-0000-0000dddddddd", "deploy prod"),
     ]);
     await screen.findByRole("table", { name: "Tokens" });
 
@@ -88,9 +84,10 @@ describe("Account tokens page", () => {
       "Sort by Created",
       "Sort by Expires",
       "Sort by Last used",
-      "Revoke token CLI token aaaaaaaa",
-      "Revoke token CLI token bbbbbbbb",
-      "Revoke token build laptop",
+      "Revoke token CLI token #aaaaaaaa",
+      "Revoke token CLI token #bbbbbbbb",
+      "Revoke token deploy #cccccccc",
+      "Revoke token deploy prod #dddddddd",
     ]) {
       expect(labels, `${label} is missing from the snapshot`).toContain(label);
     }
@@ -98,21 +95,21 @@ describe("Account tokens page", () => {
 
     const sorted = await agent.act({ steps: [{ ref: "Sort by Description", action: "press" }] });
     expect(sorted.ok, sorted.error?.message).toBe(true);
-    await waitFor(() => expect(descriptions()).toEqual(["build laptop", "CLI token", "CLI token"]));
+    await waitFor(() => expect(descriptions()).toEqual(["CLI token", "CLI token", "deploy", "deploy prod"]));
     const header = screen.getByRole("button", { name: "Sort by Description" }).closest("th")!;
     expect(header.getAttribute("aria-sort")).toBe("ascending");
 
     await agent.act({ steps: [{ ref: "Sort by Description", action: "press" }] });
     await waitFor(() => expect(header.getAttribute("aria-sort")).toBe("descending"));
-    expect(descriptions()).toEqual(["CLI token", "CLI token", "build laptop"]);
+    expect(descriptions()).toEqual(["deploy prod", "deploy", "CLI token", "CLI token"]);
   });
 
   test("revokes a token only after the person approves the confirmation", async () => {
     const revoke = spyOn(api.tokens, "revoke").mockImplementation(() => Promise.resolve());
-    renderPage([token("cccccccc-3", "build laptop")]);
-    await screen.findByRole("button", { name: "Revoke token build laptop" });
+    renderPage([token("7f000001-0000-0000-0000-0000cccccccc", "build laptop")]);
+    await screen.findByRole("button", { name: "Revoke token build laptop #cccccccc" });
 
-    const steps = [{ ref: "Revoke token build laptop", action: "press", args: ["Revoke forever"] }];
+    const steps = [{ ref: "Revoke token build laptop #cccccccc", action: "press", args: ["Revoke forever"] }];
     const refused = await agent.act({ steps });
     expect(refused.ok).toBe(false);
     expect(revoke).not.toHaveBeenCalled();
@@ -121,17 +118,17 @@ describe("Account tokens page", () => {
     const confirmed = await agent.act({ steps });
     expect(confirmed.ok, confirmed.error?.message).toBe(true);
     await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
-    expect(revoke.mock.calls[0][0]).toBe("cccccccc-3");
+    expect(revoke.mock.calls[0][0]).toBe("7f000001-0000-0000-0000-0000cccccccc");
     await screen.findByText("No tokens yet");
   });
 
   test("returns focus to the revoke button when the person cancels", async () => {
     const revoke = spyOn(api.tokens, "revoke").mockImplementation(() => Promise.resolve());
-    renderPage([token("cccccccc-3", "build laptop")]);
-    const trigger = await screen.findByRole("button", { name: "Revoke token build laptop" });
+    renderPage([token("7f000001-0000-0000-0000-0000cccccccc", "build laptop")]);
+    const trigger = await screen.findByRole("button", { name: "Revoke token build laptop #cccccccc" });
 
     fireEvent.click(trigger);
-    const dialog = await screen.findByRole("alertdialog", { name: "Revoke build laptop?" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Revoke build laptop #cccccccc?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));

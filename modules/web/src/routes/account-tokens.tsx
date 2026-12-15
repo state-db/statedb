@@ -182,15 +182,10 @@ export function AccountTokensPage() {
   );
 }
 
-// CLI tokens share a default description; the id's tail tells them apart because ids share a time prefix.
+// Append the id tail so prefix descriptions like "deploy" and "deploy prod" do not collide.
 export function tokenNames(tokens: ApiToken[]): Map<string, string> {
-  const counts = new Map<string, number>();
-  for (const token of tokens) counts.set(token.description, (counts.get(token.description) ?? 0) + 1);
   return new Map(
-    tokens.map((token) => [
-      token.id,
-      (counts.get(token.description) ?? 0) > 1 ? `${token.description} ${token.id.slice(-8)}` : token.description,
-    ]),
+    tokens.map((token) => [token.id, `${token.description} #${token.id.slice(-8)}`]),
   );
 }
 

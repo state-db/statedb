@@ -37,6 +37,7 @@ import {
 } from "@/components/sdk/controls";
 import { sdkButtonClass } from "@/components/sdk/styles";
 import type { RunChanges, RunResourceChange } from "@/lib/api";
+import { resourceLabelMap } from "@/lib/utils";
 
 const PAGE_SIZE = 25;
 // Resources whose rendered diff fits in this many lines start open.
@@ -179,6 +180,7 @@ export function RunChangesPanel({
     () => new Map(pageItems.map((change) => [change.urn, classifyChange(change, state.showInternal)])),
     [pageItems, state.showInternal],
   );
+  const resourceLabels = useMemo(() => resourceLabelMap(pageItems), [pageItems]);
 
   const internalCount = useMemo(
     () =>
@@ -345,7 +347,7 @@ export function RunChangesPanel({
 
             {internalCount > 0 && (
               <SdkCheckbox
-                label="Show internal properties"
+                label="Include internal properties"
                 count={internalCount}
                 checked={state.showInternal}
                 onCheckedChange={(checked) =>
@@ -391,6 +393,9 @@ export function RunChangesPanel({
                       <ResourceChangeCard
                         key={`${change.sequence}-${change.urn}`}
                         change={change}
+                        resourceLabel={
+                          resourceLabels.get(change.urn) ?? `${change.name} (${change.type})`
+                        }
                         classified={
                           classifiedPage.get(change.urn) ?? classifyChange(change, state.showInternal)
                         }

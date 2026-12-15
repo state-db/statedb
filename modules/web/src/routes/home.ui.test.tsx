@@ -13,6 +13,7 @@ import {
   type WorkspaceDirectoryResponse,
 } from "@/lib/api";
 import { FirstRunOnboarding } from "@/routes/home";
+import { assertNoLabelCollisions } from "@/test/agent";
 import { createTestRouter } from "@/test/dom";
 
 const agent = createAgent();
@@ -127,13 +128,7 @@ function renderExplorer(props: Partial<Parameters<typeof WorkspaceExplorer>[0]> 
 }
 
 function namedControls() {
-  const entries = agent
-    .snapshot()
-    .filter((entry) => !entry.offPage && entry.component !== "more" && entry.component !== "closed");
-  for (const entry of entries) {
-    expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
-  }
-  return entries.map((entry) => entry.label);
+  return assertNoLabelCollisions(agent).map((entry) => entry.label);
 }
 
 describe("Home page", () => {

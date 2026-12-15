@@ -88,8 +88,8 @@ export function StackOutputsPanel({
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <SdkSearchField
-                label="Filter outputs"
-                clearLabel="Clear output filter"
+                label="Search outputs"
+                clearLabel="Clear output search"
                 placeholder="Filter outputs by key or value…"
                 value={search}
                 onValueChange={setSearch}

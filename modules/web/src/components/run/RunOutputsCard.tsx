@@ -32,7 +32,13 @@ export function RunOutputsCard({
       ) : (
         <div className="pl-[2ch]">
           {rows.map((row) => (
-            <PropertyDiffRow key={row.key} label={row.key} view={row.view} labelWidth={labelWidth} />
+            <PropertyDiffRow
+              key={row.key}
+              label={row.key}
+              view={row.view}
+              labelWidth={labelWidth}
+              resourceLabel="stack output"
+            />
           ))}
         </div>
       )}

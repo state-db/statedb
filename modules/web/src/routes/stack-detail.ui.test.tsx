@@ -6,10 +6,12 @@ import { toast } from "@ui-sdk/react/toast";
 import { useState } from "react";
 
 import { PULUMI_SECRET_SIG, PULUMI_SIG_KEY } from "@/components/console/SecretBadge";
+import { focusRing } from "@/components/sdk/styles";
 import { StackActivityView } from "@/components/stack/StackActivityPanel";
 import type { StackTab } from "@/components/stack/stack-model";
 import type { PulumiResource, StackDetail, UpdateHistoryPage, Workspace } from "@/lib/api";
 import { StackDetailView } from "@/routes/stack-detail";
+import { assertNoLabelCollisions } from "@/test/agent";
 import { createTestRouter } from "@/test/dom";
 
 let approveConfirm = false;
@@ -120,10 +122,10 @@ function makeStackDetail(overrides: Partial<StackDetail> = {}): StackDetail {
 const SAMPLE_ACTIVITY: UpdateHistoryPage = {
   page: 1,
   pageSize: 20,
-  total: 2,
+  total: 3,
   updates: [
     {
-      id: "upd-14",
+      id: "00000000-0000-0000-0000-0000000upd14",
       version: 14,
       kind: "update",
       status: "succeeded",
@@ -143,15 +145,35 @@ const SAMPLE_ACTIVITY: UpdateHistoryPage = {
       endedAt: "2026-11-30T15:00:42Z",
     },
     {
-      id: "prev-1",
+      id: "00000000-0000-0000-0000-0000000prev1",
       version: null,
       kind: "preview",
       status: "failed",
       message: "Dry run failed on validation",
       summary: { resourceChanges: { delete: 1 } },
-      actor: null,
+      actor: {
+        kind: "human",
+        principalId: "user-1",
+        credentialId: null,
+        displayName: "Ada Lovelace",
+        email: "ada@acme.test",
+        fallback: "user:1",
+        accessProfile: null,
+        revoked: false,
+      },
       startedAt: "2026-11-29T12:00:00Z",
       endedAt: "2026-11-29T12:00:15Z",
+    },
+    {
+      id: "00000000-0000-0000-0000-0000000prev2",
+      version: null,
+      kind: "preview",
+      status: "succeeded",
+      message: "Follow-up dry run",
+      summary: null,
+      actor: null,
+      startedAt: "2026-11-28T12:00:00Z",
+      endedAt: "2026-11-28T12:00:10Z",
     },
   ],
 };
@@ -165,7 +187,6 @@ async function renderStack({
   onForceUnlock = mock(() => {}),
   onCompact = mock(() => {}),
   onDeleteStack = mock(() => {}),
-  onOpenRun = mock(() => {}),
 }: {
   detail?: StackDetail;
   initialTab?: StackTab;
@@ -175,7 +196,6 @@ async function renderStack({
   onForceUnlock?: () => void;
   onCompact?: () => void;
   onDeleteStack?: () => void;
-  onOpenRun?: (row: UpdateHistoryPage["updates"][number]) => void;
 } = {}) {
   function Harness() {
     const [tab, setTab] = useState<StackTab>(initialTab);
@@ -201,6 +221,9 @@ async function renderStack({
         onDeleteStack={onDeleteStack}
         activitySlot={
           <StackActivityView
+            org={detail.org}
+            project={detail.project}
+            stack={detail.name}
             data={{ ...SAMPLE_ACTIVITY, updates: filteredUpdates, total: filteredUpdates.length }}
             isLoading={false}
             error={null}
@@ -212,30 +235,20 @@ async function renderStack({
             onStatusChange={setStatus}
             onRetry={() => {}}
             onRefresh={() => {}}
-            onOpenRun={onOpenRun}
           />
         }
       />
     );
   }
 
-  const { Provider } = createTestRouter(() => <Harness />);
+  const { Provider, router } = createTestRouter(() => <Harness />);
   render(<Provider />);
   await screen.findByRole("heading", { name: "prod" });
-  return { onSelectStack, onForceUnlock, onCompact, onDeleteStack, onOpenRun };
+  return { onSelectStack, onForceUnlock, onCompact, onDeleteStack, router };
 }
 
 function assertEveryControlNamed() {
-  const entries = agent
-    .snapshot()
-    .filter(
-      (entry) =>
-        !entry.offPage && entry.component !== "more" && entry.component !== "closed",
-    );
-  for (const entry of entries) {
-    expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
-  }
-  return entries;
+  return assertNoLabelCollisions(agent);
 }
 
 async function agentAct(steps: Parameters<typeof agent.act>[0]["steps"]) {
@@ -260,8 +273,8 @@ describe("Stack detail workspace", () => {
 
     const filter = await agentAct([{ ref: "Filter resources", action: "setValue", args: ["assets-bucket"] }]);
     expect(filter.ok, filter.error?.message).toBe(true);
-    expect(screen.getByRole("button", { name: "Inspect assets-bucket" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Inspect bucket-suffix" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Inspect assets-bucket (aws:s3/bucket:Bucket)" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Inspect bucket-suffix (random:index/randomId:RandomId)" })).toBeNull();
 
     const tree = await agentAct([{ ref: "Resource view", action: "setValue", args: ["Tree"] }]);
     expect(tree.ok, tree.error?.message).toBe(true);
@@ -297,18 +310,26 @@ describe("Stack detail workspace", () => {
       }),
     });
 
-    await user.click(screen.getByRole("button", { name: "Inspect pending-delete copy of bucket-suffix" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "Inspect pending-delete copy of bucket-suffix (random:index/randomId:RandomId)",
+      }),
+    );
     expect(await screen.findByText("0ld0ld00")).toBeTruthy();
     await user.keyboard("{Escape}");
-    await user.click(await screen.findByRole("button", { name: "Inspect bucket-suffix" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Inspect bucket-suffix (random:index/randomId:RandomId)" }),
+    );
     expect(await screen.findByText("9f2a11bc")).toBeTruthy();
     await user.keyboard("{Escape}");
 
-    await user.click(await screen.findByRole("button", { name: "Inspect platform-prod" }));
-    const stack = await screen.findByRole("dialog", { name: "platform-prod" });
+    await user.click(await screen.findByRole("button", { name: "Inspect platform-prod (pulumi:pulumi:Stack)" }));
+    const stack = await screen.findByRole("dialog", { name: "Resource inspector: platform-prod" });
     await user.click(within(stack).getByRole("tab", { name: "Relationships" }));
-    await user.click(screen.getByRole("button", { name: "Open pending-delete copy of core-vpc" }));
-    const oldVpc = await screen.findByRole("dialog", { name: "core-vpc" });
+    await user.click(
+      screen.getByRole("button", { name: "Open dependent pending-delete copy of core-vpc (awsx:ec2:Vpc)" }),
+    );
+    const oldVpc = await screen.findByRole("dialog", { name: "Resource inspector: core-vpc" });
     expect(within(oldVpc).getByText("Pending delete")).toBeTruthy();
     await user.click(within(oldVpc).getByRole("tab", { name: "Properties" }));
     expect(within(oldVpc).getByText("vpc-0old")).toBeTruthy();
@@ -332,8 +353,10 @@ describe("Stack detail workspace", () => {
   test("compares property inputs and outputs and follows relationships in the narrow inspector", async () => {
     const user = userEvent.setup();
     await renderStack();
-    await user.click(screen.getByRole("button", { name: "Inspect assets-bucket" }));
-    const inspector = await screen.findByRole("dialog", { name: "assets-bucket" });
+    const inspectTrigger = screen.getByRole("button", { name: "Inspect assets-bucket (aws:s3/bucket:Bucket)" });
+    await user.click(inspectTrigger);
+    const inspector = await screen.findByRole("dialog", { name: "Resource inspector: assets-bucket" });
+    assertEveryControlNamed();
     expect(within(inspector).getByText("arn:aws:s3:::assets-bucket-9f2a")).toBeTruthy();
     expect(within(inspector).getByText("Input differs")).toBeTruthy();
     expect(within(inspector).getByText("2", { selector: "pre" })).toBeTruthy();
@@ -343,15 +366,55 @@ describe("Stack detail workspace", () => {
     expect(within(inspector).getByText("__internal")).toBeTruthy();
 
     await user.click(within(inspector).getByRole("tab", { name: "Relationships" }));
-    await user.click(screen.getByRole("button", { name: "Open bucket-suffix" }));
-    expect(await screen.findByRole("dialog", { name: "bucket-suffix" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open dependency bucket-suffix (random:index/randomId:RandomId)" }));
+    expect(await screen.findByRole("dialog", { name: "Resource inspector: bucket-suffix" })).toBeTruthy();
     expect(screen.getByText("Used by (1)")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Back to assets-bucket" }));
-    expect(await screen.findByRole("dialog", { name: "assets-bucket" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Back to assets-bucket (aws:s3/bucket:Bucket)" }));
+    expect(await screen.findByRole("dialog", { name: "Resource inspector: assets-bucket" })).toBeTruthy();
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "assets-bucket" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Resource inspector: assets-bucket" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(inspectTrigger));
+  });
+
+  test("disambiguates resources that share a logical name or folded name in the list and inspector", async () => {
+    const user = userEvent.setup();
+    const sharedBucketUrn = "urn:pulumi:prod::platform::aws:s3/bucket:Bucket::assets";
+    const sharedPolicyUrn = "urn:pulumi:prod::platform::aws:s3/bucketPolicy:BucketPolicy::assets";
+    const hyphenUrn = "urn:pulumi:prod::platform::aws:lambda/function:Function::api-prod";
+    const underscoreUrn = "urn:pulumi:prod::platform::aws:lambda/function:Function::api_prod";
+    await renderStack({
+      detail: makeStackDetail({
+        resources: [
+          { urn: STACK_URN, type: "pulumi:pulumi:Stack", custom: false },
+          { urn: sharedBucketUrn, type: "aws:s3/bucket:Bucket", custom: true, parent: STACK_URN },
+          {
+            urn: sharedPolicyUrn,
+            type: "aws:s3/bucketPolicy:BucketPolicy",
+            custom: true,
+            parent: STACK_URN,
+            dependencies: [sharedBucketUrn],
+          },
+          { urn: hyphenUrn, type: "aws:lambda/function:Function", custom: true, parent: STACK_URN },
+          { urn: underscoreUrn, type: "aws:lambda/function:Function", custom: true, parent: STACK_URN },
+        ],
+      }),
+    });
+
+    const labels = assertEveryControlNamed().map((entry) => entry.label);
+    expect(labels).toContain("Inspect assets (aws:s3/bucket:Bucket)");
+    expect(labels).toContain("Inspect assets (aws:s3/bucketPolicy:BucketPolicy)");
+    expect(labels.filter((label) => label?.startsWith("Inspect api-prod (aws:lambda/function:Function) [#"))).toHaveLength(1);
+    expect(labels.filter((label) => label?.startsWith("Inspect api_prod (aws:lambda/function:Function) [#"))).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Inspect assets (aws:s3/bucketPolicy:BucketPolicy)" }));
+    const inspector = await screen.findByRole("dialog", { name: "Resource inspector: assets" });
+    await user.click(within(inspector).getByRole("tab", { name: "Relationships" }));
+    expect(
+      screen.getByRole("button", { name: "Open dependency assets (aws:s3/bucket:Bucket)" }),
+    ).toBeTruthy();
+    assertEveryControlNamed();
   });
 
   test("keeps the inventory accessible while inspecting a resource in a wide workspace", async () => {
@@ -364,27 +427,51 @@ describe("Stack detail workspace", () => {
     }
     expect(await screen.findByRole("separator", { name: "Resize resource inspector" })).toBeTruthy();
 
-    const opened = await agentAct([{ ref: "Inspect assets-bucket", action: "press" }]);
+    const opened = await agentAct([{ ref: "Inspect assets-bucket (aws:s3/bucket:Bucket)", action: "press" }]);
     expect(opened.ok, opened.error?.message).toBe(true);
-    expect(screen.getByRole("complementary", { name: "assets-bucket" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Inspect assets-bucket" }).getAttribute("aria-current")).toBe("true");
+    expect(screen.getByRole("complementary", { name: "Resource inspector: assets-bucket" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Inspect assets-bucket (aws:s3/bucket:Bucket)" }).getAttribute("aria-current"),
+    ).toBe("true");
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Inspect bucket-suffix" }));
-    expect(screen.getByRole("complementary", { name: "bucket-suffix" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Inspect bucket-suffix (random:index/randomId:RandomId)" }));
+    expect(screen.getByRole("complementary", { name: "Resource inspector: bucket-suffix" })).toBeTruthy();
     assertEveryControlNamed();
   });
 
-  test("filters activity and opens a matching run", async () => {
-    const { onOpenRun } = await renderStack({ initialTab: "activity" });
+  test("filters activity and renders semantic run links with unique labels", async () => {
+    const { router } = await renderStack({ initialTab: "activity" });
+    const labels = assertEveryControlNamed().map((entry) => entry.label);
+    expect(labels).toContain("Open run Update v14 (#000upd14)");
+    expect(labels).toContain("Open run Preview (#000prev1)");
+    expect(labels).toContain("Open run Preview (#000prev2)");
+    expect(labels).toContain("Actor details for Ada Lovelace on Update v14 (#000upd14)");
+    expect(labels).toContain("Actor details for Ada Lovelace on Preview (#000prev1)");
+
+    const updateLink = screen.getByRole("link", { name: "Open run Update v14 (#000upd14)" });
+    expect(updateLink.getAttribute("href")).toBe("/console/acme/platform/prod/updates/14");
+    expect(updateLink.className).toContain(focusRing);
+
     const filtered = await agentAct([{ ref: "Filter activity by status", action: "setValue", args: ["failed"] }]);
     expect(filtered.ok, filtered.error?.message).toBe(true);
     expect(screen.getByText("Dry run failed on validation")).toBeTruthy();
     expect(screen.queryByText("Roll out bucket policy")).toBeNull();
 
-    const opened = await agentAct([{ ref: "Open run Preview", action: "press" }]);
+    const previewLink = screen.getByRole("link", { name: "Open run Preview (#000prev1)" });
+    expect(previewLink.getAttribute("href")).toBe(
+      "/console/acme/platform/prod/previews/00000000-0000-0000-0000-0000000prev1",
+    );
+    expect(previewLink.className).toContain(focusRing);
+    assertEveryControlNamed();
+
+    const opened = await agentAct([{ ref: "Open run Preview (#000prev1)", action: "press" }]);
     expect(opened.ok, opened.error?.message).toBe(true);
-    expect(onOpenRun).toHaveBeenCalledWith(SAMPLE_ACTIVITY.updates[1]);
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        "/console/acme/platform/prod/previews/00000000-0000-0000-0000-0000000prev1",
+      ),
+    );
   });
 
   test("links a live preview and confirms force unlock against the displayed lease", async () => {
@@ -396,7 +483,7 @@ describe("Stack detail workspace", () => {
         lock: { lockId: "lock-99", lockedBy: "user-1", lockedAt: "2026-12-01T00:00:00Z" },
       }),
     });
-    expect(screen.getByRole("link", { name: "Preview in progress" }).getAttribute("href")).toEndWith("/previews/preview-15");
+    expect(screen.getByRole("link", { name: "Open active run Preview in progress" }).getAttribute("href")).toEndWith("/previews/preview-15");
     expect(screen.getByText(/reflect checkpoint v14/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Compact now" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Delete stack" }).hasAttribute("disabled")).toBe(true);

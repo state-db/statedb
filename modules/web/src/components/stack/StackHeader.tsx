@@ -9,6 +9,7 @@ import { toast } from "@ui-sdk/react/toast";
 
 import { SdkStatusPill, SdkTimestamp } from "@/components/sdk/controls";
 import {
+  focusRing,
   sdkButtonClass,
   sdkMenuContentClass,
   sdkMenuItemClass,
@@ -144,7 +145,7 @@ export function StackHeader({
             <dt className="text-[11px] font-medium text-muted-foreground">{running ? "Active run" : "Latest run"}</dt>
             {lastUpdate ? (
               <dd className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <RunLink detail={detail} run={lastUpdate}>
+                <RunLink detail={detail} run={lastUpdate} running={running}>
                   {running
                     ? activeRunTitle(lastUpdate)
                     : `${lastUpdate.kind.charAt(0).toUpperCase()}${lastUpdate.kind.slice(1)}${lastUpdate.version === null ? "" : ` v${lastUpdate.version}`}`}
@@ -202,10 +203,12 @@ function SectionTab({ value, label, count }: { value: string; label: string; cou
 function RunLink({
   detail: { org, project, name },
   run,
+  running,
   children,
 }: {
   detail: StackDetail;
   run: NonNullable<StackDetail["lastUpdate"]>;
+  running: boolean;
   children: string;
 }) {
   const link = run.version === null
@@ -213,7 +216,14 @@ function RunLink({
     : <Link to="/console/$org/$project/$stack/updates/$version" params={{ org, project, stack: name, version: String(run.version) }} />;
 
   return (
-    <Button render={link} className="inline-flex items-center gap-1 rounded text-left text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+    <Button
+      aria-label={running ? `Open active run ${children}` : `Open latest run ${children}`}
+      render={link}
+      className={cn(
+        "inline-flex items-center gap-1 rounded text-left text-sm font-semibold text-primary hover:underline",
+        focusRing,
+      )}
+    >
       {children}
       <ArrowUpRight size={13} aria-hidden="true" />
     </Button>

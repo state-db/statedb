@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Activity, ArrowUpRight, Filter, LoaderCircle, RefreshCw, X } from "lucide-react";
 
@@ -55,7 +55,6 @@ export function StackActivityPanel({
   project: string;
   stack: string;
 }) {
-  const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [kind, setKind] = useState("all");
   const [status, setStatus] = useState("all");
@@ -74,22 +73,11 @@ export function StackActivityPanel({
         : false,
   });
 
-  function openRun(update: UpdateHistoryRow) {
-    if (update.version == null) {
-      void navigate({
-        to: "/console/$org/$project/$stack/previews/$updateId",
-        params: { org, project, stack, updateId: update.id },
-      });
-    } else {
-      void navigate({
-        to: "/console/$org/$project/$stack/updates/$version",
-        params: { org, project, stack, version: String(update.version) },
-      });
-    }
-  }
-
   return (
     <StackActivityView
+      org={org}
+      project={project}
+      stack={stack}
       data={history.data}
       isLoading={history.isLoading}
       error={history.error}
@@ -107,12 +95,14 @@ export function StackActivityPanel({
       }}
       onRetry={() => void history.refetch()}
       onRefresh={() => history.refetch()}
-      onOpenRun={openRun}
     />
   );
 }
 
 export function StackActivityView({
+  org,
+  project,
+  stack,
   data,
   isLoading,
   error,
@@ -124,8 +114,10 @@ export function StackActivityView({
   onStatusChange,
   onRetry,
   onRefresh,
-  onOpenRun,
 }: {
+  org: string;
+  project: string;
+  stack: string;
   data?: UpdateHistoryPage;
   isLoading: boolean;
   error: unknown;
@@ -137,7 +129,6 @@ export function StackActivityView({
   onStatusChange: (status: string) => void;
   onRetry: () => void;
   onRefresh?: () => Promise<unknown> | void;
-  onOpenRun: (update: UpdateHistoryRow) => void;
 }) {
   const hasFilters = kind !== "all" || status !== "all";
 
@@ -240,18 +231,31 @@ export function StackActivityView({
       ) : (
         <ol aria-label="Stack runs" className="divide-y rounded-xl border bg-card">
           {data.updates.map((update) => {
+            const shortId = update.id.slice(-8);
             const runLabel = update.version == null
               ? "Preview"
               : `${update.kind.charAt(0).toUpperCase()}${update.kind.slice(1)} v${update.version}`;
+            const runIdentity = `${runLabel} (#${shortId})`;
             const duration = formatDuration(update.startedAt, update.endedAt);
+            const runLink = update.version == null ? (
+              <Link
+                to="/console/$org/$project/$stack/previews/$updateId"
+                params={{ org, project, stack, updateId: update.id }}
+              />
+            ) : (
+              <Link
+                to="/console/$org/$project/$stack/updates/$version"
+                params={{ org, project, stack, version: String(update.version) }}
+              />
+            );
 
             return (
               <li key={update.id} className="grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <Button
-                      aria-label={`Open run ${runLabel}`}
-                      onClick={() => onOpenRun(update)}
+                      render={runLink}
+                      aria-label={`Open run ${runIdentity}`}
                       className={`inline-flex cursor-pointer items-center gap-1 rounded text-sm font-semibold text-primary hover:underline ${focusRing}`}
                     >
                       {runLabel}
@@ -263,7 +267,7 @@ export function StackActivityView({
                   {update.message && <p className="mt-1 wrap-anywhere text-sm">{update.message}</p>}
                 </div>
                 <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground sm:flex-col sm:items-end sm:gap-1">
-                  <ActivityActorCell actor={update.actor} />
+                  <ActivityActorCell actor={update.actor} runIdentity={runIdentity} />
                   <span className="flex flex-wrap items-center gap-2">
                     <SdkTimestamp value={update.startedAt} />
                     {update.endedAt && <span className="font-mono tabular-nums">{duration}</span>}
@@ -289,7 +293,7 @@ export function StackActivityView({
   );
 }
 
-function ActivityActorCell({ actor }: { actor: ActivityActor | null }) {
+function ActivityActorCell({ actor, runIdentity }: { actor: ActivityActor | null; runIdentity: string }) {
   if (!actor) return <span className="text-muted-foreground">Unknown</span>;
   const label = lastUpdateActorLabel(actor);
   const hasDetails = Boolean(actor.principalId || actor.credentialId || actor.accessProfile);
@@ -297,7 +301,7 @@ function ActivityActorCell({ actor }: { actor: ActivityActor | null }) {
 
   return (
     <SdkInfoTooltip
-      label={`Actor details for ${label}`}
+      label={`Actor details for ${label} on ${runIdentity}`}
       content={
         <div className="flex flex-col gap-0.5 font-mono text-[11px]">
           {actor.principalId && <span>Principal: {actor.principalId}</span>}

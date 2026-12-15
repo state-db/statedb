@@ -13,7 +13,7 @@ describe("personal token one-time display", () => {
 });
 
 describe("token names", () => {
-  test("adds the id tail only when descriptions repeat", () => {
+  test("always appends the id tail so duplicate and prefix descriptions stay distinct", () => {
     const token = (id: string, description: string): ApiToken => ({
       id,
       description,
@@ -25,10 +25,12 @@ describe("token names", () => {
     const names = tokenNames([
       token("7f000001-a268-1188-81a2-6871cf8b0000", "CLI token"),
       token("7f000001-a268-1188-81a2-6871d4e90001", "CLI token"),
-      token("7f000001-a268-1188-81a2-6871eb840002", "laptop"),
+      token("7f000001-a268-1188-81a2-6871eb840002", "deploy"),
+      token("7f000001-a268-1188-81a2-6871eb840003", "deploy prod"),
     ]);
-    expect(names.get("7f000001-a268-1188-81a2-6871cf8b0000")).toBe("CLI token cf8b0000");
-    expect(names.get("7f000001-a268-1188-81a2-6871d4e90001")).toBe("CLI token d4e90001");
-    expect(names.get("7f000001-a268-1188-81a2-6871eb840002")).toBe("laptop");
+    expect(names.get("7f000001-a268-1188-81a2-6871cf8b0000")).toBe("CLI token #cf8b0000");
+    expect(names.get("7f000001-a268-1188-81a2-6871d4e90001")).toBe("CLI token #d4e90001");
+    expect(names.get("7f000001-a268-1188-81a2-6871eb840002")).toBe("deploy #eb840002");
+    expect(names.get("7f000001-a268-1188-81a2-6871eb840003")).toBe("deploy prod #eb840003");
   });
 });
