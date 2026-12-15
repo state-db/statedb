@@ -1,70 +1,55 @@
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ChevronRight } from "lucide-react";
-import { useMemo } from "react";
 
-import { matchesResourceQuery } from "@/components/run/run-model";
-import { SdkPagination } from "@/components/sdk/controls";
 import { focusRing } from "@/components/sdk/styles";
 import type { RunResourceChange } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const UNCHANGED_PAGE_SIZE = 50;
+export const UNCHANGED_PAGE_SIZE = 50;
 const NAME_COLLATOR = new Intl.Collator();
 
-interface BackgroundItem {
+export interface UnchangedResourceItem {
   kind: "unchanged" | "refreshed";
   change: RunResourceChange;
 }
 
+export function buildUnchangedItems(
+  unchanged: RunResourceChange[],
+  activity: RunResourceChange[],
+): UnchangedResourceItem[] {
+  const items: UnchangedResourceItem[] = [
+    ...unchanged.map((change) => ({ kind: "unchanged" as const, change })),
+    ...activity.map((change) => ({ kind: "refreshed" as const, change })),
+  ];
+  return items.sort(
+    (a, b) =>
+      NAME_COLLATOR.compare(a.change.name, b.change.name) ||
+      a.change.sequence - b.change.sequence,
+  );
+}
+
 export function UnchangedResourcesCard({
-  unchanged,
-  activity,
-  query,
+  items,
+  totalCount,
+  filteredCount,
+  unchangedCount,
+  activityCount,
+  filtered,
   open,
   onOpenChange,
-  page,
-  onPageChange,
   spaced,
 }: {
-  unchanged: RunResourceChange[];
-  activity: RunResourceChange[];
-  query: string;
+  items: UnchangedResourceItem[];
+  totalCount: number;
+  filteredCount: number;
+  unchangedCount: number;
+  activityCount: number;
+  filtered: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  page: number;
-  onPageChange: (page: number) => void;
   spaced: boolean;
 }) {
-  const allItems = useMemo<BackgroundItem[]>(() => {
-    const items: BackgroundItem[] = [
-      ...unchanged.map((change) => ({ kind: "unchanged" as const, change })),
-      ...activity.map((change) => ({ kind: "refreshed" as const, change })),
-    ];
-    return items.sort(
-      (a, b) =>
-        NAME_COLLATOR.compare(a.change.name, b.change.name) ||
-        a.change.sequence - b.change.sequence,
-    );
-  }, [activity, unchanged]);
-
-  const needle = query.trim().toLowerCase();
-  const filtered = useMemo(
-    () => (needle ? allItems.filter((item) => matchesResourceQuery(item.change, needle)) : allItems),
-    [allItems, needle],
-  );
-
-  const pageCount = Math.max(1, Math.ceil(filtered.length / UNCHANGED_PAGE_SIZE));
-  const safePage = Math.min(Math.max(1, page), pageCount);
-  const pageItems = useMemo(
-    () =>
-      filtered.slice(
-        (safePage - 1) * UNCHANGED_PAGE_SIZE,
-        safePage * UNCHANGED_PAGE_SIZE,
-      ),
-    [filtered, safePage],
-  );
-
-  if (allItems.length === 0) return null;
+  if (totalCount === 0) return null;
 
   return (
     <Collapsible
@@ -86,63 +71,46 @@ export function UnchangedResourcesCard({
         />
         <span />
         <span className="col-span-4 text-haze-lit">
-          {needle ? (
+          {filtered ? (
             <>
-              {filtered.length.toLocaleString()} of {allItems.length.toLocaleString()}{" "}
-              {unchanged.length > 0 ? "unchanged" : "refreshed without changes"}
+              {filteredCount.toLocaleString()} of {totalCount.toLocaleString()}{" "}
+              {unchangedCount > 0 ? "unchanged" : "refreshed without changes"}
             </>
-          ) : unchanged.length > 0 ? (
+          ) : unchangedCount > 0 ? (
             <>
-              {unchanged.length.toLocaleString()} unchanged
-              {activity.length > 0 && (
+              {unchangedCount.toLocaleString()} unchanged
+              {activityCount > 0 && (
                 <span className="text-haze">
                   {" "}
-                  · {activity.length.toLocaleString()} refreshed without changes
+                  · {activityCount.toLocaleString()} refreshed without changes
                 </span>
               )}
             </>
           ) : (
-            <>{activity.length.toLocaleString()} refreshed without changes</>
+            <>{activityCount.toLocaleString()} refreshed without changes</>
           )}
         </span>
       </CollapsibleTrigger>
 
       <CollapsiblePanel className="col-span-6 grid grid-cols-subgrid">
-        {filtered.length === 0 ? (
+        {filteredCount === 0 ? (
           <div className="col-span-5 col-start-2 text-haze-lit">
             {"    No unchanged resources match."}
           </div>
         ) : (
-          <>
-            {pageItems.map((item) => (
-              <div
-                key={`${item.kind}-${item.change.sequence}-${item.change.urn}`}
-                className="col-span-6 grid grid-cols-subgrid"
-              >
-                <span />
-                <span />
-                <span title={item.change.urn}>{item.change.type}</span>
-                <span>{item.change.name}</span>
-                <span className="text-haze-lit">{item.kind}</span>
-                <span />
-              </div>
-            ))}
-
-            {pageCount > 1 && (
-              <div className="col-span-5 col-start-2 py-2 font-sans whitespace-normal">
-                <SdkPagination
-                  label="Unchanged resources pagination"
-                  jumpLabel="Jump to unchanged resources page"
-                  noun="resources"
-                  totalItems={filtered.length}
-                  page={safePage}
-                  pageCount={pageCount}
-                  pageSize={UNCHANGED_PAGE_SIZE}
-                  onPageChange={onPageChange}
-                />
-              </div>
-            )}
-          </>
+          items.map((item) => (
+            <div
+              key={`${item.kind}-${item.change.sequence}-${item.change.urn}`}
+              className="col-span-6 grid grid-cols-subgrid"
+            >
+              <span />
+              <span />
+              <span title={item.change.urn}>{item.change.type}</span>
+              <span>{item.change.name}</span>
+              <span className="text-haze-lit">{item.kind}</span>
+              <span />
+            </div>
+          ))
         )}
       </CollapsiblePanel>
     </Collapsible>
