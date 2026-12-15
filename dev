@@ -11,6 +11,10 @@ readonly MISE_SHA256_LINUX_ARM64=d2bde76b1f87ab50b6f456e05332bb02de56a6bf3c5d193
 readonly MISE_SHA256_LINUX_X64=ee362b6d96c648e27325a8bc7ee866bde4fffc20c88c777c5eb5c3b5c6f3e226
 readonly LIMA_VERSION=2.2.0
 readonly MVNW=modules/mvnw
+readonly VM_LOCK_BASE=${STATEDB_VM_LOCK_DIR:-/tmp/state-db-vm-locks-$(id -u)}
+readonly VM_WORKSPACE_PREFIX=${STATEDB_VM_WORKSPACE_PREFIX:-/tmp/state-db-workspace}
+readonly VM_SHARED_SLOTS=${STATEDB_VM_SHARED_SLOTS:-2}
+readonly VM_LOCK_POLL_SECONDS=${STATEDB_VM_LOCK_POLL_SECONDS:-0.25}
 
 usage() {
   cat <<'EOF'
@@ -232,9 +236,12 @@ guest_bootstrap() {
   [[ $# -eq 5 ]] || fail "internal guest bootstrap received the wrong arguments"
   local workspace=$1 expected_mise_version=$2
   local mise_sha256_linux_arm64=$3 mise_sha256_linux_x64=$4 task=$5
-  local mise_arch expected_sha mise_path actual_sha download
+  local mise_arch expected_sha mise_path actual_sha download bootstrap_lock
 
   cd "$workspace"
+  # Record the session-leader PGID (started via setsid) so host cleanup can terminate the whole
+  # guest process tree if the host ./dev process is interrupted or times out.
+  printf '%s\n' "$$" >"$workspace/.pgid"
   case $(uname -m) in
   aarch64) mise_arch=arm64; expected_sha=$mise_sha256_linux_arm64 ;;
   x86_64) mise_arch=x64; expected_sha=$mise_sha256_linux_x64 ;;
@@ -242,25 +249,36 @@ guest_bootstrap() {
   esac
 
   mise_path="$HOME/.local/bin/mise"
-  actual_sha=
-  [[ ! -f $mise_path ]] || actual_sha=$(sha256sum "$mise_path" | cut -d' ' -f1)
-  if [[ $actual_sha != "$expected_sha" ]]; then
-    mkdir -p "$HOME/.local/bin"
-    download=$(mktemp)
-    trap 'rm -f "$download"' EXIT
-    curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
-      "https://github.com/jdx/mise/releases/download/$expected_mise_version/mise-$expected_mise_version-linux-$mise_arch" \
-      -o "$download"
-    printf '%s  %s\n' "$expected_sha" "$download" | sha256sum -c -
-    chmod 0755 "$download"
-    mv "$download" "$mise_path"
-  fi
+  bootstrap_lock="$HOME/.cache/state-db-mise-bootstrap.lock"
+  mkdir -p "$(dirname "$bootstrap_lock")"
 
-  [[ $("$mise_path" --version | awk '{print $1}') == "${expected_mise_version#v}" ]] ||
-    fail "pinned mise binary reports the wrong version"
+  # Serialize shared toolchain and wrapper bootstrap across concurrent shared runs in the VM.
+  (
+    flock 9
+    actual_sha=
+    [[ ! -f $mise_path ]] || actual_sha=$(sha256sum "$mise_path" | cut -d' ' -f1)
+    if [[ $actual_sha != "$expected_sha" ]]; then
+      mkdir -p "$HOME/.local/bin"
+      download=$(mktemp)
+      trap 'rm -f "$download"' EXIT
+      curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+        "https://github.com/jdx/mise/releases/download/$expected_mise_version/mise-$expected_mise_version-linux-$mise_arch" \
+        -o "$download"
+      printf '%s  %s\n' "$expected_sha" "$download" | sha256sum -c -
+      chmod 0755 "$download"
+      mv "$download" "$mise_path"
+    fi
 
-  "$mise_path" trust --yes "$workspace/mise.toml"
-  "$mise_path" install --yes
+    [[ $("$mise_path" --version | awk '{print $1}') == "${expected_mise_version#v}" ]] ||
+      fail "pinned mise binary reports the wrong version"
+
+    "$mise_path" trust --yes "$workspace/mise.toml"
+    "$mise_path" install --yes
+    if [[ -x $MVNW ]]; then
+      "$mise_path" exec -- "$MVNW" --version >/dev/null
+    fi
+  ) 9>"$bootstrap_lock"
+
   exec "$mise_path" exec -- bash "$workspace/dev" __isolated-task "$task"
 }
 
@@ -313,9 +331,353 @@ ensure_vm() {
     fail "$VERIFY_TEMPLATE changed since $VERIFY_VM was created; recreate it with ./dev vm-reset"
 }
 
+VM_LOCK_ROOT=
+VM_LOCK_MODE=
+VM_LOCK_SLOT=
+VM_LOCK_TICKET=
+VM_LOCK_ACTIVE_FILE=
+ENSURE_VM_MUTEX_HELD=
+ACTIVE_GUEST_DIR=
+ACTIVE_CHILD_PID=
+HOST_TMP_FILE=
+MY_PROC_LSTART=
+
+vm_proc_lstart() {
+  local pid=$1 out
+  out=$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null || true)
+  printf '%s\n' "$out" | awk '{$1=$1; print}'
+}
+
+vm_proc_alive() {
+  local pid=$1 expected_lstart=${2:-} actual_lstart
+  [[ $pid =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  if [[ -n $expected_lstart ]]; then
+    actual_lstart=$(vm_proc_lstart "$pid")
+    [[ -n $actual_lstart && $actual_lstart == "$expected_lstart" ]] || return 1
+  fi
+  return 0
+}
+
+vm_lock_root() {
+  local key=${VERIFY_VM//[^A-Za-z0-9._-]/_}
+  printf '%s/%s\n' "$VM_LOCK_BASE" "$key"
+}
+
+vm_lock_prepare_base() {
+  if [[ -L $VM_LOCK_BASE ]]; then
+    fail "lock directory $VM_LOCK_BASE must not be a symlink"
+  fi
+  (umask 077 && mkdir -p "$VM_LOCK_BASE")
+  [[ -d $VM_LOCK_BASE && -O $VM_LOCK_BASE && ! -L $VM_LOCK_BASE ]] ||
+    fail "lock directory $VM_LOCK_BASE must be owned by the current user"
+  chmod 0700 "$VM_LOCK_BASE"
+}
+
+vm_lock_mode_for_task() {
+  case "$1" in
+  quick|notices|schema|web-lock) echo shared ;;
+  check|protocol|native-contract|signoff|vm-reset) echo exclusive ;;
+  *) fail "no VM lock mode defined for task: $1" ;;
+  esac
+}
+
+vm_mutex_acquire() {
+  local mutex_dir=$1
+  local no_pid_attempts=0 holder_pid holder_lstart stale
+  [[ -n $MY_PROC_LSTART ]] || MY_PROC_LSTART=$(vm_proc_lstart "$$")
+  while ! mkdir "$mutex_dir" 2>/dev/null; do
+    if [[ -f $mutex_dir/pid ]]; then
+      no_pid_attempts=0
+      holder_pid=
+      holder_lstart=
+      read -r holder_pid holder_lstart <"$mutex_dir/pid" 2>/dev/null || true
+      if [[ $holder_pid =~ ^[0-9]+$ ]] && ! vm_proc_alive "$holder_pid" "$holder_lstart"; then
+        stale="${mutex_dir}.stale.$$.${RANDOM}"
+        if mv "$mutex_dir" "$stale" 2>/dev/null; then
+          rm -rf "$stale" 2>/dev/null || true
+        fi
+        continue
+      fi
+    else
+      ((no_pid_attempts += 1))
+      if ((no_pid_attempts >= 100)); then
+        # Stale mutex left by a process killed between mkdir and writing pid.
+        stale="${mutex_dir}.stale.$$.${RANDOM}"
+        if mv "$mutex_dir" "$stale" 2>/dev/null; then
+          rm -rf "$stale" 2>/dev/null || true
+        fi
+        no_pid_attempts=0
+        continue
+      fi
+    fi
+    sleep 0.05
+  done
+  printf '%s %s\n' "$$" "$MY_PROC_LSTART" >"$mutex_dir/.pid.$$"
+  mv "$mutex_dir/.pid.$$" "$mutex_dir/pid"
+}
+
+vm_mutex_release() {
+  local mutex_dir=$1 holder_pid _rest
+  [[ -d $mutex_dir ]] || return 0
+  if [[ -f $mutex_dir/pid ]]; then
+    read -r holder_pid _rest <"$mutex_dir/pid" 2>/dev/null || holder_pid=
+    [[ $holder_pid == "$$" ]] || return 0
+  fi
+  rm -rf "$mutex_dir" 2>/dev/null || true
+}
+
+vm_lock_prune_dir() {
+  local dir=$1 entry pid _mode _task lstart
+  for entry in "$dir"/*; do
+    [[ -f $entry ]] || continue
+    pid=
+    lstart=
+    read -r pid _mode _task lstart <"$entry" 2>/dev/null || true
+    if ! vm_proc_alive "$pid" "$lstart"; then
+      rm -f "$entry" 2>/dev/null || true
+    fi
+  done
+}
+
+vm_lock_count_dir() {
+  local dir=$1 entry count=0
+  for entry in "$dir"/*; do
+    [[ -f $entry ]] || continue
+    ((count += 1))
+  done
+  printf '%s\n' "$count"
+}
+
+vm_lock_first_entry() {
+  local dir=$1 entry
+  for entry in "$dir"/*; do
+    [[ -f $entry ]] || continue
+    printf '%s\n' "$entry"
+    return 0
+  done
+  return 1
+}
+
+vm_lock_pick_shared_slot() {
+  local shared_dir=$1 i=0
+  while ((i < VM_SHARED_SLOTS)); do
+    if [[ ! -e "$shared_dir/slot-$i" ]]; then
+      printf 'shared-%s\n' "$i"
+      return 0
+    fi
+    ((i += 1))
+  done
+  return 1
+}
+
+vm_lock_describe_active() {
+  local root=$1 entry pid mode task _lstart out=
+  for entry in "$root/exclusive"/* "$root/shared"/*; do
+    [[ -f $entry ]] || continue
+    read -r pid mode task _lstart <"$entry" 2>/dev/null || continue
+    out+="${out:+, }${task}[${pid}]"
+  done
+  printf '%s\n' "${out:-none}"
+}
+
+kill_and_remove_guest_dir() {
+  local guest_dir=$1
+  limactl shell "$VERIFY_VM" sh -c '
+    dir=$1
+    if [ -f "$dir/.pgid" ]; then
+      pgid=$(cat "$dir/.pgid" 2>/dev/null || true)
+      case $pgid in
+      ""|*[!0-9]*) ;;
+      *)
+        kill -TERM -- -"$pgid" 2>/dev/null || true
+        i=0
+        while [ "$i" -lt 20 ] && kill -0 -- -"$pgid" 2>/dev/null; do
+          sleep 0.1
+          i=$((i + 1))
+        done
+        kill -KILL -- -"$pgid" 2>/dev/null || true
+        ;;
+      esac
+    fi
+    rm -rf "$dir"
+  ' sh "$guest_dir" >/dev/null 2>&1 || true
+}
+
+sweep_guest_workspaces() {
+  limactl shell "$VERIFY_VM" sh -c '
+    prefix=$1
+    for dir in "$prefix" "$prefix".*; do
+      [ -e "$dir" ] || continue
+      if [ -f "$dir/.pgid" ]; then
+        pgid=$(cat "$dir/.pgid" 2>/dev/null || true)
+        case $pgid in
+        ""|*[!0-9]*) ;;
+        *)
+          kill -TERM -- -"$pgid" 2>/dev/null || true
+          i=0
+          while [ "$i" -lt 20 ] && kill -0 -- -"$pgid" 2>/dev/null; do
+            sleep 0.1
+            i=$((i + 1))
+          done
+          kill -KILL -- -"$pgid" 2>/dev/null || true
+          ;;
+        esac
+      fi
+      rm -rf "$dir"
+    done
+  ' sh "$VM_WORKSPACE_PREFIX" >/dev/null 2>&1 || true
+}
+
+cleanup_guest_workspace() {
+  if [[ -n $ACTIVE_GUEST_DIR && $ACTIVE_GUEST_DIR == "${VM_WORKSPACE_PREFIX}."* ]]; then
+    kill_and_remove_guest_dir "$ACTIVE_GUEST_DIR"
+    ACTIVE_GUEST_DIR=
+  fi
+}
+
+release_vm_lock() {
+  if [[ -n $ENSURE_VM_MUTEX_HELD ]]; then
+    vm_mutex_release "$ENSURE_VM_MUTEX_HELD"
+    ENSURE_VM_MUTEX_HELD=
+  fi
+  [[ -n $VM_LOCK_ROOT ]] || return 0
+  if [[ -n $VM_LOCK_TICKET || -n $VM_LOCK_ACTIVE_FILE ]]; then
+    vm_mutex_acquire "$VM_LOCK_ROOT/mutex"
+    [[ -z $VM_LOCK_TICKET ]] || rm -f "$VM_LOCK_TICKET" 2>/dev/null || true
+    [[ -z $VM_LOCK_ACTIVE_FILE ]] || rm -f "$VM_LOCK_ACTIVE_FILE" 2>/dev/null || true
+    vm_mutex_release "$VM_LOCK_ROOT/mutex"
+    VM_LOCK_TICKET=
+    VM_LOCK_ACTIVE_FILE=
+    VM_LOCK_MODE=
+    VM_LOCK_SLOT=
+  fi
+}
+
+host_cleanup() {
+  local rc=$?
+  # Ignore repeated signals while cleaning up so the mutex and guest workspace are always released.
+  trap '' HUP INT TERM
+  if [[ -n $HOST_TMP_FILE ]]; then
+    rm -f "$HOST_TMP_FILE" 2>/dev/null || true
+    HOST_TMP_FILE=
+  fi
+  cleanup_guest_workspace
+  if [[ -n $ACTIVE_CHILD_PID ]]; then
+    kill -TERM "$ACTIVE_CHILD_PID" 2>/dev/null || true
+    wait "$ACTIVE_CHILD_PID" 2>/dev/null || true
+    ACTIVE_CHILD_PID=
+  fi
+  release_vm_lock
+  exit "$rc"
+}
+
+install_host_traps() {
+  trap host_cleanup EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+# FIFO reader-writer lock per verification VM. Shared tasks may overlap up to VM_SHARED_SLOTS;
+# exclusive tasks drain active shared runs and block new arrivals until complete.
+acquire_vm_lock() {
+  local mode=$1 task=$2
+  [[ $VM_SHARED_SLOTS =~ ^[1-9][0-9]*$ ]] ||
+    fail "STATEDB_VM_SHARED_SLOTS must be a positive integer"
+  [[ $VM_LOCK_POLL_SECONDS =~ ^([0-9]+(\.[0-9]+)?|\.[0-9]+)$ ]] ||
+    fail "STATEDB_VM_LOCK_POLL_SECONDS must be a non-negative number"
+  [[ $VM_WORKSPACE_PREFIX == /tmp/* && $VM_WORKSPACE_PREFIX != /tmp/ ]] ||
+    fail "STATEDB_VM_WORKSPACE_PREFIX must be a path under /tmp/"
+
+  vm_lock_prepare_base
+  local root
+  root=$(vm_lock_root)
+  VM_LOCK_ROOT=$root
+  (umask 077 && mkdir -p "$root/exclusive" "$root/shared" "$root/queue")
+  install_host_traps
+
+  [[ -n $MY_PROC_LSTART ]] || MY_PROC_LSTART=$(vm_proc_lstart "$$")
+  local token="$$.${RANDOM}" seq=0 ticket_name
+  vm_mutex_acquire "$root/mutex"
+  vm_lock_prune_dir "$root/exclusive"
+  vm_lock_prune_dir "$root/shared"
+  vm_lock_prune_dir "$root/queue"
+  if [[ -f $root/seq ]]; then
+    read -r seq <"$root/seq" 2>/dev/null || seq=0
+  fi
+  [[ $seq =~ ^[0-9]+$ ]] || seq=0
+  ((seq += 1))
+  printf '%s\n' "$seq" >"$root/seq"
+  ticket_name=$(printf '%012d-%s-%s' "$seq" "$mode" "$token")
+  VM_LOCK_TICKET="$root/queue/$ticket_name"
+  printf '%s %s %s %s\n' "$$" "$mode" "$task" "$MY_PROC_LSTART" >"$VM_LOCK_TICKET"
+  vm_mutex_release "$root/mutex"
+
+  local last_notice= first_ticket excl_count shared_count granted active_desc notice slot active_target
+  while true; do
+    granted=false
+    slot=
+    active_target=
+    vm_mutex_acquire "$root/mutex"
+    vm_lock_prune_dir "$root/exclusive"
+    vm_lock_prune_dir "$root/shared"
+    vm_lock_prune_dir "$root/queue"
+    first_ticket=$(vm_lock_first_entry "$root/queue" || true)
+    excl_count=$(vm_lock_count_dir "$root/exclusive")
+    shared_count=$(vm_lock_count_dir "$root/shared")
+
+    if [[ $first_ticket == "$VM_LOCK_TICKET" && $excl_count -eq 0 ]]; then
+      if [[ $mode == exclusive && $shared_count -eq 0 ]]; then
+        granted=true
+        slot=exclusive
+        active_target="$root/exclusive/$token"
+      elif [[ $mode == shared && $shared_count -lt $VM_SHARED_SLOTS ]]; then
+        if slot=$(vm_lock_pick_shared_slot "$root/shared"); then
+          granted=true
+          active_target="$root/shared/slot-${slot#shared-}"
+        fi
+      fi
+    fi
+
+    if $granted; then
+      mv "$VM_LOCK_TICKET" "$active_target"
+      VM_LOCK_TICKET=
+      VM_LOCK_ACTIVE_FILE=$active_target
+      VM_LOCK_MODE=$mode
+      VM_LOCK_SLOT=$slot
+      vm_mutex_release "$root/mutex"
+      return 0
+    fi
+
+    active_desc=$(vm_lock_describe_active "$root")
+    vm_mutex_release "$root/mutex"
+
+    notice="==> waiting for $VERIFY_VM ($mode lock for $task; active: $active_desc)"
+    if [[ $notice != "$last_notice" ]]; then
+      echo "$notice"
+      last_notice=$notice
+    fi
+    sleep "$VM_LOCK_POLL_SECONDS"
+  done
+}
+
+ensure_vm_locked() {
+  if [[ $VM_LOCK_MODE == exclusive || -z $VM_LOCK_ROOT ]]; then
+    ensure_vm
+    return 0
+  fi
+  local mutex="$VM_LOCK_ROOT/ensure-vm.mutex"
+  vm_mutex_acquire "$mutex"
+  ENSURE_VM_MUTEX_HELD=$mutex
+  ensure_vm
+  vm_mutex_release "$mutex"
+  ENSURE_VM_MUTEX_HELD=
+}
+
 copy_workspace() {
   local guest_dir=$1
-  limactl shell "$VERIFY_VM" rm -rf "$guest_dir"
+  kill_and_remove_guest_dir "$guest_dir"
   limactl shell "$VERIFY_VM" mkdir -p "$guest_dir"
   # Copy only Git-visible source. This excludes .git, ignored build output/caches, and local agent
   # state. COPYFILE_DISABLE prevents macOS xattrs from producing enormous guest-tar warning logs.
@@ -347,16 +709,27 @@ copy_failure_reports() {
 }
 
 run_isolated() {
-  local task=$1
-  ensure_vm
+  local task=$1 mode
+  if [[ -z $VM_LOCK_ACTIVE_FILE ]]; then
+    mode=$(vm_lock_mode_for_task "$task")
+    acquire_vm_lock "$mode" "$task"
+  fi
+  ensure_vm_locked
+  if [[ $VM_LOCK_MODE == exclusive ]]; then
+    # Terminate and remove any orphaned workspaces left by SIGKILLed runs while holding the exclusive lock.
+    sweep_guest_workspaces
+  fi
   local guest_dir guest_home guest_uid
-  guest_dir=/tmp/state-db-workspace
+  guest_dir="${VM_WORKSPACE_PREFIX}.${VM_LOCK_SLOT}"
+  ACTIVE_GUEST_DIR=$guest_dir
   guest_home=$(limactl shell "$VERIFY_VM" printenv HOME)
   guest_uid=$(limactl shell "$VERIFY_VM" id -u)
-  echo "==> copying workspace into $VERIFY_VM (no host mounts)"
+  echo "==> copying workspace into $VERIFY_VM ($guest_dir, no host mounts)"
   copy_workspace "$guest_dir"
   echo "==> running $task with a guest-only HOME and Docker daemon"
   local status=0
+  # Run in the background and wait so SIGINT/SIGTERM triggers host_cleanup immediately instead of
+  # waiting for limactl shell to return.
   limactl shell "$VERIFY_VM" env -i \
     HOME="$guest_home" \
     USER=builder \
@@ -365,8 +738,11 @@ run_isolated() {
     XDG_RUNTIME_DIR="/run/user/$guest_uid" \
     DOCKER_HOST="unix:///run/user/$guest_uid/docker.sock" \
     STATEDB_ISOLATED=1 \
-    bash "$guest_dir/dev" __guest-bootstrap "$guest_dir" "$MISE_VERSION" \
-      "$MISE_SHA256_LINUX_ARM64" "$MISE_SHA256_LINUX_X64" "$task" || status=$?
+    setsid bash "$guest_dir/dev" __guest-bootstrap "$guest_dir" "$MISE_VERSION" \
+      "$MISE_SHA256_LINUX_ARM64" "$MISE_SHA256_LINUX_X64" "$task" &
+  ACTIVE_CHILD_PID=$!
+  wait "$ACTIVE_CHILD_PID" || status=$?
+  ACTIVE_CHILD_PID=
   if ((status != 0)); then
     copy_failure_reports "$guest_dir" "$task"
     return "$status"
@@ -420,29 +796,31 @@ quick|check|protocol|native-contract)
 notices|schema|web-lock)
   [[ $# -eq 0 ]] || fail "$command takes no arguments"
   run_isolated "$command"
-  tmp=$(mktemp)
-  trap 'rm -f "$tmp"' EXIT
+  HOST_TMP_FILE=$(mktemp)
   if [[ $command == web-lock ]]; then
-    limactl shell "$VERIFY_VM" cat /tmp/state-db-workspace/modules/web/bun.lock >"$tmp"
-    [[ -s $tmp ]] || fail "the guest produced an empty modules/web/bun.lock"
-    { IFS= read -r lock_open && IFS= read -r lock_version; } <"$tmp"
+    limactl shell "$VERIFY_VM" cat "$ACTIVE_GUEST_DIR/modules/web/bun.lock" >"$HOST_TMP_FILE"
+    [[ -s $HOST_TMP_FILE ]] || fail "the guest produced an empty modules/web/bun.lock"
+    { IFS= read -r lock_open && IFS= read -r lock_version; } <"$HOST_TMP_FILE"
     [[ $lock_open == '{' && $lock_version == '  "lockfileVersion": 1,' ]] ||
       fail "the guest produced an invalid modules/web/bun.lock"
-    mv "$tmp" modules/web/bun.lock
+    mv "$HOST_TMP_FILE" modules/web/bun.lock
+    HOST_TMP_FILE=
   elif [[ $command == notices ]]; then
-    limactl shell "$VERIFY_VM" cat /tmp/state-db-workspace/THIRD-PARTY-NOTICES.txt >"$tmp"
-    [[ -s $tmp ]] || fail "the guest produced an empty THIRD-PARTY-NOTICES.txt"
-    IFS= read -r notices_header <"$tmp"
+    limactl shell "$VERIFY_VM" cat "$ACTIVE_GUEST_DIR/THIRD-PARTY-NOTICES.txt" >"$HOST_TMP_FILE"
+    [[ -s $HOST_TMP_FILE ]] || fail "the guest produced an empty THIRD-PARTY-NOTICES.txt"
+    IFS= read -r notices_header <"$HOST_TMP_FILE"
     [[ $notices_header == 'state-db third-party notices' ]] ||
       fail "the guest produced an invalid THIRD-PARTY-NOTICES.txt"
-    mv "$tmp" THIRD-PARTY-NOTICES.txt
+    mv "$HOST_TMP_FILE" THIRD-PARTY-NOTICES.txt
+    HOST_TMP_FILE=
   else
-    limactl shell "$VERIFY_VM" cat /tmp/state-db-workspace/design/schema.sql >"$tmp"
-    [[ -s $tmp ]] || fail "the guest produced an empty design/schema.sql"
-    IFS= read -r schema_header <"$tmp"
+    limactl shell "$VERIFY_VM" cat "$ACTIVE_GUEST_DIR/design/schema.sql" >"$HOST_TMP_FILE"
+    [[ -s $HOST_TMP_FILE ]] || fail "the guest produced an empty design/schema.sql"
+    IFS= read -r schema_header <"$HOST_TMP_FILE"
     [[ $schema_header == '-- Generated by bin/generate-db-schema. Do not edit this file.' ]] ||
       fail "the guest produced an invalid design/schema.sql"
-    mv "$tmp" design/schema.sql
+    mv "$HOST_TMP_FILE" design/schema.sql
+    HOST_TMP_FILE=
   fi
   ;;
 ci-protocol)
@@ -462,14 +840,18 @@ signoff)
     fail "install gh-signoff: gh extension install basecamp/gh-signoff"
   [[ -z $(git status --porcelain) ]] || fail "signoff requires a clean tree"
   sha=$(git rev-parse HEAD)
+  acquire_vm_lock exclusive signoff
   reset_vm
   run_isolated check
+  cleanup_guest_workspace
+  release_vm_lock
   [[ $(git rev-parse HEAD) == "$sha" && -z $(git status --porcelain) ]] ||
     fail "HEAD or the working tree changed while verification was running; refusing signoff"
   gh signoff ci
   ;;
 vm-reset)
   command -v limactl >/dev/null || fail "Lima is not installed"
+  acquire_vm_lock exclusive vm-reset
   reset_vm
   ;;
 --)

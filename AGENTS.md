@@ -61,6 +61,12 @@ rationale into this file; keep the owning document or code comment current.
 - Never set or forward `STATEDB_ISOLATED`, call `__guest-bootstrap` or
   `__isolated-task`, mount host credentials or the Docker socket into
   verification, or bypass a failed `./dev doctor` with a host build.
+- `./dev` coordinates concurrent runs against the shared verification VM
+  automatically (`quick`, `notices`, `schema`, and `web-lock` share slots;
+  `check`, `protocol`, `native-contract`, `signoff`, and `vm-reset` run
+  exclusively). If `./dev` prints `==> waiting for ...`, let it wait in queue;
+  do not remove lock files or override `STATEDB_VM_*` / `STATEDB_VERIFY_VM` to
+  bypass it.
 
 Some checked-in entrypoints intentionally own host Docker or pinned host tools
 (native images/releases, scanners, the recorder, and soak workbench). Invoke
