@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- 1–3 lines: what does this PR change, and why? -->
+<!-- 1–3 sentences: what does this PR change, and why? Do not list every touched file or symbol—the diff shows that. -->
 
 ## Linked issue
 
@@ -21,4 +21,4 @@
 - [ ] Local CI passes via `./dev check`.
 - [ ] New behavior is covered by tests where practical.
 - [ ] Migration files (if any) are numbered sequentially and are idempotent.
-- [ ] Commit messages follow the project's terse-subject style (see recent history for examples).
+- [ ] Commit messages and the PR summary follow [CONTRIBUTING.md](/CONTRIBUTING.md#commits-and-pull-requests).
