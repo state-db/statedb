@@ -844,12 +844,33 @@ describe("Run detail workspace", () => {
       screen.queryByRole("button", { name: "Toggle bucket-30 (aws:s3/bucket:Bucket) changes" }),
     ).toBeNull();
     expect(screen.getByText("Showing 1–25 of 30 changed resources")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Unchanged resources pagination" })).toBeNull();
 
     const expandUnchanged = await agentAct([
       { ref: "Show unchanged resources", action: "press" },
     ]);
     expect(expandUnchanged.ok, expandUnchanged.error?.message).toBe(true);
     expect(screen.getByText("Showing 1–50 of 55 resources")).toBeTruthy();
+    expect(screen.getByText("vpc-01")).toBeTruthy();
+    expect(screen.queryByText("vpc-55")).toBeNull();
+
+    const unchangedNav = screen.getByRole("navigation", { name: "Unchanged resources pagination" });
+    expect(unchangedNav.closest(".bg-abyss")).toBeNull();
+    expect(unchangedNav.closest(".w-max")).toBeNull();
+
+    const nextUnchangedPage = await agentAct([
+      { ref: "Unchanged resources pagination", action: "next" },
+    ]);
+    expect(nextUnchangedPage.ok, nextUnchangedPage.error?.message).toBe(true);
+    expect(screen.getByText("Showing 51–55 of 55 resources")).toBeTruthy();
+    expect(screen.getByText("vpc-55")).toBeTruthy();
+    expect(screen.queryByText("vpc-01")).toBeNull();
+
+    const collapseUnchanged = await agentAct([
+      { ref: "Hide unchanged resources", action: "press" },
+    ]);
+    expect(collapseUnchanged.ok, collapseUnchanged.error?.message).toBe(true);
+    expect(screen.queryByRole("navigation", { name: "Unchanged resources pagination" })).toBeNull();
   });
 
   test("clamps large diff blocks over 40 lines and expands them on demand", async () => {

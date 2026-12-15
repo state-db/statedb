@@ -19,10 +19,15 @@ import {
 import {
   canonicalOperationCategory,
   changesEmptyState,
+  matchesResourceQuery,
   type OperationFilter,
 } from "@/components/run/run-model";
 import { RunOutputsCard } from "@/components/run/RunOutputsCard";
-import { UnchangedResourcesCard } from "@/components/run/UnchangedResourcesCard";
+import {
+  buildUnchangedItems,
+  UNCHANGED_PAGE_SIZE,
+  UnchangedResourcesCard,
+} from "@/components/run/UnchangedResourcesCard";
 import {
   SdkCheckbox,
   SdkPagination,
@@ -221,7 +226,31 @@ export function RunChangesPanel({
     changedOutputsCount: changedOutputs.length,
   });
 
-  const hasUnchanged = changes.unchanged.length > 0 || changes.activity.length > 0;
+  const allUnchanged = useMemo(
+    () => buildUnchangedItems(changes.unchanged, changes.activity),
+    [changes.activity, changes.unchanged],
+  );
+
+  const filteredUnchanged = useMemo(
+    () =>
+      needle
+        ? allUnchanged.filter((item) => matchesResourceQuery(item.change, needle))
+        : allUnchanged,
+    [allUnchanged, needle],
+  );
+
+  const unchangedPageCount = Math.max(1, Math.ceil(filteredUnchanged.length / UNCHANGED_PAGE_SIZE));
+  const safeUnchangedPage = Math.min(Math.max(1, state.unchangedPage), unchangedPageCount);
+  const unchangedPageItems = useMemo(
+    () =>
+      filteredUnchanged.slice(
+        (safeUnchangedPage - 1) * UNCHANGED_PAGE_SIZE,
+        safeUnchangedPage * UNCHANGED_PAGE_SIZE,
+      ),
+    [filteredUnchanged, safeUnchangedPage],
+  );
+
+  const hasUnchanged = allUnchanged.length > 0;
   const showOutputs = changedOutputs.length > 0 || (live && orderedChanged.length > 0);
 
   return (
@@ -383,9 +412,12 @@ export function RunChangesPanel({
 
                   {hasUnchanged && (
                     <UnchangedResourcesCard
-                      unchanged={changes.unchanged}
-                      activity={changes.activity}
-                      query={state.query}
+                      items={unchangedPageItems}
+                      totalCount={allUnchanged.length}
+                      filteredCount={filteredUnchanged.length}
+                      unchangedCount={changes.unchanged.length}
+                      activityCount={changes.activity.length}
+                      filtered={Boolean(needle)}
                       open={state.unchangedOpen}
                       onOpenChange={(open) =>
                         onStateChange((current) => ({
@@ -393,10 +425,6 @@ export function RunChangesPanel({
                           unchangedOpen: open,
                           unchangedPage: 1,
                         }))
-                      }
-                      page={state.unchangedPage}
-                      onPageChange={(unchangedPage) =>
-                        onStateChange((current) => ({ ...current, unchangedPage }))
                       }
                       spaced={filteredChanged.length > 0}
                     />
@@ -426,6 +454,21 @@ export function RunChangesPanel({
           pageCount={pageCount}
           pageSize={PAGE_SIZE}
           onPageChange={(page) => onStateChange((current) => ({ ...current, page }))}
+        />
+      )}
+
+      {hasUnchanged && state.unchangedOpen && unchangedPageCount > 1 && (
+        <SdkPagination
+          label="Unchanged resources pagination"
+          jumpLabel="Jump to unchanged resources page"
+          noun="resources"
+          totalItems={filteredUnchanged.length}
+          page={safeUnchangedPage}
+          pageCount={unchangedPageCount}
+          pageSize={UNCHANGED_PAGE_SIZE}
+          onPageChange={(unchangedPage) =>
+            onStateChange((current) => ({ ...current, unchangedPage }))
+          }
         />
       )}
     </section>
