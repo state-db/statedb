@@ -25,7 +25,7 @@ import {
   type SdkColumn,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass, sdkDialogBackdropClass, sdkDialogContentClass } from "@/components/sdk/styles";
-import { api, UnauthorizedError, type OidcProvider, type OidcProviderWrite } from "@/lib/api";
+import { api, type OidcProvider, type OidcProviderWrite } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const PROVIDERS_KEY = ["admin", "providers"] as const;
@@ -60,9 +60,7 @@ export function AdminProvidersPage() {
     onSuccess: (provider) => {
       toast.success(provider.enabled ? `${provider.name} enabled` : `${provider.name} disabled`);
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) toast.error(errorMessage(error));
-    },
+    meta: { errorToast: true, fallbackError: "The provider could not be saved." },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY }),
   });
   const toggleProvider = toggle.mutate;
@@ -246,9 +244,7 @@ function ProviderDialog({ provider }: { provider: OidcProvider | null }) {
       void queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY });
       toast.success(`${saved.name} ${editing ? "updated" : "added"}`);
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) toast.error(errorMessage(error));
-    },
+    meta: { errorToast: true, fallbackError: "The provider could not be saved." },
   });
   const set = (field: keyof ProviderForm) => (value: string) => setValues((current) => ({ ...current, [field]: value }));
 
@@ -383,8 +379,4 @@ export function providerWrite(values: ProviderForm, editing: boolean): OidcProvi
     scopes: parseScopes(values.scopes),
     ...(!editing && { enabled: false }),
   };
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error && error.message !== "" ? error.message : "The provider could not be saved.";
 }

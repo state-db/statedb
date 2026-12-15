@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
 import { toast } from "@ui-sdk/react/toast";
 
 import { SdkToaster } from "@/components/sdk/controls";
 import { api, type AdminCompactionJob, type AdminLock } from "@/lib/api";
+import { createQueryClient } from "@/lib/query-client";
 import { AdminOperationsPage } from "@/routes/admin-operations";
 import { createTestRouter } from "@/test/dom";
 
@@ -75,7 +76,7 @@ function renderPage({
   const jobsSpy = spyOn(api.admin.operations, "compactionJobs").mockImplementation(
     typeof jobs === "function" ? jobs : () => Promise.resolve(jobs),
   );
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
+  const client = createQueryClient({ retry: false, retryDelay: 0 });
   const { Provider } = createTestRouter(
     () => (
       <QueryClientProvider client={client}>

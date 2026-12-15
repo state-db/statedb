@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { toast } from "@ui-sdk/react/toast";
 
 import {
   NotFoundError,
@@ -9,6 +10,8 @@ import {
 import { createQueryClient, shouldRetryQuery } from "@/lib/query-client";
 
 afterEach(() => {
+  mock.restore();
+  toast.dismiss();
   resetLoginRedirectForTest();
   window.history.replaceState(null, "", "/console/acme/platform/prod");
 });
@@ -126,5 +129,34 @@ describe("createQueryClient", () => {
     ]);
 
     expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  test("shows error toasts from mutation meta and suppresses them on UnauthorizedError", async () => {
+    const errorToast = spyOn(toast, "error");
+    const onUnauthorized = mock(() => {});
+    const client = createQueryClient({ onUnauthorized, retryDelay: 0 });
+
+    const titled = client.getMutationCache().build(client, {
+      mutationFn: () => Promise.reject(new Error("lock held")),
+      meta: { errorToast: "Could not unlock stack" },
+    });
+    await catchError(titled.execute(undefined));
+    expect(errorToast).toHaveBeenCalledWith("Could not unlock stack", { description: "lock held" });
+
+    const messageOnly = client.getMutationCache().build(client, {
+      mutationFn: () => Promise.reject(new Error("already exists")),
+      meta: { errorToast: true },
+    });
+    await catchError(messageOnly.execute(undefined));
+    expect(errorToast).toHaveBeenCalledWith("already exists");
+
+    errorToast.mockClear();
+    const unauthorized = client.getMutationCache().build(client, {
+      mutationFn: () => Promise.reject(new UnauthorizedError()),
+      meta: { errorToast: "Could not unlock stack" },
+    });
+    await catchError(unauthorized.execute(undefined));
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(errorToast).not.toHaveBeenCalled();
   });
 });

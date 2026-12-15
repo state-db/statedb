@@ -25,7 +25,6 @@ import {
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
 import {
   api,
-  UnauthorizedError,
   type AdminCompactionJob,
   type AdminLock,
 } from "@/lib/api";
@@ -85,11 +84,7 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
         }),
       ]);
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) {
-        toast.error("Could not force unlock stack", { description: error.message });
-      }
-    },
+    meta: { errorToast: "Could not force unlock stack" },
   });
   const forceUnlock = unlock.mutateAsync;
 

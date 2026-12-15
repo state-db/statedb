@@ -2,6 +2,7 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 
 import {
   api,
+  isLoginRedirectPending,
   redirectToLogin,
   resetLoginRedirectForTest,
   UnauthorizedError,
@@ -67,5 +68,21 @@ describe("redirectToLogin", () => {
     redirectToLogin(navigate);
 
     expect(navigate).not.toHaveBeenCalled();
+    expect(isLoginRedirectPending()).toBe(false);
+  });
+
+  test("clears the redirect latch when restored from bfcache", () => {
+    window.history.replaceState(null, "", "/console/acme/platform/prod");
+    const navigate = mock(() => {});
+
+    redirectToLogin(navigate);
+    expect(isLoginRedirectPending()).toBe(true);
+    expect(navigate).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true }));
+    expect(isLoginRedirectPending()).toBe(false);
+
+    redirectToLogin(navigate);
+    expect(navigate).toHaveBeenCalledTimes(2);
   });
 });

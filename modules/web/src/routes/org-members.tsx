@@ -32,7 +32,7 @@ import {
   sdkSelectItemClass,
   sdkStandaloneInputClass,
 } from "@/components/sdk/styles";
-import { api, UnauthorizedError, type CurrentUser, type HumanRole, type OrganizationMember, type UserCandidate } from "@/lib/api";
+import { api, type CurrentUser, type HumanRole, type OrganizationMember, type UserCandidate } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const ROLE_OPTIONS: { value: HumanRole; label: string }[] = [
@@ -72,9 +72,7 @@ export function OrganizationMembersPage({ org }: { org: string }) {
         members.map((member) => (member.userId === id ? { ...member, role } : member)),
       );
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) toast.error(error.message);
-    },
+    meta: { errorToast: true },
     onSettled: () => void qc.invalidateQueries({ queryKey: key }),
   });
   const remove = useMutation({
@@ -83,9 +81,7 @@ export function OrganizationMembersPage({ org }: { org: string }) {
       void qc.invalidateQueries({ queryKey: key });
       toast.success("Member removed");
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) toast.error(error.message);
-    },
+    meta: { errorToast: true },
   });
   const changeRole = update.mutate;
   const removeMember = remove.mutateAsync;
@@ -253,9 +249,7 @@ function AddMember({ org, onAdded }: { org: string; onAdded: () => void }) {
       onAdded();
       toast.success("Member added");
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) toast.error(error.message);
-    },
+    meta: { errorToast: true },
   });
 
   return (

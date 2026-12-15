@@ -17,7 +17,7 @@ import {
   type SdkColumn,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
-import { api, UnauthorizedError, type AdminOrganization } from "@/lib/api";
+import { api, type AdminOrganization } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const KEY = ["admin", "orgs"] as const;
@@ -40,9 +40,7 @@ export function AdminOrganizationsPage() {
       void qc.invalidateQueries({ queryKey: KEY });
       toast.success("Organization deleted");
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) toast.error(error.message);
-    },
+    meta: { errorToast: true },
   });
   const deleteOrg = del.mutateAsync;
 
@@ -178,9 +176,7 @@ function CreateOrganization() {
       void qc.invalidateQueries({ queryKey: KEY });
       toast.success("Organization created");
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) toast.error(error.message);
-    },
+    meta: { errorToast: true },
   });
 
   const nameError = submitted || name.length > 0 ? orgNameError(name) : undefined;

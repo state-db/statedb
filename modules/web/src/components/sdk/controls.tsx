@@ -70,7 +70,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { isLoginPath, UnauthorizedError } from "@/lib/api";
+import { isLoginRedirectPending, UnauthorizedError } from "@/lib/api";
 
 import {
   focusRing,
@@ -934,7 +934,7 @@ export function SdkLoadError({
   onRetry: () => void;
   retryLabel?: string;
 }) {
-  if (error instanceof UnauthorizedError && !isLoginPath()) {
+  if (error instanceof UnauthorizedError && isLoginRedirectPending()) {
     return null;
   }
   return (

@@ -5,7 +5,13 @@ import { createAgent } from "@ui-sdk/react/agent";
 import { toast } from "@ui-sdk/react/toast";
 
 import { SdkToaster } from "@/components/sdk/controls";
-import { api, UnauthorizedError, type ApiToken } from "@/lib/api";
+import {
+  api,
+  redirectToLogin,
+  resetLoginRedirectForTest,
+  UnauthorizedError,
+  type ApiToken,
+} from "@/lib/api";
 import { createQueryClient } from "@/lib/query-client";
 import { AccountTokensPage } from "@/routes/account-tokens";
 
@@ -22,6 +28,7 @@ afterEach(() => {
   toast.dismiss();
   window.localStorage.clear();
   approveConfirm = false;
+  resetLoginRedirectForTest();
 });
 
 function token(id: string, description: string, overrides: Partial<ApiToken> = {}): ApiToken {
@@ -176,10 +183,13 @@ describe("Account tokens page", () => {
   });
 
   test("suppresses load errors and mutation toasts while redirecting on 401", async () => {
-    const onUnauthorized = mock(() => {});
+    const navigate = mock(() => {});
     spyOn(api.tokens, "list").mockImplementation(() => Promise.reject(new UnauthorizedError()));
     spyOn(api.tokens, "mintCli").mockImplementation(() => Promise.reject(new UnauthorizedError()));
-    const client = createQueryClient({ onUnauthorized, retryDelay: 0 });
+    const client = createQueryClient({
+      onUnauthorized: () => redirectToLogin(navigate),
+      retryDelay: 0,
+    });
     render(
       <QueryClientProvider client={client}>
         <SdkToaster />
@@ -187,12 +197,13 @@ describe("Account tokens page", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Could not load tokens")).toBeNull();
 
     const created = await agent.act({ steps: [{ ref: "Create CLI token", action: "press" }] });
     expect(created.ok, created.error?.message).toBe(true);
-    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.tokens.mintCli).toHaveBeenCalledTimes(1));
+    expect(navigate).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("unauthorized")).toBeNull();
   });
 });

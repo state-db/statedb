@@ -718,8 +718,20 @@ export const api = {
 const LOGIN_PATH = "/console/login";
 let loginRedirectPending = false;
 
+if (typeof window !== "undefined") {
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+      loginRedirectPending = false;
+    }
+  });
+}
+
 export function isLoginPath(pathname = window.location.pathname): boolean {
   return pathname === LOGIN_PATH || pathname === `${LOGIN_PATH}/`;
+}
+
+export function isLoginRedirectPending(): boolean {
+  return loginRedirectPending;
 }
 
 /**

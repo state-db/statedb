@@ -16,7 +16,7 @@ import {
   type SdkColumn,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
-import { api, UnauthorizedError, type ApiToken } from "@/lib/api";
+import { api, type ApiToken } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const TOKENS_KEY = ["tokens"] as const;
@@ -36,11 +36,7 @@ export function AccountTokensPage() {
       );
       toast.success("Token revoked");
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) {
-        toast.error(error instanceof Error ? error.message : "Could not revoke token");
-      }
-    },
+    meta: { errorToast: true, fallbackError: "Could not revoke token" },
   });
   const mintCli = useMutation({
     mutationFn: api.tokens.mintCli,
@@ -48,11 +44,7 @@ export function AccountTokensPage() {
       setRawToken(token.token);
       void queryClient.invalidateQueries({ queryKey: TOKENS_KEY });
     },
-    onError: (error) => {
-      if (!(error instanceof UnauthorizedError)) {
-        toast.error(error instanceof Error ? error.message : "Could not create token");
-      }
-    },
+    meta: { errorToast: true, fallbackError: "Could not create token" },
   });
 
   const tokens = query.data;
