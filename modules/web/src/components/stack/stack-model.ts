@@ -35,7 +35,13 @@ export interface ResourceListRow {
   searchText: string;
 }
 
+export interface ResourceIdentity {
+  key: string;
+  name: string;
+}
+
 export interface ResourceTreeModel {
+  identities: Map<PulumiResource, ResourceIdentity>;
   roots: PulumiResource[];
   children: Map<string, PulumiResource[]>;
   childCounts: Map<string, number>;
@@ -50,6 +56,37 @@ export interface ProviderCount {
 export function resourceName(resource: PulumiResource): string {
   const parts = resource.urn.split("::");
   return parts[parts.length - 1] ?? resource.urn;
+}
+
+// Pulumi lets a URN repeat only when all but at most one of its entries has `delete: true`.
+export function resourceIdentities(resources: PulumiResource[]): Map<PulumiResource, ResourceIdentity> {
+  const byUrn = new Map<string, PulumiResource[]>();
+  for (const resource of resources) {
+    byUrn.set(resource.urn, [...(byUrn.get(resource.urn) ?? []), resource]);
+  }
+  const identities = new Map<PulumiResource, ResourceIdentity>();
+  for (const [urn, entries] of byUrn) {
+    const pending = entries.filter((resource) => resource.delete);
+    entries.forEach((resource, index) => {
+      const ordinal = pending.length > 1 ? ` ${pending.indexOf(resource) + 1}` : "";
+      identities.set(resource, {
+        key: index === 0 ? urn : JSON.stringify([urn, index]),
+        name: resource.delete ? `pending-delete copy${ordinal} of ${resourceName(resource)}` : resourceName(resource),
+      });
+    });
+  }
+  return identities;
+}
+
+export function indexResourcesByUrn(resources: PulumiResource[]): Map<string, PulumiResource> {
+  const byUrn = new Map<string, PulumiResource>();
+  for (const resource of resources) {
+    const existing = byUrn.get(resource.urn);
+    if (!existing || (existing.delete && !resource.delete)) {
+      byUrn.set(resource.urn, resource);
+    }
+  }
+  return byUrn;
 }
 
 export function resourceType(resource: PulumiResource): string {
@@ -178,8 +215,8 @@ export function buildResourceTree(
   allResources: PulumiResource[],
   options: { includeAncestors?: boolean } = {},
 ): ResourceTreeModel {
-  const byUrn = new Map(allResources.map((resource) => [resource.urn, resource]));
-  const included = new Set(resources.map((resource) => resource.urn));
+  const byUrn = indexResourcesByUrn(allResources);
+  const included = new Set<PulumiResource>(resources);
   const autoExpanded = new Set<string>();
 
   if (options.includeAncestors) {
@@ -187,7 +224,7 @@ export function buildResourceTree(
       const seen = new Set<string>([resource.urn]);
       let parent = resource.parent ? byUrn.get(resource.parent) : undefined;
       while (parent && !seen.has(parent.urn)) {
-        included.add(parent.urn);
+        included.add(parent);
         autoExpanded.add(parent.urn);
         seen.add(parent.urn);
         parent = parent.parent ? byUrn.get(parent.parent) : undefined;
@@ -195,20 +232,22 @@ export function buildResourceTree(
     }
   }
 
-  const ordered = [
-    ...allResources.filter((resource) => included.has(resource.urn)),
-    ...resources.filter((resource) => !byUrn.has(resource.urn)),
-  ];
-  const visibleUrns = new Set(ordered.map((resource) => resource.urn));
+  const listed = new Set(allResources);
+  const unlisted = resources.filter((resource) => !listed.has(resource));
+  const ordered = [...allResources.filter((resource) => included.has(resource)), ...unlisted];
+  const identities = resourceIdentities([...allResources, ...unlisted]);
+  const visibleByUrn = indexResourcesByUrn(ordered);
   const children = new Map<string, PulumiResource[]>();
 
   for (const resource of ordered) {
-    if (!resource.parent || !visibleUrns.has(resource.parent)) continue;
-    const bucket = children.get(resource.parent);
+    const parent = resource.parent ? visibleByUrn.get(resource.parent) : undefined;
+    if (!parent) continue;
+    const parentKey = identities.get(parent)!.key;
+    const bucket = children.get(parentKey);
     if (bucket) {
       bucket.push(resource);
     } else {
-      children.set(resource.parent, [resource]);
+      children.set(parentKey, [resource]);
     }
   }
 
@@ -218,7 +257,8 @@ export function buildResourceTree(
   }
 
   return {
-    roots: ordered.filter((resource) => !resource.parent || !visibleUrns.has(resource.parent)),
+    identities,
+    roots: ordered.filter((resource) => !resource.parent || !visibleByUrn.has(resource.parent)),
     children,
     childCounts,
     autoExpanded,
@@ -238,22 +278,22 @@ export function buildTreeData(model: ResourceTreeModel): {
   const expandAll = totalCount <= TREE_EXPAND_ALL_LIMIT;
 
   function toNode(resource: PulumiResource, depth: number): TreeItemData {
-    const kids = model.children.get(resource.urn) ?? [];
+    const identity = model.identities.get(resource)!;
+    const key = identity.key;
+    const label = resource.delete ? identity.name : `${resourceName(resource)} ${resourceType(resource)}`;
+    const kids = model.children.get(key) ?? [];
     if (kids.length > 0) {
-      branchValues.push(resource.urn);
+      branchValues.push(key);
       if (model.autoExpanded.has(resource.urn) || defaultTreeBranchOpen(depth, { expandAll })) {
-        defaultExpanded.push(resource.urn);
+        defaultExpanded.push(key);
       }
       return {
-        value: resource.urn,
-        label: `${resourceName(resource)} ${resourceType(resource)}`,
+        value: key,
+        label,
         children: kids.map((child) => toNode(child, depth + 1)),
       };
     }
-    return {
-      value: resource.urn,
-      label: `${resourceName(resource)} ${resourceType(resource)}`,
-    };
+    return { value: key, label };
   }
 
   return {
@@ -279,7 +319,7 @@ export function computeDependentsMap(resources: PulumiResource[]): Map<string, P
   const add = (targetUrn: string, dependent: PulumiResource) => {
     const list = map.get(targetUrn);
     if (list) {
-      if (!list.some((item) => item.urn === dependent.urn)) {
+      if (!list.includes(dependent)) {
         list.push(dependent);
       }
     } else {
