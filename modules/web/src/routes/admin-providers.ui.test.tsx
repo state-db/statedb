@@ -6,6 +6,7 @@ import { toast } from "@ui-sdk/react/toast";
 
 import { api, type OidcProvider } from "@/lib/api";
 import { AdminProvidersPage } from "@/routes/admin-providers";
+import { assertNoLabelCollisions } from "@/test/agent";
 import { createTestRouter } from "@/test/dom";
 
 let approveConfirm = false;
@@ -60,18 +61,16 @@ function renderPage(providers: OidcProvider[]) {
 }
 
 function namedControls() {
-  const entries = agent
-    .snapshot()
-    .filter((entry) => !entry.offPage && entry.component !== "more" && entry.component !== "closed");
-  for (const entry of entries) {
-    expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
-  }
-  return entries.map((entry) => entry.label);
+  return assertNoLabelCollisions(agent).map((entry) => entry.label);
 }
 
 describe("OIDC providers page", () => {
   test("names every control and keeps env-managed providers read-only", async () => {
-    renderPage([provider("corp"), provider("envsso", { envManaged: true })]);
+    renderPage([
+      provider("corp", { id: "00000000-0000-0000-0000-0000corp" }),
+      provider("corp-eu", { id: "00000000-0000-0000-0000-00corpeu" }),
+      provider("envsso", { id: "00000000-0000-0000-0000-00envsso", envManaged: true }),
+    ]);
     await screen.findByRole("table", { name: "OIDC providers" });
 
     const labels = namedControls();
@@ -79,17 +78,20 @@ describe("OIDC providers page", () => {
       "Add provider",
       "Filter providers",
       "Sort by Name",
-      "Enable corp",
-      "Edit corp",
-      "Copy callback URL for corp",
-      "Copy callback URL for envsso",
+      "Enable corp (#0000corp)",
+      "Edit corp (#0000corp)",
+      "Copy callback URL for corp (#0000corp)",
+      "Enable corp-eu (#00corpeu)",
+      "Edit corp-eu (#00corpeu)",
+      "Copy callback URL for corp-eu (#00corpeu)",
+      "Copy callback URL for envsso (#00envsso)",
       "Why envsso is read-only",
     ]) {
       expect(labels, `${label} is missing from the snapshot`).toContain(label);
     }
     expect(new Set(labels).size, "control names are unique").toBe(labels.length);
-    expect(labels).not.toContain("Edit envsso");
-    expect(screen.getByRole("switch", { name: "Enable envsso" }).hasAttribute("data-disabled")).toBe(true);
+    expect(labels).not.toContain("Edit envsso (#00envsso)");
+    expect(screen.getByRole("switch", { name: "Enable envsso (#00envsso)" }).hasAttribute("data-disabled")).toBe(true);
   });
 
   test("validates and creates a provider without exposing the secret", async () => {
@@ -152,9 +154,10 @@ describe("OIDC providers page", () => {
     const { update } = renderPage([provider("corp")]);
     await screen.findByRole("table", { name: "OIDC providers" });
 
-    const opened = await agent.act({ steps: [{ ref: "Edit corp", action: "press" }] });
+    const opened = await agent.act({ steps: [{ ref: "Edit corp (#id-corp)", action: "press" }] });
     expect(opened.ok, opened.error?.message).toBe(true);
-    await screen.findByRole("dialog", { name: "Edit corp" });
+    await screen.findByRole("dialog", { name: "Edit OIDC provider corp (#id-corp)" });
+    namedControls();
 
     const saved = await agent.act({
       steps: [
@@ -180,16 +183,16 @@ describe("OIDC providers page", () => {
     const { update } = renderPage([provider("corp"), provider("backup", { enabled: false })]);
     await screen.findByRole("table", { name: "OIDC providers" });
 
-    const enabled = await agent.act({ steps: [{ ref: "Enable backup", action: "toggle" }] });
+    const enabled = await agent.act({ steps: [{ ref: "Enable backup (#d-backup)", action: "toggle" }] });
     expect(enabled.ok, enabled.error?.message).toBe(true);
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0].slice(0, 2)).toEqual(["id-backup", { enabled: true }]);
 
-    const disabledOne = await agent.act({ steps: [{ ref: "Enable backup", action: "toggle" }] });
+    const disabledOne = await agent.act({ steps: [{ ref: "Enable backup (#d-backup)", action: "toggle" }] });
     expect(disabledOne.ok, disabledOne.error?.message).toBe(true);
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
 
-    const lastOff = await agent.act({ steps: [{ ref: "Enable corp", action: "toggle" }] });
+    const lastOff = await agent.act({ steps: [{ ref: "Enable corp (#id-corp)", action: "toggle" }] });
     expect(lastOff.ok, lastOff.error?.message).toBe(true);
     await screen.findByRole("alertdialog", { name: "Disable the last OIDC provider?" });
     expect(update).toHaveBeenCalledTimes(2);
@@ -209,11 +212,11 @@ describe("OIDC providers page", () => {
     const { update } = renderPage([provider("corp")]);
     await screen.findByRole("table", { name: "OIDC providers" });
 
-    fireEvent.click(screen.getByRole("switch", { name: "Enable corp" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Enable corp (#id-corp)" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Disable the last OIDC provider?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(screen.getByRole("switch", { name: "Enable corp" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Enable corp (#id-corp)" }).getAttribute("aria-checked")).toBe("true");
     expect(update).not.toHaveBeenCalled();
   });
 });

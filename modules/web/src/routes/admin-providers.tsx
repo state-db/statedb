@@ -31,6 +31,10 @@ import { cn } from "@/lib/utils";
 const PROVIDERS_KEY = ["admin", "providers"] as const;
 const NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+function providerLabel(provider: Pick<OidcProvider, "id" | "name">) {
+  return `${provider.name} (#${provider.id.slice(-8)})`;
+}
+
 export type ProviderForm = {
   name: string;
   issuerUrl: string;
@@ -117,7 +121,7 @@ export function AdminProvidersPage() {
               </code>
               <SdkCopyButton
                 value={value}
-                label={`Copy callback URL for ${provider.name}`}
+                label={`Copy callback URL for ${providerLabel(provider)}`}
                 toastMessage="Callback URL copied"
               />
             </div>
@@ -129,7 +133,7 @@ export function AdminProvidersPage() {
         header: "Enabled",
         cell: (provider) => (
           <SdkSwitch
-            label={`Enable ${provider.name}`}
+            label={`Enable ${providerLabel(provider)}`}
             hideLabel
             checked={provider.enabled && confirmDisable?.id !== provider.id}
             disabled={provider.envManaged}
@@ -260,9 +264,9 @@ function ProviderDialog({ provider }: { provider: OidcProvider | null }) {
           </>
         )
       }
-      triggerLabel={provider ? `Edit ${provider.name}` : undefined}
+      triggerLabel={provider ? `Edit ${providerLabel(provider)}` : undefined}
       triggerClassName={editing ? sdkButtonClass("ghost", "icon") : undefined}
-      title={provider ? `Edit ${provider.name}` : "Add an OIDC provider"}
+      title={provider ? `Edit OIDC provider ${providerLabel(provider)}` : "Add an OIDC provider"}
       description={
         editing
           ? "Update the connection settings. Leave the secret blank to keep it unchanged."

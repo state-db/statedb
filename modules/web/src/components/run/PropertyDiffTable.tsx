@@ -44,7 +44,13 @@ export function alignedLabelWidth(labels: string[]): number {
   return width;
 }
 
-export function PropertyDiffTable({ items }: { items: PropertyTableItem[] }) {
+export function PropertyDiffTable({
+  items,
+  resourceLabel,
+}: {
+  items: PropertyTableItem[];
+  resourceLabel: string;
+}) {
   const [showAllRows, setShowAllRows] = useState(false);
   const clamped = !showAllRows && items.length > LARGE_PROPERTY_LIST_THRESHOLD;
   const visible = clamped ? items.slice(0, COLLAPSED_PROPERTY_ROWS) : items;
@@ -59,12 +65,17 @@ export function PropertyDiffTable({ items }: { items: PropertyTableItem[] }) {
           label={item.label}
           view={item.view}
           labelWidth={labelWidth}
+          resourceLabel={resourceLabel}
         />
       ))}
       {hiddenCount > 0 && (
         <div>
           {"    … "}
-          <Button onClick={() => setShowAllRows(true)} className={linkButton}>
+          <Button
+            aria-label={`Show ${hiddenCount} more ${hiddenCount === 1 ? "property" : "properties"} on ${resourceLabel}`}
+            onClick={() => setShowAllRows(true)}
+            className={linkButton}
+          >
             Show {hiddenCount} more {hiddenCount === 1 ? "property" : "properties"}
           </Button>
         </div>
@@ -99,11 +110,14 @@ export function PropertyDiffRow({
   label,
   view,
   labelWidth = 0,
+  resourceLabel,
 }: {
   label: string;
   view: PropertyView;
   labelWidth?: number;
+  resourceLabel: string;
 }) {
+  const scope = `${label} on ${resourceLabel}`;
   const { sign, tone, tint } = headerSign(view);
   const hint =
     view.kind === "lines" || view.kind === "formatting" || view.kind === "plain"
@@ -160,8 +174,8 @@ export function PropertyDiffRow({
           </>
         )}
       </div>
-      {view.kind === "lines" && <DiffBlock lines={view.lines} />}
-      {view.kind === "plain" && view.block && <PlainValue mode={view.mode} text={view.text} />}
+      {view.kind === "lines" && <DiffBlock lines={view.lines} scope={scope} />}
+      {view.kind === "plain" && view.block && <PlainValue mode={view.mode} text={view.text} scope={scope} />}
     </div>
   );
 }
@@ -200,7 +214,15 @@ export function InlineDiff({
   );
 }
 
-export function PlainValue({ mode, text }: { mode: "create" | "delete"; text: string }) {
+export function PlainValue({
+  mode,
+  text,
+  scope,
+}: {
+  mode: "create" | "delete";
+  text: string;
+  scope: string;
+}) {
   const [expanded, setExpanded] = useState(false);
   const lineList = text.split("\n");
   const tooManyLines = lineList.length > LARGE_BLOCK_THRESHOLD;
@@ -213,6 +235,14 @@ export function PlainValue({ mode, text }: { mode: "create" | "delete"; text: st
         ? lineList.slice(0, COLLAPSED_BLOCK_LINES)
         : `${text.slice(0, LARGE_SCALAR_CHARS)}…`.split("\n");
 
+  const toggleText = expanded
+    ? tooManyLines
+      ? "Show fewer lines"
+      : "Show less"
+    : tooManyLines
+      ? `Show all ${lineList.length.toLocaleString()} lines`
+      : "Show full value";
+
   return (
     <div className={mode === "delete" ? "text-haze-lit" : undefined}>
       {shown.map((line, index) => (
@@ -223,14 +253,12 @@ export function PlainValue({ mode, text }: { mode: "create" | "delete"; text: st
       {(tooManyLines || tooManyChars) && (
         <div className="pl-[4ch] text-haze">
           {"… "}
-          <Button onClick={() => setExpanded((current) => !current)} className={linkButton}>
-            {expanded
-              ? tooManyLines
-                ? "Show fewer lines"
-                : "Show less"
-              : tooManyLines
-                ? `Show all ${lineList.length.toLocaleString()} lines`
-                : "Show full value"}
+          <Button
+            aria-label={`${toggleText} of ${scope}`}
+            onClick={() => setExpanded((current) => !current)}
+            className={linkButton}
+          >
+            {toggleText}
           </Button>
         </div>
       )}
@@ -244,10 +272,11 @@ const lineTone: Record<DiffLine["sign"], string> = {
   " ": "",
 };
 
-export function DiffBlock({ lines }: { lines: DiffLine[] }) {
+export function DiffBlock({ lines, scope }: { lines: DiffLine[]; scope: string }) {
   const [expanded, setExpanded] = useState(false);
   const needsClamp = lines.length > LARGE_BLOCK_THRESHOLD;
   const visibleLines = needsClamp && !expanded ? lines.slice(0, COLLAPSED_BLOCK_LINES) : lines;
+  const toggleText = expanded ? "Show fewer lines" : `Show all ${lines.length.toLocaleString()} lines`;
 
   return (
     <div>
@@ -284,8 +313,12 @@ export function DiffBlock({ lines }: { lines: DiffLine[] }) {
       {needsClamp && (
         <div className="pl-[4ch] text-haze">
           {"… "}
-          <Button onClick={() => setExpanded((current) => !current)} className={linkButton}>
-            {expanded ? "Show fewer lines" : `Show all ${lines.length.toLocaleString()} lines`}
+          <Button
+            aria-label={`${toggleText} of ${scope}`}
+            onClick={() => setExpanded((current) => !current)}
+            className={linkButton}
+          >
+            {toggleText}
           </Button>
         </div>
       )}

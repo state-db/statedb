@@ -14,6 +14,7 @@ import {
 import { useRunEvents, type RunEventsFetcher } from "@/components/run/use-run-events";
 import type { RunDetail, RunEvent, UpdateHistoryPage, UpdateHistoryRow } from "@/lib/api";
 import { RunDetailView } from "@/routes/run-detail";
+import { assertNoLabelCollisions } from "@/test/agent";
 import { createTestRouter } from "@/test/dom";
 
 const agent = createAgent();
@@ -404,16 +405,7 @@ const SAMPLE_EVENTS: RunEvent[] = [
 ];
 
 function assertEveryControlNamed() {
-  const entries = agent
-    .snapshot()
-    .filter(
-      (entry) =>
-        !entry.offPage && entry.component !== "more" && entry.component !== "closed",
-    );
-  for (const entry of entries) {
-    expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
-  }
-  return entries;
+  return assertNoLabelCollisions(agent);
 }
 
 async function agentAct(steps: Parameters<typeof agent.act>[0]["steps"]) {
@@ -498,7 +490,7 @@ describe("Run detail workspace", () => {
       "Filter changes",
       "Filter by operation",
       "Collapse all changes",
-      "Show internal properties",
+      "Include internal properties",
       "Show unchanged resources",
     ]) {
       expect(initialLabels, `${label} missing from Changes snapshot`).toContain(label);
@@ -544,7 +536,7 @@ describe("Run detail workspace", () => {
     expect(screen.queryByText("forces replacement")).toBeNull();
 
     const toggleInternal = await agentAct([
-      { ref: "Show internal properties", action: "toggle" },
+      { ref: "Include internal properties", action: "toggle" },
     ]);
     expect(toggleInternal.ok, toggleInternal.error?.message).toBe(true);
     expect(screen.getByText("__defaults")).toBeTruthy();
@@ -699,7 +691,7 @@ describe("Run detail workspace", () => {
     expect(screen.getByText("text → JSON")).toBeTruthy();
     expect(screen.getByText(/"Version": "2012-10-17"/)).toBeTruthy();
 
-    const internalCheckbox = screen.getByRole("checkbox", { name: "Show internal properties" });
+    const internalCheckbox = screen.getByRole("checkbox", { name: "Include internal properties" });
     internalCheckbox.focus();
     await user.keyboard(" ");
     expect(internalCheckbox.getAttribute("aria-checked")).toBe("true");
@@ -924,11 +916,15 @@ describe("Run detail workspace", () => {
     expect(openResource.ok, openResource.error?.message).toBe(true);
     expect(screen.getByText("text → JSON")).toBeTruthy();
     expect(screen.queryByText(/"Stmt10"/)).toBeNull();
-    const showAllBtn = screen.getByRole("button", { name: /Show all \d+ lines/ });
-    const expandLines = await agentAct([{ ref: showAllBtn.textContent, action: "press" }]);
+    const showAllBtn = screen.getByRole("button", { name: /Show all \d+ lines of policy on assets \(aws:s3\/bucketPolicy:BucketPolicy\)/ });
+    const expandLines = await agentAct([{ ref: showAllBtn.getAttribute("aria-label")!, action: "press" }]);
     expect(expandLines.ok, expandLines.error?.message).toBe(true);
     expect(screen.getByText(/"Stmt10"/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Show fewer lines" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Show fewer lines of policy on assets (aws:s3/bucketPolicy:BucketPolicy)",
+      }),
+    ).toBeTruthy();
     assertEveryControlNamed();
   });
 
@@ -1114,5 +1110,138 @@ describe("Run detail workspace", () => {
     const mounted = render(<AbortHarness />);
     mounted.unmount();
     expect(aborted).toBe(true);
+  });
+
+  test("keeps internal-only prompts and clamped diff expansion controls free of label collisions", async () => {
+    const manyProps = (prefix: string) =>
+      Array.from({ length: 32 }, (_, index) => ({
+        path: `${prefix}${index}`,
+        kind: "add" as const,
+        internal: false,
+        secret: false,
+        oldPresent: false,
+        oldValue: null,
+        newPresent: true,
+        newValue: `val-${index}`,
+      }));
+
+    const longObject = Object.fromEntries(
+      Array.from({ length: 45 }, (_, index) => [`key_${index}`, `value-${index}`]),
+    );
+    const longScalar = "x".repeat(2_200);
+
+    const run = makeRun({
+      changes: {
+        changed: [
+          {
+            sequence: 1,
+            urn: POLICY_URN,
+            type: "aws:s3/bucketPolicy:BucketPolicy",
+            name: "assets",
+            op: "update",
+            properties: [
+              {
+                path: "__defaults",
+                kind: "update",
+                internal: true,
+                secret: false,
+                oldPresent: true,
+                oldValue: ["acl"],
+                newPresent: true,
+                newValue: ["acl", "policy"],
+              },
+            ],
+          },
+          {
+            sequence: 2,
+            urn: BUCKET_URN,
+            type: "aws:s3/bucket:Bucket",
+            name: "assets",
+            op: "update",
+            properties: [
+              {
+                path: "__defaults",
+                kind: "update",
+                internal: true,
+                secret: false,
+                oldPresent: true,
+                oldValue: ["bucket"],
+                newPresent: true,
+                newValue: ["bucket", "tags"],
+              },
+            ],
+          },
+          {
+            sequence: 3,
+            urn: WORKER_URN,
+            type: "aws:lambda/function:Function",
+            name: "worker",
+            op: "create",
+            properties: [
+              {
+                path: "a_policy",
+                kind: "add",
+                internal: false,
+                secret: false,
+                oldPresent: false,
+                oldValue: null,
+                newPresent: true,
+                newValue: longObject,
+              },
+              {
+                path: "a_policyDocument",
+                kind: "add",
+                internal: false,
+                secret: false,
+                oldPresent: false,
+                oldValue: null,
+                newPresent: true,
+                newValue: longScalar,
+              },
+              ...manyProps("env"),
+            ],
+          },
+        ],
+        unchanged: [],
+        activity: [],
+        outputs: [],
+      },
+    });
+
+    await renderRun({
+      run,
+      initialTab: "changes",
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+    const workerToggle = screen.getByRole("button", {
+      name: "Toggle worker (aws:lambda/function:Function) changes",
+    });
+    expect(workerToggle.getAttribute("aria-expanded")).toBe("false");
+    const expanded = await agentAct([
+      { ref: "Toggle worker (aws:lambda/function:Function) changes", action: "press" },
+    ]);
+    expect(expanded.ok, expanded.error?.message).toBe(true);
+
+    const labels = assertEveryControlNamed().map((entry) => entry.label);
+    expect(labels).toContain("Include internal properties");
+    expect(labels).toContain("Show all internal properties (assets (aws:s3/bucketPolicy:BucketPolicy))");
+    expect(labels).toContain("Show all internal properties (assets (aws:s3/bucket:Bucket))");
+    expect(labels).toContain("Show 14 more properties on worker (aws:lambda/function:Function)");
+    expect(labels).toContain("Show all 47 lines of a_policy on worker (aws:lambda/function:Function)");
+    expect(labels).toContain("Show full value of a_policyDocument on worker (aws:lambda/function:Function)");
+
+    const reveal = await agentAct([
+      { ref: "Show all internal properties (assets (aws:s3/bucketPolicy:BucketPolicy))", action: "press" },
+    ]);
+    expect(reveal.ok, reveal.error?.message).toBe(true);
+    const policyCard = screen
+      .getByRole("button", { name: "Toggle assets (aws:s3/bucketPolicy:BucketPolicy) changes" })
+      .closest("[data-slot='collapsible']")!;
+    const bucketCard = screen
+      .getByRole("button", { name: "Toggle assets (aws:s3/bucket:Bucket) changes" })
+      .closest("[data-slot='collapsible']")!;
+    expect(within(policyCard as HTMLElement).getByText("__defaults")).toBeTruthy();
+    expect(within(bucketCard as HTMLElement).getByText("__defaults")).toBeTruthy();
+    assertEveryControlNamed();
   });
 });

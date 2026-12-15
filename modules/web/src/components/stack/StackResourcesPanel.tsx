@@ -36,6 +36,7 @@ import {
   type ViewMode,
 } from "@/components/stack/stack-model";
 import type { PulumiResource } from "@/lib/api";
+import { resourceLabelMap } from "@/lib/utils";
 
 const sortOptions: { value: ResourceSortKey; label: string }[] = [
   { value: "name", label: "Name" },
@@ -87,6 +88,20 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
     [resources, identities],
   );
   const resourcesByUrn = useMemo(() => indexResourcesByUrn(resources), [resources]);
+  const resourceLabels = useMemo(
+    () =>
+      resourceLabelMap(
+        resources.map((resource) => {
+          const identity = identities.get(resource)!;
+          return {
+            urn: identity.key,
+            name: identity.name,
+            type: resourceType(resource),
+          };
+        }),
+      ),
+    [resources, identities],
+  );
   const dependentsByUrn = useMemo(() => computeDependentsMap(resources), [resources]);
   const rows = useMemo(() => buildResourceRows(resources), [resources]);
   const providers = useMemo(() => computeProviderBreakdown(resources), [resources]);
@@ -147,10 +162,11 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
             {visible.rows.map((resource) => {
               const identity = identities.get(resource)!;
               const key = identity.key;
+              const label = resourceLabels.get(key) ?? `${identity.name} (${resourceType(resource)})`;
               return (
                 <li key={key}>
                   <Button
-                    aria-label={`Inspect ${identity.name}`}
+                    aria-label={`Inspect ${label}`}
                     aria-current={key === selectedKey || undefined}
                     onClick={() => setTrail([key])}
                     className="group flex w-full min-w-0 cursor-pointer items-center gap-3 border-l-2 border-transparent px-3 py-2.5 text-left hover:bg-accent/55 focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-primary aria-[current=true]:bg-primary/9 sm:px-4"
@@ -191,6 +207,7 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
       resource={selected}
       identities={identities}
       resourcesByUrn={resourcesByUrn}
+      resourceLabels={resourceLabels}
       dependents={dependentsByUrn.get(selected.urn) ?? []}
       previous={previous}
       mode={wide ? "pane" : "drawer"}

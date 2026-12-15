@@ -3,11 +3,12 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerDescription, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ArrowLeft, ArrowUpRight, ChevronRight, X } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { SecretBadge } from "@/components/console/SecretBadge";
 import { SdkCopyButton, SdkOptionSelect, SdkSearchField, SdkTimestamp, SdkToneBadge } from "@/components/sdk/controls";
 import {
+  focusRing,
   sdkButtonClass,
   sdkDrawerBackdropClass,
   sdkDrawerContentRightClass,
@@ -40,6 +41,7 @@ export function ResourceInspector({
   resource,
   identities,
   resourcesByUrn,
+  resourceLabels,
   dependents,
   previous,
   mode,
@@ -50,6 +52,7 @@ export function ResourceInspector({
   resource: PulumiResource;
   identities: Map<PulumiResource, ResourceIdentity>;
   resourcesByUrn: Map<string, PulumiResource>;
+  resourceLabels: Map<string, string>;
   dependents: PulumiResource[];
   previous?: PulumiResource;
   mode: "pane" | "drawer";
@@ -57,24 +60,32 @@ export function ResourceInspector({
   onBack: () => void;
   onClose: () => void;
 }) {
-  const headingId = useId();
   const name = resourceName(resource);
   const type = resourceType(resource);
+  const inspectorLabel = `Resource inspector: ${name}`;
   const drawer = mode === "drawer";
   const headingClass = "wrap-anywhere text-lg font-semibold leading-tight tracking-tight";
   const closeClass = sdkButtonClass("ghost", "icon");
   const title = (
     <div className="border-b bg-card px-4 pt-3.5">
       {previous && (
-        <Button onClick={onBack} className={sdkButtonClass("ghost", "xs", "mb-1 -ml-2 max-w-full")}>
+        <Button
+          aria-label={`Back to ${resourceLabels.get(identities.get(previous)?.key ?? previous.urn) ?? `${identities.get(previous)?.name ?? resourceName(previous)} (${resourceType(previous)})`}`}
+          onClick={onBack}
+          className={sdkButtonClass("ghost", "xs", "mb-1 -ml-2 max-w-full")}
+        >
           <ArrowLeft size={13} aria-hidden="true" />
           <span className="truncate">Back to {resourceName(previous)}</span>
         </Button>
       )}
       <div className="flex items-start justify-between gap-1">
         {drawer
-          ? <DrawerTitle className={headingClass}>{name}</DrawerTitle>
-          : <h2 id={headingId} className={headingClass}>{name}</h2>}
+          ? (
+            <DrawerTitle aria-label={inspectorLabel} className={headingClass}>
+              {name}
+            </DrawerTitle>
+          )
+          : <h2 className={headingClass}>{name}</h2>}
         {drawer
           ? <DrawerClose aria-label={closeLabel} className={closeClass}><X size={16} aria-hidden="true" /></DrawerClose>
           : <Button onClick={onClose} aria-label={closeLabel} className={closeClass}><X size={16} aria-hidden="true" /></Button>}
@@ -105,6 +116,7 @@ export function ResourceInspector({
               identities={identities}
               dependents={dependents}
               resourcesByUrn={resourcesByUrn}
+              resourceLabels={resourceLabels}
               onNavigate={onNavigate}
             />
           </TabsPanel>
@@ -132,7 +144,7 @@ export function ResourceInspector({
       <DrawerBackdrop className={sdkDrawerBackdropClass} />
       <DrawerContent className={sdkDrawerContentRightClass}>{body}</DrawerContent>
     </Drawer>
-  ) : <aside aria-labelledby={headingId} className="flex h-full min-w-0 flex-col">{body}</aside>;
+  ) : <aside aria-label={inspectorLabel} className="flex h-full min-w-0 flex-col">{body}</aside>;
 }
 
 function IdentityField({ label, children }: { label: string; children: React.ReactNode }) {
@@ -148,12 +160,14 @@ function Relationships({
   resource,
   identities,
   resourcesByUrn,
+  resourceLabels,
   dependents,
   onNavigate,
 }: {
   resource: PulumiResource;
   identities: Map<PulumiResource, ResourceIdentity>;
   resourcesByUrn: Map<string, PulumiResource>;
+  resourceLabels: Map<string, string>;
   dependents: PulumiResource[];
   onNavigate: (target: PulumiResource) => void;
 }) {
@@ -176,7 +190,14 @@ function Relationships({
             {references.map(({ kind, urn }) => (
               <li key={`${kind}:${urn}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
                 <span className="w-20 shrink-0 text-xs text-muted-foreground">{kind}</span>
-                <ResourceReference urn={urn} target={resourcesByUrn.get(urn)} identities={identities} onNavigate={onNavigate} />
+                <ResourceReference
+                  urn={urn}
+                  relation={kind.toLowerCase()}
+                  target={resourcesByUrn.get(urn)}
+                  identities={identities}
+                  resourceLabels={resourceLabels}
+                  onNavigate={onNavigate}
+                />
               </li>
             ))}
           </ul>
@@ -188,7 +209,14 @@ function Relationships({
           <ul className="divide-y rounded-lg border bg-card">
             {dependents.map((dependent) => (
               <li key={identities.get(dependent)?.key ?? dependent.urn} className="px-3 py-2">
-                <ResourceReference urn={dependent.urn} target={dependent} identities={identities} onNavigate={onNavigate} />
+                <ResourceReference
+                  urn={dependent.urn}
+                  relation="dependent"
+                  target={dependent}
+                  identities={identities}
+                  resourceLabels={resourceLabels}
+                  onNavigate={onNavigate}
+                />
               </li>
             ))}
           </ul>
@@ -200,22 +228,34 @@ function Relationships({
 
 function ResourceReference({
   urn,
+  relation,
   target,
   identities,
+  resourceLabels,
   onNavigate,
 }: {
   urn: string;
+  relation: string;
   target?: PulumiResource;
   identities: Map<PulumiResource, ResourceIdentity>;
+  resourceLabels: Map<string, string>;
   onNavigate: (target: PulumiResource) => void;
 }) {
   if (!target) return <code className="min-w-0 flex-1 basis-44 wrap-anywhere text-xs text-muted-foreground">{urn}</code>;
 
+  const identity = identities.get(target);
+  const targetLabel =
+    resourceLabels.get(identity?.key ?? target.urn) ??
+    `${identity?.name ?? resourceName(target)} (${resourceType(target)})`;
+
   return (
     <Button
-      aria-label={`Open ${identities.get(target)?.name ?? resourceName(target)}`}
+      aria-label={`Open ${relation} ${targetLabel}`}
       onClick={() => onNavigate(target)}
-      className="inline-flex min-w-0 cursor-pointer items-center gap-1 rounded text-left text-sm font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+      className={cn(
+        "inline-flex min-w-0 cursor-pointer items-center gap-1 rounded text-left text-sm font-medium text-primary hover:underline",
+        focusRing,
+      )}
     >
       <span className="wrap-anywhere">{resourceName(target)}</span>
       <ArrowUpRight size={13} className="shrink-0" aria-hidden="true" />
@@ -243,7 +283,7 @@ function ResourceProperties({ resource }: { resource: PulumiResource }) {
     <>
       <div className="mb-3 flex flex-wrap gap-2">
         <SdkSearchField
-          label="Filter properties"
+          label="Search properties"
           clearLabel="Clear property search"
           placeholder="Find a property…"
           value={search}

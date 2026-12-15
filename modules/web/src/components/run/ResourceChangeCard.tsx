@@ -50,6 +50,7 @@ const severityClass = {
 
 export function ResourceChangeCard({
   change,
+  resourceLabel,
   classified,
   eventStatus,
   open,
@@ -59,6 +60,7 @@ export function ResourceChangeCard({
   preview,
 }: {
   change: RunResourceChange;
+  resourceLabel: string;
   classified: ClassifiedChange;
   eventStatus?: ResourceEventStatus;
   open: boolean;
@@ -89,7 +91,7 @@ export function ResourceChangeCard({
       className="col-span-6 grid grid-cols-subgrid"
     >
       <CollapsibleTrigger
-        aria-label={`Toggle ${change.name} (${change.type}) changes`}
+        aria-label={`Toggle ${resourceLabel} changes`}
         className={cn(
           "col-span-6 grid cursor-pointer grid-cols-subgrid rounded-sm text-left hover:bg-shelf/50 data-open:[&_[data-chevron]]:rotate-90",
           focusRing,
@@ -134,18 +136,19 @@ export function ResourceChangeCard({
           })}
 
           {items.length > 0 ? (
-            <PropertyDiffTable items={items} />
+            <PropertyDiffTable items={items} resourceLabel={resourceLabel} />
           ) : hiddenInternalOnly ? (
             <div className="text-haze-lit">
               {"    Only internal properties changed. "}
               <Button
+                aria-label={`Show all internal properties (${resourceLabel})`}
                 onClick={onShowInternal}
                 className={cn(
                   "cursor-pointer rounded-sm text-(--tide-lit) underline underline-offset-3",
                   focusRing,
                 )}
               >
-                Show internal properties
+                Show all internal properties
               </Button>
             </div>
           ) : (

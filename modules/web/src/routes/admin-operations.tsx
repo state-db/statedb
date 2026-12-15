@@ -22,12 +22,13 @@ import {
   type SdkColumn,
   type ToneVariant,
 } from "@/components/sdk/controls";
-import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
+import { focusRing, sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
 import {
   api,
   type AdminCompactionJob,
   type AdminLock,
 } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const LOCKS_KEY = ["admin", "operations", "locks"] as const;
 const JOBS_KEY = ["admin", "operations", "compaction-jobs"] as const;
@@ -90,7 +91,17 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
 
   const columns = useMemo<SdkColumn<AdminLock>[]>(
     () => [
-      { id: "stack", header: "Stack", sortValue: stackPath, cell: (lock) => <StackLink item={lock} /> },
+      {
+        id: "stack",
+        header: "Stack",
+        sortValue: stackPath,
+        cell: (lock) => (
+          <StackLink
+            item={lock}
+            label={`Open locked stack ${stackPath(lock)} (#${lock.lockId.slice(-8)})`}
+          />
+        ),
+      },
       { id: "holder", header: "Locked by", sortValue: (lock) => holderLabel(lock).toLowerCase(), cell: (lock) => <LockHolder lock={lock} /> },
       { id: "acquired", header: "Acquired", className: "whitespace-nowrap", sortValue: (lock) => lock.acquiredAt, cell: (lock) => <SdkTimestamp value={lock.acquiredAt} /> },
       { id: "expires", header: "Expires", sortValue: (lock) => lock.expiresAt, cell: (lock) => <Countdown expiresAt={lock.expiresAt} /> },
@@ -102,12 +113,13 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
         className: "text-right",
         cell: (lock) => {
           const path = stackPath(lock);
+          const shortId = lock.lockId.slice(-8);
           return (
             <SdkConfirmDialog
               trigger={<><Unlock className="size-4" aria-hidden="true" />Force unlock</>}
-              triggerLabel={`Force unlock ${path}`}
+              triggerLabel={`Force unlock ${path} (#${shortId})`}
               triggerClassName={sdkButtonClass("destructive", "sm", "whitespace-nowrap")}
-              title={`Force unlock ${path}?`}
+              title={`Confirm unlock of ${path} (#${shortId})?`}
               description={`Held by ${holderLabel(lock)}, acquired ${formatDistanceToNow(new Date(lock.acquiredAt), { addSuffix: true })}. This cancels the update and releases its lease. A Pulumi process that is still running fails on its next request.`}
               confirmLabel="Release lock"
               agentConfirmation={`Cancels the running update on ${path} and releases its lock; a Pulumi process still running fails`}
@@ -159,7 +171,18 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
 }
 
 const jobColumns: SdkColumn<AdminCompactionJob>[] = [
-  { id: "stack", header: "Stack", className: "whitespace-nowrap", sortValue: stackPath, cell: (job) => <StackLink item={job} /> },
+  {
+    id: "stack",
+    header: "Stack",
+    className: "whitespace-nowrap",
+    sortValue: stackPath,
+    cell: (job) => (
+      <StackLink
+        item={job}
+        label={`Open compaction stack ${stackPath(job)} (#${job.id.slice(-8)})`}
+      />
+    ),
+  },
   { id: "status", header: "Status", sortValue: (job) => job.status, cell: (job) => <CompactionStatus status={job.status} /> },
   { id: "attempts", header: "Attempts", sortValue: (job) => job.attempts, cell: (job) => job.attempts },
   { id: "queued", header: "Queued", className: "whitespace-nowrap", sortValue: (job) => job.createdAt, cell: (job) => <SdkTimestamp value={job.createdAt} /> },
@@ -226,35 +249,53 @@ function stackPath(item: Pick<AdminLock, "org" | "project" | "stack">): string {
   return `${item.org}/${item.project}/${item.stack}`;
 }
 
-function StackLink({ item }: { item: Pick<AdminLock, "org" | "project" | "stack"> }) {
+function StackLink({
+  item,
+  label,
+}: {
+  item: Pick<AdminLock, "org" | "project" | "stack">;
+  label: string;
+}) {
   return (
-    <Link
-      className="font-medium hover:underline"
-      to="/console/$org/$project/$stack"
-      params={item}
+    <Button
+      aria-label={label}
+      render={<Link to="/console/$org/$project/$stack" params={item} />}
+      className={cn("inline-flex rounded font-medium hover:underline", focusRing)}
     >
       {stackPath(item)}
-    </Link>
+    </Button>
   );
 }
 
 function UpdateLink({ lock }: { lock: AdminLock }) {
+  const path = stackPath(lock);
+  const shortId = lock.update.id.slice(-8);
   return lock.update.preview ? (
-    <Link
-      className="hover:underline"
-      to="/console/$org/$project/$stack/previews/$updateId"
-      params={{ ...lock, updateId: lock.update.id }}
+    <Button
+      aria-label={`Open preview (#${shortId}) for ${path}`}
+      render={
+        <Link
+          to="/console/$org/$project/$stack/previews/$updateId"
+          params={{ ...lock, updateId: lock.update.id }}
+        />
+      }
+      className={cn("inline-flex whitespace-nowrap rounded hover:underline", focusRing)}
     >
       Preview
-    </Link>
+    </Button>
   ) : (
-    <Link
-      className="whitespace-nowrap hover:underline"
-      to="/console/$org/$project/$stack/updates/$version"
-      params={{ ...lock, version: String(lock.update.version) }}
+    <Button
+      aria-label={`Open update #${lock.update.version} (#${shortId}) for ${path}`}
+      render={
+        <Link
+          to="/console/$org/$project/$stack/updates/$version"
+          params={{ ...lock, version: String(lock.update.version) }}
+        />
+      }
+      className={cn("inline-flex whitespace-nowrap rounded hover:underline", focusRing)}
     >
       Update #{lock.update.version}
-    </Link>
+    </Button>
   );
 }
 
