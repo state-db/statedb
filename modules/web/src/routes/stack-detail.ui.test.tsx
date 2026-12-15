@@ -8,7 +8,7 @@ import { useState } from "react";
 import { PULUMI_SECRET_SIG, PULUMI_SIG_KEY } from "@/components/console/SecretBadge";
 import { StackActivityView } from "@/components/stack/StackActivityPanel";
 import type { StackTab } from "@/components/stack/stack-model";
-import type { StackDetail, UpdateHistoryPage, Workspace } from "@/lib/api";
+import type { PulumiResource, StackDetail, UpdateHistoryPage, Workspace } from "@/lib/api";
 import { StackDetailView } from "@/routes/stack-detail";
 import { createTestRouter } from "@/test/dom";
 
@@ -275,6 +275,58 @@ describe("Stack detail workspace", () => {
     expect(screen.getByText("bucketName")).toBeTruthy();
     expect(document.body.textContent).not.toContain("never-show-this-secret");
     assertEveryControlNamed();
+  });
+
+  test("keeps pending-delete copies of a replaced resource distinct from the live resource", async () => {
+    const user = userEvent.setup();
+    const errors = spyOn(console, "error");
+    const warnings = spyOn(console, "warn");
+    const live = makeStackDetail().resources;
+    const pendingDelete = (urn: string, outputs: PulumiResource["outputs"]): PulumiResource => ({
+      ...live.find((resource) => resource.urn === urn)!,
+      outputs,
+      delete: true,
+    });
+    await renderStack({
+      detail: makeStackDetail({
+        resources: [
+          ...live,
+          pendingDelete(RANDOM_URN, { byteLength: 4, hex: "0ld0ld00" }),
+          pendingDelete(VPC_URN, { vpcId: "vpc-0old" }),
+        ],
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Inspect pending-delete copy of bucket-suffix" }));
+    expect(await screen.findByText("0ld0ld00")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Inspect bucket-suffix" }));
+    expect(await screen.findByText("9f2a11bc")).toBeTruthy();
+    await user.keyboard("{Escape}");
+
+    await user.click(await screen.findByRole("button", { name: "Inspect platform-prod" }));
+    const stack = await screen.findByRole("dialog", { name: "platform-prod" });
+    await user.click(within(stack).getByRole("tab", { name: "Relationships" }));
+    await user.click(screen.getByRole("button", { name: "Open pending-delete copy of core-vpc" }));
+    const oldVpc = await screen.findByRole("dialog", { name: "core-vpc" });
+    expect(within(oldVpc).getByText("Pending delete")).toBeTruthy();
+    await user.click(within(oldVpc).getByRole("tab", { name: "Properties" }));
+    expect(within(oldVpc).getByText("vpc-0old")).toBeTruthy();
+    await user.keyboard("{Escape}");
+
+    const tree = await agentAct([{ ref: "Resource view", action: "setValue", args: ["Tree"] }]);
+    expect(tree.ok, tree.error?.message).toBe(true);
+    const hierarchy = screen.getByRole("tree", { name: "Resource hierarchy" });
+    expect(within(hierarchy).getAllByRole("treeitem", { name: /^bucket-suffix/ })).toHaveLength(1);
+    expect(within(hierarchy).getByRole("treeitem", { name: "pending-delete copy of bucket-suffix" })).toBeTruthy();
+    expect(within(hierarchy).getAllByRole("treeitem", { name: /^core-vpc/ })).toHaveLength(1);
+    expect(within(hierarchy).getByRole("treeitem", { name: "pending-delete copy of core-vpc" })).toBeTruthy();
+    expect(within(hierarchy).getAllByRole("treeitem", { name: /^assets-bucket/ })).toHaveLength(1);
+
+    const duplicateKeys = [...errors.mock.calls, ...warnings.mock.calls]
+      .map((args) => args.map(String).join(" "))
+      .filter((message) => /same key|share the key/.test(message));
+    expect(duplicateKeys).toEqual([]);
   });
 
   test("compares property inputs and outputs and follows relationships in the narrow inspector", async () => {
