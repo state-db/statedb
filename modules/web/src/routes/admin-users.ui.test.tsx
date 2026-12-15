@@ -144,6 +144,10 @@ describe("Admin users page", () => {
     const pressed = await agent.act({ steps: [{ ref: "Copy identity of bob@example.test", action: "press" }] });
     expect(pressed.ok, pressed.error?.message).toBe(true);
     await waitFor(() => expect(copied).toBe("https://issuer.test:sub-bob"));
+
+    const identityEl = screen.getByTitle("https://issuer.test:sub-bob");
+    expect(identityEl.getAttribute("dir")).toBe("rtl");
+    expect(identityEl.querySelector("bdi")?.textContent).toBe("https://issuer.test:sub-bob");
   });
 
   test("pages through the server's results", async () => {

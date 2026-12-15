@@ -25,8 +25,25 @@ describe("GitHub setup authority", () => {
 describe("GitHub callback feedback", () => {
   test("does not turn an arbitrary installation id into a success message", () => {
     expect(connectionNotice("9876")).toBeNull();
-    expect(connectionNotice("verification-failed")).toContain("Could not verify");
-    expect(connectionNotice("denied")).toContain("Nothing was connected");
-    expect(connectionNotice("installation-pending")).toContain("approval");
+
+    const connected = connectionNotice("connected");
+    expect(connected?.tone).toBe("info");
+    expect(connected?.message).toContain("GitHub connected");
+
+    const verificationFailed = connectionNotice("verification-failed");
+    expect(verificationFailed?.tone).toBe("destructive");
+    expect(verificationFailed?.message).toContain("Could not verify");
+
+    const denied = connectionNotice("denied");
+    expect(denied?.tone).toBe("warning");
+    expect(denied?.message).toContain("Nothing was connected");
+
+    const pending = connectionNotice("installation-pending");
+    expect(pending?.tone).toBe("warning");
+    expect(pending?.message).toContain("approval");
+
+    const restart = connectionNotice("restart");
+    expect(restart?.tone).toBe("warning");
+    expect(restart?.message).toContain("changed during setup");
   });
 });

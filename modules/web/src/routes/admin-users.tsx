@@ -107,7 +107,7 @@ function userColumns(names: Map<string, string>): SdkColumn<AdminUser>[] {
           <span className="flex max-w-52 min-w-0 items-center gap-1">
             {/* Truncate from the start: the subject at the end distinguishes identities from one issuer. */}
             <code className="min-w-0 flex-1 truncate text-left font-mono text-xs" dir="rtl" title={identity}>
-              {identity}
+              <bdi>{identity}</bdi>
             </code>
             <SdkCopyButton value={identity} label={`Copy identity of ${nameOf(user)}`} toastMessage="Identity copied" />
           </span>

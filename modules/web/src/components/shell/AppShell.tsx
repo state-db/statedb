@@ -223,7 +223,7 @@ function NavList({ items, pathname, labelledBy }: { items: NavLink[]; pathname: 
 
 const orgTriggerClass = cn(
   "flex h-9 w-full items-center gap-2 rounded-md px-2 text-sm transition-colors cursor-pointer",
-  "hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground data-popup-open:bg-sidebar-accent",
+  "hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground data-open:bg-sidebar-accent",
   focusRing,
 );
 

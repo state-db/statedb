@@ -158,6 +158,8 @@ describe("AppShell", () => {
     const trigger = await screen.findByRole("button", { name: "Organization: All organizations" });
 
     await userEvent.click(trigger);
+    expect(trigger.hasAttribute("data-open")).toBe(true);
+    expect(trigger.className).toContain("data-open:bg-sidebar-accent");
     const dialog = await screen.findByRole("dialog", { name: "Switch organization" });
     expect(within(dialog).getAllByRole("option")).toHaveLength(51);
     expect(within(dialog).getByText("10 more — refine your search.")).toBeTruthy();
