@@ -63,17 +63,20 @@ function renderPage({
   selectedOrg = "acme",
   app = APP,
   connections = [CONNECTION],
+  connectionsError,
   github,
 }: {
   user?: CurrentUser;
   selectedOrg?: string | null;
   app?: GitHubAppStatus;
   connections?: VcsConnection[];
+  connectionsError?: Error;
   github?: string;
 } = {}) {
   spyOn(api.orgs.vcs, "app").mockImplementation(() => Promise.resolve(app));
   spyOn(api.admin.github, "status").mockImplementation(() => Promise.resolve(app));
-  spyOn(api.orgs.vcs, "connections").mockImplementation(() => Promise.resolve(connections));
+  spyOn(api.orgs.vcs, "connections").mockImplementation(() =>
+    connectionsError ? Promise.reject(connectionsError) : Promise.resolve(connections));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -157,8 +160,15 @@ describe("Integrations page", () => {
 
   test("shows no connection controls for an organization the user does not own", async () => {
     renderPage({ selectedOrg: "beta" });
-    await screen.findByText("A site administrator must create the GitHub App first.");
+    await screen.findByText("Select an organization you own to connect GitHub.");
+    expect(screen.queryByText("A site administrator must create the GitHub App first.")).toBeNull();
     expect(screen.queryByRole("button", { name: /connect/i })).toBeNull();
+  });
+
+  test("hides Connect GitHub when the connection fails to load", async () => {
+    renderPage({ connectionsError: new Error("GitHub is unavailable") });
+    await screen.findByText("Could not load the connection");
+    expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
   });
 
   test("shows the GitHub callback notice", async () => {
