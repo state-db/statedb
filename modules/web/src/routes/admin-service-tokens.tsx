@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@ui-sdk/react/button";
 import { toast } from "@ui-sdk/react/toast";
 import { formatDistanceToNow } from "date-fns";
 import { KeyRound, Trash2 } from "lucide-react";
@@ -6,6 +7,7 @@ import { useMemo, useState } from "react";
 
 import { OneTimeTokenDialog } from "@/components/console/OneTimeTokenDialog";
 import {
+  SdkCallout,
   SdkCheckbox,
   SdkConfirmDialog,
   SdkDataTable,
@@ -202,8 +204,6 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
     );
   }, [filter, query.data]);
 
-  const loadError = query.error ?? allOrgs.error;
-
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -222,44 +222,71 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
         />
       </div>
 
+      {user.siteAdmin && allOrgs.isError && (
+        <SdkCallout tone="warning" title="Could not load organizations">
+          <p>
+            {allOrgs.data
+              ? "Showing the last loaded organization list."
+              : "Minting new service tokens is unavailable until the organization list loads."}
+            {allOrgs.error instanceof Error && allOrgs.error.message ? ` ${allOrgs.error.message}` : ""}
+          </p>
+          <div className="mt-2">
+            <Button onClick={() => void allOrgs.refetch()} className={sdkButtonClass("outline", "sm")}>
+              Retry loading organizations
+            </Button>
+          </div>
+        </SdkCallout>
+      )}
+
       <div>
         <SdkSegmentedTabs label="Token status" options={FILTERS} value={filter} onValueChange={setFilter} />
       </div>
 
-      {query.isLoading && (
+      {query.isLoading ? (
         <div className={cn(sdkCardClass, "flex flex-col gap-2 p-4")}>
           <SdkSkeleton className="h-8 w-full" />
           <SdkSkeleton className="h-12 w-full" />
           <SdkSkeleton className="h-12 w-full" />
         </div>
-      )}
-      {loadError ? (
+      ) : query.error && !query.data ? (
         <SdkLoadError
           title="Could not load service tokens"
           retryLabel="Retry loading service tokens"
-          error={loadError}
-          onRetry={() => {
-            if (query.error) void query.refetch();
-            if (allOrgs.error) void allOrgs.refetch();
-          }}
+          error={query.error}
+          onRetry={() => void query.refetch()}
         />
       ) : (
-        query.isSuccess && (
-          <SdkDataTable
-            label="Service tokens"
-            noun="service tokens"
-            rows={rows}
-            rowKey={(account) => account.id}
-            columns={columns}
-            filter={{
-              label: "Search service tokens",
-              placeholder: "Search description or organization",
-              matches: (account, needle) =>
-                [account.name, account.org, account.orgDisplayName].some((value) => value.toLowerCase().includes(needle)),
-            }}
-            emptyTitle={filter === "active" ? "No active service tokens" : "No service tokens"}
-            emptyDescription="Mint one credential per CI/CD service when you need it."
-          />
+        query.data && (
+          <>
+            {query.isError && (
+              <SdkCallout tone="warning" title="Could not refresh service tokens">
+                <p>
+                  Showing the last loaded data.
+                  {query.error instanceof Error && query.error.message ? ` ${query.error.message}` : ""}
+                </p>
+                <div className="mt-2">
+                  <Button onClick={() => void query.refetch()} className={sdkButtonClass("outline", "sm")}>
+                    Retry refreshing service tokens
+                  </Button>
+                </div>
+              </SdkCallout>
+            )}
+            <SdkDataTable
+              label="Service tokens"
+              noun="service tokens"
+              rows={rows}
+              rowKey={(account) => account.id}
+              columns={columns}
+              filter={{
+                label: "Search service tokens",
+                placeholder: "Search description or organization",
+                matches: (account, needle) =>
+                  [account.name, account.org, account.orgDisplayName].some((value) => value.toLowerCase().includes(needle)),
+              }}
+              emptyTitle={filter === "active" ? "No active service tokens" : "No service tokens"}
+              emptyDescription="Mint one credential per CI/CD service when you need it."
+            />
+          </>
         )
       )}
 
