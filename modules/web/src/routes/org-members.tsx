@@ -72,7 +72,7 @@ export function OrganizationMembersPage({ org }: { org: string }) {
         members.map((member) => (member.userId === id ? { ...member, role } : member)),
       );
     },
-    onError: (error) => toast.error(error.message),
+    meta: { errorToast: true },
     onSettled: () => void qc.invalidateQueries({ queryKey: key }),
   });
   const remove = useMutation({
@@ -81,7 +81,7 @@ export function OrganizationMembersPage({ org }: { org: string }) {
       void qc.invalidateQueries({ queryKey: key });
       toast.success("Member removed");
     },
-    onError: (error) => toast.error(error.message),
+    meta: { errorToast: true },
   });
   const changeRole = update.mutate;
   const removeMember = remove.mutateAsync;
@@ -249,7 +249,7 @@ function AddMember({ org, onAdded }: { org: string; onAdded: () => void }) {
       onAdded();
       toast.success("Member added");
     },
-    onError: (error) => toast.error(error.message),
+    meta: { errorToast: true },
   });
 
   return (

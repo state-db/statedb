@@ -103,7 +103,7 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
       await queryClient.invalidateQueries({ queryKey: KEY });
       toast.success("Service token revoked");
     },
-    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not revoke token"),
+    meta: { errorToast: true, fallbackError: "Could not revoke token" },
   });
   const revokeAccount = revoke.mutateAsync;
 
@@ -347,7 +347,7 @@ function MintDialog({
         accessProfile: stackLifecycle ? "stack-lifecycle" : "deploy",
       }),
     onSuccess: onMinted,
-    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not mint token"),
+    meta: { errorToast: true, fallbackError: "Could not mint token" },
   });
   const duplicate = activeAccounts.some((account) => account.org === org && account.name === name.trim());
 

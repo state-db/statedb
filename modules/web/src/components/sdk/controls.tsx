@@ -70,6 +70,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { isLoginRedirectPending, UnauthorizedError } from "@/lib/api";
+
 import {
   focusRing,
   sdkButtonClass,
@@ -932,6 +934,9 @@ export function SdkLoadError({
   onRetry: () => void;
   retryLabel?: string;
 }) {
+  if (error instanceof UnauthorizedError && isLoginRedirectPending()) {
+    return null;
+  }
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-card p-4">
       <div role="alert">

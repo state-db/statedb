@@ -40,7 +40,7 @@ export function AdminOrganizationsPage() {
       void qc.invalidateQueries({ queryKey: KEY });
       toast.success("Organization deleted");
     },
-    onError: (error) => toast.error(error.message),
+    meta: { errorToast: true },
   });
   const deleteOrg = del.mutateAsync;
 
@@ -176,7 +176,7 @@ function CreateOrganization() {
       void qc.invalidateQueries({ queryKey: KEY });
       toast.success("Organization created");
     },
-    onError: (error) => toast.error(error.message),
+    meta: { errorToast: true },
   });
 
   const nameError = submitted || name.length > 0 ? orgNameError(name) : undefined;

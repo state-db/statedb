@@ -39,11 +39,9 @@ import {
   SdkToneBadge,
 } from "@/components/sdk/controls";
 import { focusRing, sdkButtonClass, sdkSegmentedClass } from "@/components/sdk/styles";
-import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
 import {
   api,
   NotFoundError,
-  UnauthorizedError,
   type ProjectDirectoryEntry,
   type RecentUpdateRow,
   type Workspace,
@@ -125,9 +123,6 @@ export function WorkspaceExplorer({
   const directoryQuery = useQuery({
     queryKey: ["workspaces", "directory", org ?? null],
     queryFn: () => api.workspaces.directory(org ?? undefined),
-    retry: (failureCount, error) =>
-      !(error instanceof UnauthorizedError || error instanceof NotFoundError) &&
-      failureCount < 2,
     refetchInterval: (result) => (result.state.data?.overview.running ? 15_000 : false),
   });
 
@@ -150,9 +145,6 @@ export function WorkspaceExplorer({
         limit: 25,
       }),
     enabled: effectiveViewMode === "explorer",
-    retry: (failureCount, error) =>
-      !(error instanceof UnauthorizedError || error instanceof NotFoundError) &&
-      failureCount < 2,
     refetchInterval: (result) =>
       result.state.data?.running.length ? 3_000 : 15_000,
   });
@@ -171,9 +163,6 @@ export function WorkspaceExplorer({
       }),
     enabled: effectiveViewMode === "table",
     placeholderData: keepPreviousData,
-    retry: (failureCount, error) =>
-      !(error instanceof UnauthorizedError || error instanceof NotFoundError) &&
-      failureCount < 2,
     refetchInterval: (result) =>
       result.state.data?.items.some((row) => row.lastUpdate?.status === "in-progress")
         ? 3_000
@@ -225,14 +214,7 @@ export function WorkspaceExplorer({
         page: 1,
       }),
     enabled: viewMode === "explorer" && debouncedSearch.length >= 2,
-    retry: (failureCount, error) =>
-      !(error instanceof UnauthorizedError || error instanceof NotFoundError) &&
-      failureCount < 1,
   });
-
-  const unauthorized = useUnauthorizedRedirect(
-    directoryQuery.error ?? recentQuery.error ?? tableListQuery.error,
-  );
 
   const allProjects = useMemo(
     () => directoryQuery.data?.projects ?? [],
@@ -264,10 +246,6 @@ export function WorkspaceExplorer({
     () => !scopedToOrg && new Set(allProjects.map((p) => p.org)).size > 1,
     [scopedToOrg, allProjects],
   );
-
-  if (unauthorized) {
-    return null;
-  }
 
   if (scopedToOrg && directoryQuery.error instanceof NotFoundError) {
     return (

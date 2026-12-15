@@ -100,18 +100,17 @@ describe("Project stacks page", () => {
     let calls = 0;
     renderProject(() => {
       calls += 1;
-      return calls <= 3
+      return calls === 1
         ? Promise.reject(new Error("backend unavailable"))
         : Promise.resolve({ items: [stack("prod")], page: 1, pageSize: 25, total: 1 });
     });
-    // The page's query retries twice with backoff before it reports the error.
-    await screen.findByText("Could not load stacks", undefined, { timeout: 6_000 });
+    await screen.findByText("Could not load stacks");
     expect(screen.getByText("backend unavailable")).toBeTruthy();
 
     const retry = await agent.act({ steps: [{ ref: "Retry loading stacks", action: "click" }] });
     expect(retry.ok, retry.error?.message).toBe(true);
     await screen.findByText("prod");
-  }, 10_000);
+  });
 });
 
 describe("Not found page", () => {

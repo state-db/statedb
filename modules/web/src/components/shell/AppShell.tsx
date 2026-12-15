@@ -40,7 +40,6 @@ import {
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
 import { api, type CurrentUser, type OrgMembership } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -63,7 +62,7 @@ export function useShell() {
 export const DESKTOP_QUERY = "(min-width: 1024px)";
 
 export function AppShell() {
-  const { data: user, error, isLoading } = useCurrentUser();
+  const { data: user, isLoading } = useCurrentUser();
   const desktop = useMediaQuery(DESKTOP_QUERY);
   const [selectedOrg, setSelectedOrgState] = useState<string | null>(() => {
     if (typeof window === "undefined") {
@@ -72,7 +71,6 @@ export function AppShell() {
     return localStorage.getItem("state-db-selected-org");
   });
 
-  const unauthorized = useUnauthorizedRedirect(error);
   const setSelectedOrg = useCallback((org: string | null) => {
     setSelectedOrgState(org);
     if (org) {
@@ -82,7 +80,7 @@ export function AppShell() {
     }
   }, []);
 
-  if (isLoading || unauthorized) {
+  if (isLoading) {
     return (
       <div className="flex min-h-full flex-col gap-4 p-6">
         <SdkSkeleton className="h-8 w-48" />

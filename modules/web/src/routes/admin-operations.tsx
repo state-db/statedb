@@ -23,12 +23,10 @@ import {
   type ToneVariant,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
-import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
 import {
   api,
   type AdminCompactionJob,
   type AdminLock,
-  UnauthorizedError,
 } from "@/lib/api";
 
 const LOCKS_KEY = ["admin", "operations", "locks"] as const;
@@ -39,17 +37,12 @@ export function AdminOperationsPage() {
     queryKey: LOCKS_KEY,
     queryFn: api.admin.operations.locks,
     refetchInterval: 5_000,
-    retry: retryQuery,
   });
   const jobs = useQuery({
     queryKey: JOBS_KEY,
     queryFn: api.admin.operations.compactionJobs,
     refetchInterval: 5_000,
-    retry: retryQuery,
   });
-  const unauthorized = useUnauthorizedRedirect(locks.error ?? jobs.error);
-
-  if (unauthorized) return null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -91,8 +84,7 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
         }),
       ]);
     },
-    onError: (error) =>
-      toast.error("Could not force unlock stack", { description: error.message }),
+    meta: { errorToast: "Could not force unlock stack" },
   });
   const forceUnlock = unlock.mutateAsync;
 
@@ -352,8 +344,4 @@ function TableSkeleton() {
       <SdkSkeleton className="h-16 w-full" />
     </div>
   );
-}
-
-function retryQuery(count: number, error: Error) {
-  return !(error instanceof UnauthorizedError) && count < 2;
 }

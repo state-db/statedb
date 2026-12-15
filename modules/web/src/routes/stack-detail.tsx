@@ -177,13 +177,13 @@ export function StackDetailPage({
       toast.success("Stack unlocked");
       await queryClient.invalidateQueries({ queryKey });
     },
-    onError: (error) => toast.error("Could not unlock stack", { description: error.message }),
+    meta: { errorToast: "Could not unlock stack" },
   });
 
   const compact = useMutation({
     mutationFn: () => api.workspaces.compact(org, project, stack),
     onSuccess: () => toast.success("Compaction queued"),
-    onError: (error) => toast.error("Could not queue compaction", { description: error.message }),
+    meta: { errorToast: "Could not queue compaction" },
   });
 
   const deleteStack = useMutation({
@@ -193,7 +193,7 @@ export function StackDetailPage({
       void queryClient.invalidateQueries({ queryKey: ["workspace-siblings", org, project] });
       void navigate({ to: "/console" });
     },
-    onError: (error) => toast.error("Could not delete stack", { description: error.message }),
+    meta: { errorToast: "Could not delete stack" },
   });
 
   if (query.isLoading) return <StackDetailSkeleton />;

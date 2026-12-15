@@ -16,8 +16,7 @@ import {
   type SdkColumn,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
-import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
-import { api, type ApiToken, UnauthorizedError } from "@/lib/api";
+import { api, type ApiToken } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const TOKENS_KEY = ["tokens"] as const;
@@ -28,9 +27,7 @@ export function AccountTokensPage() {
   const query = useQuery({
     queryKey: TOKENS_KEY,
     queryFn: api.tokens.list,
-    retry: (count, error) => !(error instanceof UnauthorizedError) && count < 2,
   });
-  const unauthorized = useUnauthorizedRedirect(query.error);
   const revoke = useMutation({
     mutationFn: api.tokens.revoke,
     onSuccess: (_, id) => {
@@ -39,7 +36,7 @@ export function AccountTokensPage() {
       );
       toast.success("Token revoked");
     },
-    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not revoke token"),
+    meta: { errorToast: true, fallbackError: "Could not revoke token" },
   });
   const mintCli = useMutation({
     mutationFn: api.tokens.mintCli,
@@ -47,7 +44,7 @@ export function AccountTokensPage() {
       setRawToken(token.token);
       void queryClient.invalidateQueries({ queryKey: TOKENS_KEY });
     },
-    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not create token"),
+    meta: { errorToast: true, fallbackError: "Could not create token" },
   });
 
   const tokens = query.data;
@@ -110,8 +107,6 @@ export function AccountTokensPage() {
     ];
   }, [tokens, revokeToken]);
 
-  if (unauthorized) return null;
-
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -161,7 +156,7 @@ export function AccountTokensPage() {
           <p className="text-sm text-muted-foreground">Revocation takes effect immediately.</p>
         </div>
         {query.isLoading && <TokenTableSkeleton />}
-        {query.isError && !unauthorized && (
+        {query.isError && (
           <SdkLoadError
             title="Could not load tokens"
             retryLabel="Retry loading tokens"
