@@ -62,10 +62,20 @@ const JOBS: AdminCompactionJob[] = [
   },
 ];
 
-function renderPage({ locks = LOCKS, jobs = JOBS }: { locks?: AdminLock[]; jobs?: AdminCompactionJob[] } = {}) {
-  spyOn(api.admin.operations, "locks").mockImplementation(() => Promise.resolve(locks));
-  spyOn(api.admin.operations, "compactionJobs").mockImplementation(() => Promise.resolve(jobs));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderPage({
+  locks = () => Promise.resolve(LOCKS),
+  jobs = () => Promise.resolve(JOBS),
+}: {
+  locks?: AdminLock[] | (() => Promise<AdminLock[]>);
+  jobs?: AdminCompactionJob[] | (() => Promise<AdminCompactionJob[]>);
+} = {}) {
+  const locksSpy = spyOn(api.admin.operations, "locks").mockImplementation(
+    typeof locks === "function" ? locks : () => Promise.resolve(locks),
+  );
+  const jobsSpy = spyOn(api.admin.operations, "compactionJobs").mockImplementation(
+    typeof jobs === "function" ? jobs : () => Promise.resolve(jobs),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
   const { Provider } = createTestRouter(
     () => (
       <QueryClientProvider client={client}>
@@ -76,6 +86,7 @@ function renderPage({ locks = LOCKS, jobs = JOBS }: { locks?: AdminLock[]; jobs?
     "/console/admin/operations",
   );
   render(<Provider />);
+  return { client, locksSpy, jobsSpy };
 }
 
 function namedControls() {
@@ -160,5 +171,68 @@ describe("Admin operations page", () => {
     cancel.click();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(forceUnlock).not.toHaveBeenCalled();
+  });
+
+  test("shows load errors when initial requests fail", async () => {
+    renderPage({
+      locks: () => Promise.reject(new Error("locks unavailable")),
+      jobs: () => Promise.reject(new Error("jobs unavailable")),
+    });
+
+    expect(await screen.findByText("Could not load active locks")).toBeTruthy();
+    expect(await screen.findByText("Could not load compaction jobs")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Active locks" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "Compaction jobs" })).toBeNull();
+  });
+
+  test("keeps loaded tables and open confirm dialog mounted when background refreshes fail", async () => {
+    let failLocks = false;
+    let failJobs = false;
+    const { client } = renderPage({
+      locks: () => (failLocks ? Promise.reject(new Error("locks poll timeout")) : Promise.resolve(LOCKS)),
+      jobs: () => (failJobs ? Promise.reject(new Error("jobs poll timeout")) : Promise.resolve(JOBS)),
+    });
+
+    const trigger = await screen.findByRole("button", { name: "Force unlock acme/infra/prod" });
+    await screen.findByRole("table", { name: "Compaction jobs" });
+
+    trigger.click();
+    expect(await screen.findByRole("alertdialog", { name: "Force unlock acme/infra/prod?" })).toBeTruthy();
+
+    failLocks = true;
+    failJobs = true;
+    await client.refetchQueries({ queryKey: ["admin", "operations"] });
+
+    expect(await screen.findByText("Could not refresh active locks")).toBeTruthy();
+    expect(await screen.findByText("Could not refresh compaction jobs")).toBeTruthy();
+    expect(screen.getByText(/locks poll timeout/)).toBeTruthy();
+    expect(screen.getByText(/jobs poll timeout/)).toBeTruthy();
+    expect(screen.queryByText("Could not load active locks")).toBeNull();
+    expect(screen.queryByText("Could not load compaction jobs")).toBeNull();
+    expect(screen.getByRole("table", { name: "Active locks" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Compaction jobs" })).toBeTruthy();
+    expect(screen.getByRole("alertdialog", { name: "Force unlock acme/infra/prod?" })).toBeTruthy();
+
+    screen.getByRole("button", { name: "Cancel" }).click();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    const labels = namedControls();
+    expect(labels).toContain("Retry refreshing locks");
+    expect(labels).toContain("Retry refreshing compaction jobs");
+    expect(new Set(labels).size, "control names are unique").toBe(labels.length);
+
+    failLocks = false;
+    failJobs = false;
+    const retried = await agent.act({
+      steps: [
+        { ref: "Retry refreshing locks", action: "press" },
+        { ref: "Retry refreshing compaction jobs", action: "press" },
+      ],
+    });
+    expect(retried.ok, retried.error?.message).toBe(true);
+    await waitFor(() => {
+      expect(screen.queryByText("Could not refresh active locks")).toBeNull();
+      expect(screen.queryByText("Could not refresh compaction jobs")).toBeNull();
+    });
   });
 });

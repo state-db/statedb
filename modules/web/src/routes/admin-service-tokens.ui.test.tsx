@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createAgent } from "@ui-sdk/react/agent";
 import { toast } from "@ui-sdk/react/toast";
 
-import { api, type CurrentUser, type ServiceAccount } from "@/lib/api";
+import { api, type AdminOrganization, type CurrentUser, type ServiceAccount } from "@/lib/api";
 import { AdminServiceTokensPage } from "@/routes/admin-service-tokens";
 
 let approveConfirm = false;
@@ -64,15 +64,48 @@ const ACCOUNTS = [
   account("sa-2", "7f000001-aaaa-bbbb-cccc-0000000000a2"),
 ];
 
-function renderPage({ user = OWNER, accounts = ACCOUNTS }: { user?: CurrentUser; accounts?: ServiceAccount[] } = {}) {
-  const list = spyOn(api.serviceAccounts, "list").mockImplementation(() => Promise.resolve(accounts));
+const SITE_ADMIN: CurrentUser = {
+  ...OWNER,
+  id: "u-admin",
+  sub: "admin",
+  email: "admin@example.test",
+  name: "Admin",
+  siteAdmin: true,
+};
+
+const ADMIN_ORGS: AdminOrganization[] = [
+  {
+    id: "org-1",
+    name: "acme",
+    displayName: "Acme",
+    members: 2,
+    stacks: 3,
+    createdAt: "2026-01-01T00:00:00Z",
+  },
+];
+
+function renderPage({
+  user = OWNER,
+  accounts = ACCOUNTS,
+  orgs = ADMIN_ORGS,
+}: {
+  user?: CurrentUser;
+  accounts?: ServiceAccount[] | (() => Promise<ServiceAccount[]>);
+  orgs?: AdminOrganization[] | (() => Promise<AdminOrganization[]>);
+} = {}) {
+  const list = spyOn(api.serviceAccounts, "list").mockImplementation(
+    typeof accounts === "function" ? accounts : () => Promise.resolve(accounts),
+  );
+  const orgsList = spyOn(api.admin.orgs, "list").mockImplementation(
+    typeof orgs === "function" ? orgs : () => Promise.resolve(orgs),
+  );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <AdminServiceTokensPage user={user} selectedOrg={null} />
     </QueryClientProvider>,
   );
-  return { list };
+  return { list, orgsList, client };
 }
 
 function namedControls() {
@@ -174,5 +207,67 @@ describe("Service tokens page", () => {
     expect(confirmed.ok, confirmed.error?.message).toBe(true);
     await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
     expect(revoke.mock.calls[0].slice(0, 2)).toEqual(["acme", "sa-2"]);
+  });
+
+  test("keeps loaded tokens visible when site-admin organizations query fails", async () => {
+    let failOrgs = true;
+    renderPage({
+      user: SITE_ADMIN,
+      orgs: () => (failOrgs ? Promise.reject(new Error("orgs unavailable")) : Promise.resolve(ADMIN_ORGS)),
+    });
+
+    await screen.findByRole("table", { name: "Service tokens" });
+    expect(await screen.findByText("Could not load organizations")).toBeTruthy();
+    expect(screen.getByText(/orgs unavailable/)).toBeTruthy();
+    expect(screen.queryByText("Could not load service tokens")).toBeNull();
+    expect(screen.getByRole("button", { name: "Mint service token" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("#000000a1")).toBeTruthy();
+
+    const labels = namedControls();
+    expect(labels).toContain("Retry loading organizations");
+    expect(new Set(labels).size, "control names are unique").toBe(labels.length);
+
+    failOrgs = false;
+    const retried = await agent.act({ steps: [{ ref: "Retry loading organizations", action: "press" }] });
+    expect(retried.ok, retried.error?.message).toBe(true);
+    await waitFor(() => expect(screen.queryByText("Could not load organizations")).toBeNull());
+    expect(screen.getByRole("button", { name: "Mint service token" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  test("does not render tokens load error alongside skeleton when organizations fail while tokens are loading", async () => {
+    let resolveAccounts: ((value: ServiceAccount[]) => void) | undefined;
+    renderPage({
+      user: SITE_ADMIN,
+      accounts: () =>
+        new Promise<ServiceAccount[]>((resolve) => {
+          resolveAccounts = resolve;
+        }),
+      orgs: () => Promise.reject(new Error("orgs unavailable")),
+    });
+
+    expect(await screen.findByText("Could not load organizations")).toBeTruthy();
+    expect(screen.queryByText("Could not load service tokens")).toBeNull();
+    expect(screen.queryByRole("table", { name: "Service tokens" })).toBeNull();
+
+    resolveAccounts?.(ACCOUNTS);
+    await screen.findByRole("table", { name: "Service tokens" });
+    expect(screen.getByText("Could not load organizations")).toBeTruthy();
+    expect(screen.queryByText("Could not load service tokens")).toBeNull();
+  });
+
+  test("shows load error when primary tokens query fails", async () => {
+    let failAccounts = true;
+    renderPage({
+      accounts: () => (failAccounts ? Promise.reject(new Error("tokens unavailable")) : Promise.resolve(ACCOUNTS)),
+    });
+
+    expect(await screen.findByText("Could not load service tokens")).toBeTruthy();
+    expect(screen.getByText("tokens unavailable")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Service tokens" })).toBeNull();
+
+    failAccounts = false;
+    const retried = await agent.act({ steps: [{ ref: "Retry loading service tokens", action: "press" }] });
+    expect(retried.ok, retried.error?.message).toBe(true);
+    await screen.findByRole("table", { name: "Service tokens" });
   });
 });

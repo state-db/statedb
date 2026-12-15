@@ -5,12 +5,14 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { Button } from "@ui-sdk/react/button";
 import { toast } from "@ui-sdk/react/toast";
 import { formatDistanceToNow } from "date-fns";
 import { Unlock } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
+  SdkCallout,
   SdkConfirmDialog,
   SdkDataTable,
   SdkLoadError,
@@ -131,7 +133,7 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
     <Section title="Active locks" description="Live Pulumi update leases. Expired leases are excluded.">
       {query.isLoading ? (
         <TableSkeleton />
-      ) : query.error ? (
+      ) : query.error && !query.data ? (
         <SdkLoadError
           title="Could not load active locks"
           error={query.error}
@@ -139,16 +141,26 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
           retryLabel="Retry loading locks"
         />
       ) : (
-        <SdkDataTable
-          label="Active locks"
-          noun="lock"
-          sortScope="locks"
-          rows={query.data ?? []}
-          rowKey={(lock) => lock.lockId}
-          columns={columns}
-          emptyTitle="No stacks are locked"
-          emptyDescription="Stacks with a running Pulumi update appear here."
-        />
+        <>
+          {query.isError && (
+            <RefreshWarning
+              title="Could not refresh active locks"
+              error={query.error}
+              retryLabel="Retry refreshing locks"
+              onRetry={() => void query.refetch()}
+            />
+          )}
+          <SdkDataTable
+            label="Active locks"
+            noun="lock"
+            sortScope="locks"
+            rows={query.data ?? []}
+            rowKey={(lock) => lock.lockId}
+            columns={columns}
+            emptyTitle="No stacks are locked"
+            emptyDescription="Stacks with a running Pulumi update appear here."
+          />
+        </>
       )}
     </Section>
   );
@@ -185,7 +197,7 @@ function CompactionSection({ query }: { query: UseQueryResult<AdminCompactionJob
     >
       {query.isLoading ? (
         <TableSkeleton />
-      ) : query.error ? (
+      ) : query.error && !query.data ? (
         <SdkLoadError
           title="Could not load compaction jobs"
           error={query.error}
@@ -193,16 +205,26 @@ function CompactionSection({ query }: { query: UseQueryResult<AdminCompactionJob
           retryLabel="Retry loading compaction jobs"
         />
       ) : (
-        <SdkDataTable
-          label="Compaction jobs"
-          noun="job"
-          sortScope="jobs"
-          rows={query.data ?? []}
-          rowKey={(job) => job.id}
-          columns={jobColumns}
-          emptyTitle="No compaction jobs"
-          emptyDescription="Queued and recent compaction jobs appear here."
-        />
+        <>
+          {query.isError && (
+            <RefreshWarning
+              title="Could not refresh compaction jobs"
+              error={query.error}
+              retryLabel="Retry refreshing compaction jobs"
+              onRetry={() => void query.refetch()}
+            />
+          )}
+          <SdkDataTable
+            label="Compaction jobs"
+            noun="job"
+            sortScope="jobs"
+            rows={query.data ?? []}
+            rowKey={(job) => job.id}
+            columns={jobColumns}
+            emptyTitle="No compaction jobs"
+            emptyDescription="Queued and recent compaction jobs appear here."
+          />
+        </>
       )}
     </Section>
   );
@@ -294,6 +316,32 @@ function CompactionError({ job }: { job: AdminCompactionJob }) {
   if (!job.errorMessage) return <span className="text-muted-foreground">—</span>;
   const prefix = job.status === "pending" ? "Last attempt: " : "";
   return <p className="min-w-48 max-w-96 break-words">{prefix}{job.errorMessage}</p>;
+}
+
+function RefreshWarning({
+  title,
+  error,
+  retryLabel,
+  onRetry,
+}: {
+  title: string;
+  error: unknown;
+  retryLabel: string;
+  onRetry: () => void;
+}) {
+  return (
+    <SdkCallout tone="warning" title={title}>
+      <p>
+        Showing the last loaded data.
+        {error instanceof Error && error.message ? ` ${error.message}` : ""}
+      </p>
+      <div className="mt-2">
+        <Button onClick={onRetry} className={sdkButtonClass("outline", "sm")}>
+          {retryLabel}
+        </Button>
+      </div>
+    </SdkCallout>
+  );
 }
 
 function TableSkeleton() {
