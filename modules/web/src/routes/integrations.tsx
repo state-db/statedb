@@ -13,7 +13,7 @@ import {
   SdkToneBadge,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
-import { api, type CurrentUser } from "@/lib/api";
+import { api, UnauthorizedError, type CurrentUser } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type IntegrationUser = Pick<CurrentUser, "siteAdmin" | "organizations">;
@@ -77,12 +77,16 @@ export function IntegrationsPage({
   const createApp = useMutation({
     mutationFn: () => api.admin.github.manifest(githubOrganization),
     onSuccess: submitManifest,
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) toast.error(errorMessage(error));
+    },
   });
   const connect = useMutation({
     mutationFn: (organization: string) => api.orgs.vcs.connect(organization),
     onSuccess: ({ url }) => window.location.assign(url),
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) toast.error(errorMessage(error));
+    },
   });
   const disconnect = useMutation({
     mutationFn: (organization: string) => api.orgs.vcs.disconnect(organization),
@@ -90,7 +94,9 @@ export function IntegrationsPage({
       await queryClient.invalidateQueries({ queryKey: ["vcs-connections", organization] });
       toast.success(`GitHub disconnected from ${organization}`);
     },
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) toast.error(errorMessage(error));
+    },
   });
   const app = appQuery.data;
   const connection = connectionsQuery.data?.find((c) => c.enabled);

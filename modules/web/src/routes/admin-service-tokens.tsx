@@ -22,7 +22,7 @@ import {
   type SdkColumn,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
-import { api, type CurrentUser, type MintedServiceAccount, type ServiceAccount } from "@/lib/api";
+import { api, UnauthorizedError, type CurrentUser, type MintedServiceAccount, type ServiceAccount } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export type ServiceAccountFilter = "active" | "inactive" | "all";
@@ -103,7 +103,11 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
       await queryClient.invalidateQueries({ queryKey: KEY });
       toast.success("Service token revoked");
     },
-    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not revoke token"),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) {
+        toast.error(error instanceof Error ? error.message : "Could not revoke token");
+      }
+    },
   });
   const revokeAccount = revoke.mutateAsync;
 
@@ -347,7 +351,11 @@ function MintDialog({
         accessProfile: stackLifecycle ? "stack-lifecycle" : "deploy",
       }),
     onSuccess: onMinted,
-    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not mint token"),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) {
+        toast.error(error instanceof Error ? error.message : "Could not mint token");
+      }
+    },
   });
   const duplicate = activeAccounts.some((account) => account.org === org && account.name === name.trim());
 

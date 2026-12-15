@@ -715,12 +715,30 @@ export const api = {
   },
 } as const;
 
+const LOGIN_PATH = "/console/login";
+let loginRedirectPending = false;
+
+export function isLoginPath(pathname = window.location.pathname): boolean {
+  return pathname === LOGIN_PATH || pathname === `${LOGIN_PATH}/`;
+}
+
 /**
- * Sends the browser to the server-owned default OIDC login route. Explicit
- * provider links remain available at /api/auth/login/{provider}; the SPA does
- * not choose identity providers.
+ * Sends the browser to the console login route once per page load. No-ops when
+ * already on the login page so provider discovery failures stay recoverable.
  */
-export function redirectToLogin(): void {
+export function redirectToLogin(
+  navigate: (url: string) => void = (url) => {
+    window.location.href = url;
+  },
+): void {
+  if (loginRedirectPending || isLoginPath()) {
+    return;
+  }
+  loginRedirectPending = true;
   const returnTo = `${window.location.pathname}${window.location.search}`;
-  window.location.href = `/console/login?returnTo=${encodeURIComponent(returnTo)}`;
+  navigate(`${LOGIN_PATH}?returnTo=${encodeURIComponent(returnTo)}`);
+}
+
+export function resetLoginRedirectForTest(): void {
+  loginRedirectPending = false;
 }

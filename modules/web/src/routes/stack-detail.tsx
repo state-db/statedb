@@ -15,7 +15,7 @@ import {
   type StackTab,
 } from "@/components/stack/stack-model";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
-import { api, NotFoundError, type StackDetail, type Workspace } from "@/lib/api";
+import { api, NotFoundError, UnauthorizedError, type StackDetail, type Workspace } from "@/lib/api";
 
 export {
   activeRunActorLabel,
@@ -177,13 +177,21 @@ export function StackDetailPage({
       toast.success("Stack unlocked");
       await queryClient.invalidateQueries({ queryKey });
     },
-    onError: (error) => toast.error("Could not unlock stack", { description: error.message }),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) {
+        toast.error("Could not unlock stack", { description: error.message });
+      }
+    },
   });
 
   const compact = useMutation({
     mutationFn: () => api.workspaces.compact(org, project, stack),
     onSuccess: () => toast.success("Compaction queued"),
-    onError: (error) => toast.error("Could not queue compaction", { description: error.message }),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) {
+        toast.error("Could not queue compaction", { description: error.message });
+      }
+    },
   });
 
   const deleteStack = useMutation({
@@ -193,7 +201,11 @@ export function StackDetailPage({
       void queryClient.invalidateQueries({ queryKey: ["workspace-siblings", org, project] });
       void navigate({ to: "/console" });
     },
-    onError: (error) => toast.error("Could not delete stack", { description: error.message }),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) {
+        toast.error("Could not delete stack", { description: error.message });
+      }
+    },
   });
 
   if (query.isLoading) return <StackDetailSkeleton />;

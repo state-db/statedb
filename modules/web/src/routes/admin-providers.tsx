@@ -25,8 +25,7 @@ import {
   type SdkColumn,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass, sdkDialogBackdropClass, sdkDialogContentClass } from "@/components/sdk/styles";
-import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
-import { api, type OidcProvider, type OidcProviderWrite, UnauthorizedError } from "@/lib/api";
+import { api, UnauthorizedError, type OidcProvider, type OidcProviderWrite } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const PROVIDERS_KEY = ["admin", "providers"] as const;
@@ -47,9 +46,7 @@ export function AdminProvidersPage() {
   const query = useQuery({
     queryKey: PROVIDERS_KEY,
     queryFn: api.admin.providers.list,
-    retry: (count, error) => !(error instanceof UnauthorizedError) && count < 2,
   });
-  const unauthorized = useUnauthorizedRedirect(query.error);
 
   const toggle = useMutation({
     mutationFn: ({ provider, enabled }: { provider: OidcProvider; enabled: boolean }) =>
@@ -63,7 +60,9 @@ export function AdminProvidersPage() {
     onSuccess: (provider) => {
       toast.success(provider.enabled ? `${provider.name} enabled` : `${provider.name} disabled`);
     },
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) toast.error(errorMessage(error));
+    },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY }),
   });
   const toggleProvider = toggle.mutate;
@@ -156,8 +155,6 @@ export function AdminProvidersPage() {
     ];
   }, [providers, confirmDisable, toggleProvider]);
 
-  if (unauthorized) return null;
-
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -177,7 +174,7 @@ export function AdminProvidersPage() {
           <SdkSkeleton className="h-12 w-full" />
         </div>
       )}
-      {query.isError && !unauthorized && (
+      {query.isError && (
         <SdkLoadError
           title="Could not load OIDC providers"
           retryLabel="Retry loading providers"
@@ -249,7 +246,9 @@ function ProviderDialog({ provider }: { provider: OidcProvider | null }) {
       void queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY });
       toast.success(`${saved.name} ${editing ? "updated" : "added"}`);
     },
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => {
+      if (!(error instanceof UnauthorizedError)) toast.error(errorMessage(error));
+    },
   });
   const set = (field: keyof ProviderForm) => (value: string) => setValues((current) => ({ ...current, [field]: value }));
 

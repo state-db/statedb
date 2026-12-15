@@ -1,6 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 
-import { api, UnauthorizedError } from "@/lib/api";
+import {
+  api,
+  redirectToLogin,
+  resetLoginRedirectForTest,
+  UnauthorizedError,
+} from "@/lib/api";
 
 // request() times out via window.setTimeout; bun:test runs with no DOM.
 (globalThis as { window?: unknown }).window ??= globalThis;
@@ -9,6 +14,8 @@ const originalFetch = global.fetch;
 
 afterEach(() => {
   global.fetch = originalFetch;
+  resetLoginRedirectForTest();
+  window.history.replaceState(null, "", "/console/acme/platform/prod");
 });
 
 function stubFetch(status: number) {
@@ -36,5 +43,29 @@ describe("api request", () => {
     const headers = stubFetch(200);
     await api.user.get();
     expect(headers()?.get("X-Requested-With")).toBe("XMLHttpRequest");
+  });
+});
+
+describe("redirectToLogin", () => {
+  test("redirects once with returnTo and deduplicates concurrent calls", () => {
+    window.history.replaceState(null, "", "/console/acme/platform/prod?tab=outputs");
+    const navigate = mock(() => {});
+
+    redirectToLogin(navigate);
+    redirectToLogin(navigate);
+
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(
+      "/console/login?returnTo=%2Fconsole%2Facme%2Fplatform%2Fprod%3Ftab%3Doutputs",
+    );
+  });
+
+  test("does not redirect when already on the login route", () => {
+    window.history.replaceState(null, "", "/console/login?returnTo=%2Fconsole");
+    const navigate = mock(() => {});
+
+    redirectToLogin(navigate);
+
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

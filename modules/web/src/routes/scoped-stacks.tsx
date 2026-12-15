@@ -15,12 +15,10 @@ import {
   StacksTable,
   StacksTableSkeleton,
 } from "@/routes/home";
-import { useUnauthorizedRedirect } from "@/hooks/useUnauthorizedRedirect";
 import { useShell } from "@/components/shell/AppShell";
 import {
   api,
   NotFoundError,
-  UnauthorizedError,
   type Workspace,
 } from "@/lib/api";
 import { canManageOrganizationMembers } from "@/routes/org-members";
@@ -50,16 +48,11 @@ export function ProjectStacksPage({
   const query = useQuery({
     queryKey: ["workspaces", { org, project }],
     queryFn: () => api.workspaces.list({ org, project }),
-    retry: (failureCount, error) =>
-      !(error instanceof UnauthorizedError || error instanceof NotFoundError) &&
-      failureCount < 2,
     refetchInterval: (result) =>
       result.state.data?.items.some((row) => row.lastUpdate?.status === "in-progress")
         ? 3_000
         : false,
   });
-
-  const unauthorized = useUnauthorizedRedirect(query.error);
 
   const rows = useMemo(() => query.data?.items ?? [], [query.data?.items]);
   const visibleRows = useMemo(
@@ -67,7 +60,6 @@ export function ProjectStacksPage({
     [rows, search],
   );
 
-  if (unauthorized) return null;
   if (query.error instanceof NotFoundError) {
     return (
       <EmptyState

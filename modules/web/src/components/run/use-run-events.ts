@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { mergeEvents, type RunEventFeedState } from "@/components/run/run-model";
-import { api, type RunEvent } from "@/lib/api";
+import { api, redirectToLogin, UnauthorizedError, type RunEvent } from "@/lib/api";
 
 export type RunEventsFetcher = typeof api.workspaces.runEvents;
 
@@ -13,6 +13,7 @@ export function useRunEvents({
   status,
   fetchEvents = api.workspaces.runEvents,
   pollIntervalMs = 3_000,
+  onUnauthorized = redirectToLogin,
 }: {
   org: string;
   project: string;
@@ -21,6 +22,7 @@ export function useRunEvents({
   status: string;
   fetchEvents?: RunEventsFetcher;
   pollIntervalMs?: number;
+  onUnauthorized?: () => void;
 }): RunEventFeedState & { retry: () => void } {
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [phase, setPhase] = useState<RunEventFeedState["phase"]>("loading");
@@ -78,13 +80,18 @@ export function useRunEvents({
     } catch (err) {
       pendingDrainRef.current = false;
       if (!controller.signal.aborted && mountedRef.current) {
+        if (err instanceof UnauthorizedError) {
+          controller.abort();
+          onUnauthorized();
+          return;
+        }
         setError(err);
         setPhase("error");
       }
     } finally {
       inFlightRef.current = false;
     }
-  }, [fetchEvents, org, project, runId, stack]);
+  }, [fetchEvents, onUnauthorized, org, project, runId, stack]);
 
   useEffect(() => {
     mountedRef.current = true;

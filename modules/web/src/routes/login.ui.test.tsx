@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { createAgent } from "@ui-sdk/react/agent";
 import { toast } from "@ui-sdk/react/toast";
 
-import { api, type AuthProviders } from "@/lib/api";
+import { api, redirectToLogin, resetLoginRedirectForTest, UnauthorizedError, type AuthProviders } from "@/lib/api";
+import { createQueryClient } from "@/lib/query-client";
 import { LoginPage } from "@/routes/login";
 
 const agent = createAgent();
@@ -15,6 +16,7 @@ afterEach(() => {
   mock.restore();
   toast.dismiss();
   window.localStorage.clear();
+  resetLoginRedirectForTest();
   window.history.replaceState(null, "", "/");
 });
 
@@ -76,6 +78,27 @@ describe("Login page", () => {
     });
     expect(result.ok, result.error?.message).toBe(true);
     expect(api.auth.providers.list).toHaveBeenCalledTimes(2);
+  });
+
+  test("keeps provider discovery recoverable without redirecting on 401", async () => {
+    window.history.replaceState(null, "", "/console/login?returnTo=%2Fconsole");
+    const navigate = mock(() => {});
+    spyOn(api.auth.providers, "list").mockImplementation(() =>
+      Promise.reject(new UnauthorizedError()),
+    );
+    const client = createQueryClient({
+      onUnauthorized: () => redirectToLogin(navigate),
+      retryDelay: 0,
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <LoginPage />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Could not load sign-in providers");
+    expect(navigate).not.toHaveBeenCalled();
+    expect(api.auth.providers.list).toHaveBeenCalledTimes(1);
   });
 
   test("requires the break-glass password before submitting", async () => {

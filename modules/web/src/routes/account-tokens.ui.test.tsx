@@ -4,7 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createAgent } from "@ui-sdk/react/agent";
 import { toast } from "@ui-sdk/react/toast";
 
-import { api, type ApiToken } from "@/lib/api";
+import { SdkToaster } from "@/components/sdk/controls";
+import { api, UnauthorizedError, type ApiToken } from "@/lib/api";
+import { createQueryClient } from "@/lib/query-client";
 import { AccountTokensPage } from "@/routes/account-tokens";
 
 let approveConfirm = false;
@@ -161,16 +163,36 @@ describe("Account tokens page", () => {
       calls += 1;
       return calls <= 3 ? Promise.reject(new Error("backend unavailable")) : Promise.resolve([]);
     });
-    const client = new QueryClient();
+    const client = createQueryClient({ retryDelay: 0 });
     render(
       <QueryClientProvider client={client}>
         <AccountTokensPage />
       </QueryClientProvider>,
     );
-    // The page's query retries twice with backoff before it reports the error.
-    await screen.findByText("Could not load tokens", undefined, { timeout: 6_000 });
+    await screen.findByText("Could not load tokens");
     const retry = await agent.act({ steps: [{ ref: "Retry loading tokens", action: "press" }] });
     expect(retry.ok, retry.error?.message).toBe(true);
     await screen.findByText("No tokens yet");
-  }, 10_000);
+  });
+
+  test("suppresses load errors and mutation toasts while redirecting on 401", async () => {
+    const onUnauthorized = mock(() => {});
+    spyOn(api.tokens, "list").mockImplementation(() => Promise.reject(new UnauthorizedError()));
+    spyOn(api.tokens, "mintCli").mockImplementation(() => Promise.reject(new UnauthorizedError()));
+    const client = createQueryClient({ onUnauthorized, retryDelay: 0 });
+    render(
+      <QueryClientProvider client={client}>
+        <SdkToaster />
+        <AccountTokensPage />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("Could not load tokens")).toBeNull();
+
+    const created = await agent.act({ steps: [{ ref: "Create CLI token", action: "press" }] });
+    expect(created.ok, created.error?.message).toBe(true);
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("unauthorized")).toBeNull();
+  });
 });
