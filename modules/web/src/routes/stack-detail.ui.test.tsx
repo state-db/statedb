@@ -534,6 +534,36 @@ describe("Stack detail workspace", () => {
     expect(onDeleteStack).toHaveBeenCalledTimes(1);
   });
 
+  test("bases stack deletion eligibility on assembled resources rather than compacted resourceCount", async () => {
+    await renderStack({
+      initialTab: "settings",
+      detail: makeStackDetail({ resources: [], resourceCount: 4 }),
+    });
+    expect(screen.getByRole("button", { name: "Delete stack" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByText(/Destroy the stack’s resources/)).toBeNull();
+
+    cleanup();
+
+    await renderStack({
+      initialTab: "settings",
+      detail: makeStackDetail({
+        resources: [{ urn: STACK_URN, type: "pulumi:pulumi:Stack", custom: false }],
+        resourceCount: 1,
+      }),
+    });
+    expect(screen.getByRole("button", { name: "Delete stack" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByText(/Destroy the stack’s resources/)).toBeNull();
+
+    cleanup();
+
+    await renderStack({
+      initialTab: "settings",
+      detail: makeStackDetail({ resourceCount: 0 }),
+    });
+    expect(screen.getByRole("button", { name: "Delete stack" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/Destroy the stack’s resources/)).toBeTruthy();
+  });
+
   test("supports navigation to sibling stacks", async () => {
     const user = userEvent.setup();
     const { onSelectStack } = await renderStack({
