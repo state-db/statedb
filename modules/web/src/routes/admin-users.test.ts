@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { filterUsers, identityString, manageOrgs, rowNames } from "@/routes/admin-users";
+import { identityString, manageOrgs, rowNames } from "@/routes/admin-users";
 import type { AdminUser } from "@/lib/api";
 
 function user(overrides: Partial<AdminUser>): AdminUser {
@@ -27,13 +27,6 @@ describe("admin users", () => {
     expect(identityString({ iss: "https://accounts.google.com", sub: "115" })).toBe(
       "https://accounts.google.com:115",
     );
-  });
-
-  test("filter segments by principal type", () => {
-    const users = [user({ principalType: "human" }), user({ principalType: "service" })];
-    expect(filterUsers(users, "human").map((u) => u.principalType)).toEqual(["human"]);
-    expect(filterUsers(users, "service").map((u) => u.principalType)).toEqual(["service"]);
-    expect(filterUsers(users, "all")).toHaveLength(2);
   });
 
   test("service accounts offer no manage-memberships target", () => {

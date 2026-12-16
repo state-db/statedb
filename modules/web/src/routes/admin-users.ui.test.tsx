@@ -85,9 +85,6 @@ describe("Admin users page", () => {
     const labels = namedControls();
     for (const label of [
       "Show service accounts",
-      "Sort by User",
-      "Sort by Last login",
-      "Sort by Created",
       "Copy identity of alice@example.test",
       "Copy identity of bob@example.test",
       "Why alice@example.test is a site admin",
@@ -96,6 +93,7 @@ describe("Admin users page", () => {
     ]) {
       expect(labels, `${label} is missing from the snapshot`).toContain(label);
     }
+    expect(labels.filter((label) => label?.startsWith("Sort by "))).toEqual([]);
     expect(new Set(labels).size, "control names are unique").toBe(labels.length);
   });
 
@@ -158,5 +156,45 @@ describe("Admin users page", () => {
     const jumped = await agent.act({ steps: [{ ref: "Jump to users page", action: "setValue", args: ["3"] }] });
     expect(jumped.ok, jumped.error?.message).toBe(true);
     await waitFor(() => expect(list).toHaveBeenLastCalledWith(3, false));
+  });
+
+  test("keeps rows and total aligned while toggling service accounts", async () => {
+    let resolveHumans: ((value: { users: AdminUser[]; page: number; pageSize: number; total: number }) => void) | null = null;
+    let call = 0;
+    spyOn(api.admin.users, "list").mockImplementation((page: number, includeService: boolean) => {
+      call += 1;
+      if (call === 1) return Promise.resolve({ users: HUMANS, page, pageSize: 50, total: 2 });
+      if (includeService) return Promise.resolve({ users: [...HUMANS, SERVICE], page, pageSize: 50, total: 3 });
+      return new Promise((resolve) => {
+        resolveHumans = resolve;
+      });
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { Provider } = createTestRouter(
+      () => (
+        <QueryClientProvider client={client}>
+          <AdminUsersPage />
+        </QueryClientProvider>
+      ),
+      "/console/admin/users",
+    );
+    render(<Provider />);
+    await screen.findByRole("table", { name: "Users" });
+
+    const showOn = await agent.act({ steps: [{ ref: "Show service accounts", action: "toggle" }] });
+    expect(showOn.ok, showOn.error?.message).toBe(true);
+    expect(await screen.findByText("ci@service.test")).toBeTruthy();
+    expect(screen.getByText("3 identities")).toBeTruthy();
+
+    client.removeQueries({ queryKey: ["admin", "users", 1, false] });
+    const showOff = await agent.act({ steps: [{ ref: "Show service accounts", action: "toggle" }] });
+    expect(showOff.ok, showOff.error?.message).toBe(true);
+    // While the filtered page is still in flight, rows and total stay on the previous server response.
+    expect(screen.getByText("ci@service.test")).toBeTruthy();
+    expect(screen.getByText("3 identities")).toBeTruthy();
+
+    resolveHumans!({ users: HUMANS, page: 1, pageSize: 50, total: 2 });
+    await waitFor(() => expect(screen.queryByText("ci@service.test")).toBeNull());
+    expect(screen.getByText("2 identities")).toBeTruthy();
   });
 });
