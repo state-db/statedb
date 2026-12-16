@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { toast } from "@ui-sdk/react/toast";
 import { formatDistanceToNow } from "date-fns";
 import { KeyRound, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type Ref } from "react";
 
 import { OneTimeTokenDialog } from "@/components/console/OneTimeTokenDialog";
 import {
@@ -80,6 +80,7 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<ServiceAccountFilter>("active");
   const [minted, setMinted] = useState<MintedServiceAccount | null>(null);
+  const mintTriggerRef = useRef<HTMLButtonElement>(null);
   const query = useQuery({
     queryKey: [...KEY, filter],
     queryFn: () => api.serviceAccounts.list(filter),
@@ -212,6 +213,7 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
           <p className="text-sm text-muted-foreground">Manage org-scoped credentials for CI/CD deployments.</p>
         </div>
         <MintDialog
+          triggerRef={mintTriggerRef}
           organizations={manageableOrgs}
           preferredOrg={selectedOrg}
           activeAccounts={activeQuery.data ?? []}
@@ -294,6 +296,7 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
         rawToken={minted?.token ?? null}
         title="Your service token"
         description="Copy it now and store it in your CI secret manager. statedb cannot show this token again."
+        finalFocus={() => mintTriggerRef.current}
         onClose={() => setMinted(null)}
       />
     </div>
@@ -319,11 +322,13 @@ function Expiry({ value }: { value: string }) {
 }
 
 function MintDialog({
+  triggerRef,
   organizations,
   preferredOrg,
   activeAccounts,
   onMinted,
 }: {
+  triggerRef?: Ref<HTMLButtonElement>;
   organizations: Array<{ name: string; displayName: string }>;
   preferredOrg: string | null;
   activeAccounts: ServiceAccount[];
@@ -353,6 +358,7 @@ function MintDialog({
 
   return (
     <SdkFormDialog
+      triggerRef={triggerRef}
       trigger={
         <>
           <KeyRound className="size-4" aria-hidden="true" />

@@ -15,17 +15,25 @@ export function OneTimeTokenDialog({
   rawToken,
   title = "Your CLI token",
   description = "Copy it now. statedb cannot show this token again.",
+  finalFocus,
   onClose,
 }: {
   rawToken: string | null;
   title?: string;
   description?: string;
+  finalFocus?: () => HTMLElement | null;
   onClose: () => void;
 }) {
   return (
-    <Dialog open={rawToken !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog
+      open={rawToken !== null}
+      dismissible={false}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
       <DialogBackdrop className={sdkDialogBackdropClass} />
-      <DialogContent className={cn(sdkDialogContentClass, "w-[min(40rem,calc(100vw-2rem))]")}>
+      <DialogContent finalFocus={finalFocus} className={cn(sdkDialogContentClass, "w-[min(40rem,calc(100vw-2rem))]")}>
         <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
         <DialogDescription className="mt-1 text-sm text-muted-foreground">{description}</DialogDescription>
         {/* The token is shown to the person only; agents never read it. */}
