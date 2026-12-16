@@ -142,13 +142,25 @@ describe("Organization members page", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add a member to acme" });
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Add to organization" }));
-    await within(dialog).findByText("Choose a user to add.");
+    const userError = await within(dialog).findByText("Choose a user to add.");
+    const userInput = within(dialog).getByRole("combobox", { name: "User to add" });
+    expect(userInput.getAttribute("aria-required")).toBe("true");
+    expect(userInput.getAttribute("aria-invalid")).toBe("true");
+    expect(userError.id).toBeTruthy();
+    expect(userInput.getAttribute("aria-describedby")?.split(/\s+/)).toContain(userError.id);
     expect(add).not.toHaveBeenCalled();
 
     await waitFor(() => expect(api.orgs.members.candidates).toHaveBeenCalled());
+    const selectedUser = await agent.act({
+      steps: [{ ref: "User to add", action: "setValue", args: ["u-carol"] }],
+    });
+    expect(selectedUser.ok, selectedUser.error?.message).toBe(true);
+    expect(userInput.getAttribute("aria-invalid")).toBeNull();
+    expect(within(dialog).queryByText("Choose a user to add.")).toBeNull();
+    expect(userInput.getAttribute("aria-describedby")?.split(/\s+/) ?? []).not.toContain(userError.id);
+
     const chosen = await agent.act({
       steps: [
-        { ref: "User to add", action: "setValue", args: ["u-carol"] },
         { ref: "Role for the new member", action: "setValue", args: ["guest"] },
         { ref: "Add to organization", action: "press" },
       ],

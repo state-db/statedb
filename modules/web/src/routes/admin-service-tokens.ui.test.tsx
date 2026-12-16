@@ -166,13 +166,28 @@ describe("Service tokens page", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Mint token for organization" }));
     await within(dialog).findByText("Description is required.");
-    expect(within(dialog).getByText("Organization is required.")).toBeTruthy();
+    const orgError = within(dialog).getByText("Organization is required.");
+    const orgTrigger = within(dialog).getByRole("combobox", { name: "Organization for the token" });
+    expect(orgTrigger.getAttribute("aria-required")).toBe("true");
+    expect(orgTrigger.getAttribute("aria-invalid")).toBe("true");
+    expect(orgError.id).toBeTruthy();
+    expect(orgTrigger.getAttribute("aria-describedby")?.split(/\s+/)).toContain(orgError.id);
     expect(create).not.toHaveBeenCalled();
+
+    const selectedOrg = await agent.act({
+      steps: [{ ref: "Organization for the token", action: "setValue", args: ["beta"] }],
+    });
+    expect(selectedOrg.ok, selectedOrg.error?.message).toBe(true);
+    expect(orgTrigger.getAttribute("aria-invalid")).toBeNull();
+    expect(within(dialog).queryByText("Organization is required.")).toBeNull();
+    const orgDescription = within(dialog).getByText("This credential is worth nothing outside beta.");
+    expect(orgDescription.id).toBeTruthy();
+    expect(orgTrigger.getAttribute("aria-describedby")?.split(/\s+/)).toContain(orgDescription.id);
+    expect(orgTrigger.getAttribute("aria-describedby")?.split(/\s+/) ?? []).not.toContain(orgError.id);
 
     const minted = await agent.act({
       steps: [
         { ref: "Token description", action: "setValue", args: ["github-actions/deploy"] },
-        { ref: "Organization for the token", action: "setValue", args: ["beta"] },
         { ref: "Token expiry", action: "setValue", args: ["30"] },
         { ref: "Allow this token to create and delete stacks", action: "toggle" },
         { ref: "Mint token for beta", action: "press" },

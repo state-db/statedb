@@ -200,6 +200,11 @@ export function SdkOptionSelect<T extends string>({
   value,
   onValueChange,
   icon: Icon,
+  showLabel,
+  description,
+  error,
+  required,
+  fieldClassName,
   className,
   itemClassName,
   disabled,
@@ -211,47 +216,71 @@ export function SdkOptionSelect<T extends string>({
   value: T | "";
   onValueChange: (value: T) => void;
   icon?: LucideIcon;
+  showLabel?: boolean;
+  description?: ReactNode;
+  error?: string;
+  required?: boolean;
+  fieldClassName?: string;
   className?: string;
   itemClassName?: string;
   disabled?: boolean;
   placeholder?: string;
 }) {
+  const hasFieldLayout = Boolean(showLabel || description || error || required);
+
   return (
-    <Select
-      items={options}
-      value={value === "" ? null : value}
-      placeholder={placeholder}
-      disabled={disabled}
-      onValueChange={(next) => {
-        if (next) onValueChange(next);
-      }}
+    <Field
+      invalid={error ? true : undefined}
+      className={cn(hasFieldLayout ? "flex flex-col gap-1.5" : "contents", fieldClassName)}
     >
-      <SelectTrigger aria-label={label} className={cn(sdkSelectTriggerClass, className)}>
-        {Icon ? (
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      {showLabel && <FieldLabel className="text-sm font-medium">{label}</FieldLabel>}
+      <Select
+        items={options}
+        value={value === "" ? null : value}
+        placeholder={placeholder}
+        disabled={disabled}
+        required={required}
+        onValueChange={(next) => {
+          if (next) onValueChange(next);
+        }}
+      >
+        <SelectTrigger
+          aria-label={showLabel ? undefined : label}
+          aria-required={required || undefined}
+          className={cn(sdkSelectTriggerClass, className)}
+        >
+          {Icon ? (
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <SelectValue />
+            </span>
+          ) : (
             <SelectValue />
-          </span>
-        ) : (
-          <SelectValue />
-        )}
-        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      </SelectTrigger>
-      <SelectContent sideOffset={4} className={sdkSelectContentClass}>
-        {options.map((option) => (
-          <SelectItem
-            key={option.value}
-            value={option.value}
-            className={cn(sdkSelectItemClass, itemClassName)}
-          >
-            <span className="truncate">{option.label}</span>
-            <SelectItemIndicator>
-              <Check className="size-3.5 shrink-0" aria-hidden="true" />
-            </SelectItemIndicator>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+          )}
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </SelectTrigger>
+        <SelectContent sideOffset={4} className={sdkSelectContentClass}>
+          {options.map((option) => (
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              className={cn(sdkSelectItemClass, itemClassName)}
+            >
+              <span className="truncate">{option.label}</span>
+              <SelectItemIndicator>
+                <Check className="size-3.5 shrink-0" aria-hidden="true" />
+              </SelectItemIndicator>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {description && <FieldDescription className="text-xs text-muted-foreground">{description}</FieldDescription>}
+      {error && (
+        <FieldError match className="text-xs text-destructive">
+          {error}
+        </FieldError>
+      )}
+    </Field>
   );
 }
 
