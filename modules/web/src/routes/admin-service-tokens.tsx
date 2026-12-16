@@ -390,32 +390,26 @@ function MintDialog({
             : "One per service, e.g. github-actions/deploy."
         }
       />
-      <div className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium" aria-hidden="true">Organization</span>
-        <SdkOptionSelect
-          label="Organization for the token"
-          placeholder="Select an organization"
-          options={organizations.map((organization) => ({ value: organization.name, label: organization.displayName }))}
-          value={org}
-          onValueChange={setOrg}
-          className="h-9 w-full text-sm"
-        />
-        {submitted && !org ? (
-          <p className="text-xs text-destructive">Organization is required.</p>
-        ) : (
-          org && <p className="text-xs text-muted-foreground">This credential is worth nothing outside {org}.</p>
-        )}
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium" aria-hidden="true">Expiry</span>
-        <SdkOptionSelect
-          label="Token expiry"
-          options={EXPIRY_OPTIONS}
-          value={expiry}
-          onValueChange={setExpiry}
-          className="h-9 w-full text-sm"
-        />
-      </div>
+      <SdkOptionSelect
+        label="Organization for the token"
+        showLabel
+        required
+        placeholder="Select an organization"
+        options={organizations.map((organization) => ({ value: organization.name, label: organization.displayName }))}
+        value={org}
+        onValueChange={setOrg}
+        error={submitted && !org ? "Organization is required." : undefined}
+        description={org ? `This credential is worth nothing outside ${org}.` : undefined}
+        className="h-9 w-full text-sm"
+      />
+      <SdkOptionSelect
+        label="Token expiry"
+        showLabel
+        options={EXPIRY_OPTIONS}
+        value={expiry}
+        onValueChange={setExpiry}
+        className="h-9 w-full text-sm"
+      />
       <div className="flex flex-col gap-1">
         <SdkCheckbox
           label="Allow this token to create and delete stacks"

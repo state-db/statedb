@@ -47,7 +47,7 @@ export const sdkStandaloneInputClass = cn(
 
 export const sdkSelectTriggerClass = cn(
   "inline-flex h-8 items-center justify-between gap-2 rounded-md border border-input bg-field px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors cursor-pointer",
-  "hover:bg-accent/60 data-open:border-ring data-disabled:cursor-not-allowed data-disabled:opacity-50",
+  "hover:bg-accent/60 data-open:border-ring data-disabled:cursor-not-allowed data-disabled:opacity-50 data-invalid:border-destructive aria-invalid:border-destructive",
   focusRing,
 );
 

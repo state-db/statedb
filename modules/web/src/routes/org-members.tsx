@@ -10,6 +10,7 @@ import {
   ComboboxLabel,
   ComboboxList,
 } from "@ui-sdk/react/combobox";
+import { Field, FieldError } from "@ui-sdk/react/field";
 import { toast } from "@ui-sdk/react/toast";
 import { Check, ChevronRight, Info, UserPlus } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -252,6 +253,8 @@ function AddMember({ org, onAdded }: { org: string; onAdded: () => Promise<unkno
     meta: { errorToast: true },
   });
 
+  const userError = submitted && !userId ? "Choose a user to add." : undefined;
+
   return (
     <SdkFormDialog
       trigger={
@@ -286,46 +289,56 @@ function AddMember({ org, onAdded }: { org: string; onAdded: () => Promise<unkno
           onRetry={() => void candidates.refetch()}
         />
       ) : (
-        <Combobox value={userId} onValueChange={(next) => setUserId(next)}>
-          <div className="flex flex-col gap-1.5">
-            <ComboboxLabel className="text-sm font-medium">User to add</ComboboxLabel>
-            <ComboboxInput
-              placeholder={candidates.isLoading ? "Loading users…" : "Search by email or name"}
-              aria-invalid={submitted && !userId ? true : undefined}
-              className={cn(sdkStandaloneInputClass, "aria-invalid:border-destructive")}
-            />
-            {submitted && !userId && <p className="text-xs text-destructive">Choose a user to add.</p>}
-          </div>
-          <ComboboxContent sideOffset={4} className={cn(sdkSelectContentClass, "scroll-thin max-h-64 overflow-y-auto")}>
-            <ComboboxEmpty className="px-2.5 py-1.5 text-xs text-muted-foreground empty:p-0">No users found.</ComboboxEmpty>
-            <ComboboxList>
-              {(candidates.data ?? []).map((candidate) => (
-                <ComboboxItem
-                  key={candidate.id}
-                  value={candidate.id}
-                  label={candidateLabel(candidate)}
-                  keywords={candidate.displayName ? [candidate.displayName] : undefined}
-                  className={sdkSelectItemClass}
-                >
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{candidateLabel(candidate)}</span>
-                    {candidate.email && candidate.displayName && (
-                      <span className="truncate text-muted-foreground">{candidate.displayName}</span>
-                    )}
-                  </span>
-                  <ComboboxItemIndicator>
-                    <Check className="size-3.5 shrink-0" aria-hidden="true" />
-                  </ComboboxItemIndicator>
-                </ComboboxItem>
-              ))}
-            </ComboboxList>
-          </ComboboxContent>
-        </Combobox>
+        <Field invalid={userError ? true : undefined} className="flex flex-col gap-1.5">
+          <Combobox value={userId} onValueChange={(next) => setUserId(next)}>
+            <div className="flex flex-col gap-1.5">
+              <ComboboxLabel className="text-sm font-medium">User to add</ComboboxLabel>
+              <ComboboxInput
+                placeholder={candidates.isLoading ? "Loading users…" : "Search by email or name"}
+                aria-required="true"
+                className={cn(sdkStandaloneInputClass, "aria-invalid:border-destructive")}
+              />
+            </div>
+            <ComboboxContent sideOffset={4} className={cn(sdkSelectContentClass, "scroll-thin max-h-64 overflow-y-auto")}>
+              <ComboboxEmpty className="px-2.5 py-1.5 text-xs text-muted-foreground empty:p-0">No users found.</ComboboxEmpty>
+              <ComboboxList>
+                {(candidates.data ?? []).map((candidate) => (
+                  <ComboboxItem
+                    key={candidate.id}
+                    value={candidate.id}
+                    label={candidateLabel(candidate)}
+                    keywords={candidate.displayName ? [candidate.displayName] : undefined}
+                    className={sdkSelectItemClass}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{candidateLabel(candidate)}</span>
+                      {candidate.email && candidate.displayName && (
+                        <span className="truncate text-muted-foreground">{candidate.displayName}</span>
+                      )}
+                    </span>
+                    <ComboboxItemIndicator>
+                      <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                    </ComboboxItemIndicator>
+                  </ComboboxItem>
+                ))}
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
+          {userError && (
+            <FieldError match className="text-xs text-destructive">
+              {userError}
+            </FieldError>
+          )}
+        </Field>
       )}
-      <div className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium" aria-hidden="true">Role</span>
-        <SdkOptionSelect label="Role for the new member" options={ROLE_OPTIONS} value={role} onValueChange={setRole} className="h-9 w-full text-sm" />
-      </div>
+      <SdkOptionSelect
+        label="Role for the new member"
+        showLabel
+        options={ROLE_OPTIONS}
+        value={role}
+        onValueChange={setRole}
+        className="h-9 w-full text-sm"
+      />
     </SdkFormDialog>
   );
 }
