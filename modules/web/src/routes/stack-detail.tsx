@@ -188,10 +188,14 @@ export function StackDetailPage({
 
   const deleteStack = useMutation({
     mutationFn: () => api.workspaces.delete(org, project, stack),
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success("Stack deleted");
-      void queryClient.invalidateQueries({ queryKey: ["workspace-siblings", org, project] });
-      void navigate({ to: "/console" });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["workspaces"] }),
+        queryClient.invalidateQueries({ queryKey: ["workspace-siblings", org, project] }),
+      ]);
+      await navigate({ to: "/console" });
+      queryClient.removeQueries({ queryKey });
     },
     meta: { errorToast: "Could not delete stack" },
   });
