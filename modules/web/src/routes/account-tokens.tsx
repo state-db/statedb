@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { toast } from "@ui-sdk/react/toast";
 import { formatDistanceToNow } from "date-fns";
 import { KeyRound, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { OneTimeTokenDialog } from "@/components/console/OneTimeTokenDialog";
 import {
@@ -24,6 +24,7 @@ const TOKENS_KEY = ["tokens"] as const;
 export function AccountTokensPage() {
   const queryClient = useQueryClient();
   const [rawToken, setRawToken] = useState<string | null>(null);
+  const createTriggerRef = useRef<HTMLButtonElement>(null);
   const query = useQuery({
     queryKey: TOKENS_KEY,
     queryFn: api.tokens.list,
@@ -126,6 +127,7 @@ export function AccountTokensPage() {
         </p>
         <div>
           <Button
+            ref={createTriggerRef}
             onClick={() => mintCli.mutate()}
             disabled={mintCli.isPending}
             className={sdkButtonClass("primary", "md")}
@@ -177,7 +179,11 @@ export function AccountTokensPage() {
         )}
       </section>
 
-      <OneTimeTokenDialog rawToken={rawToken} onClose={() => setRawToken(null)} />
+      <OneTimeTokenDialog
+        rawToken={rawToken}
+        finalFocus={() => createTriggerRef.current}
+        onClose={() => setRawToken(null)}
+      />
     </div>
   );
 }

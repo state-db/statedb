@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createAgent } from "@ui-sdk/react/agent";
 import { toast } from "@ui-sdk/react/toast";
 
@@ -206,6 +207,46 @@ describe("Service tokens page", () => {
     const dismissed = await agent.act({ steps: [{ ref: "Your service token", action: "close" }] });
     expect(dismissed.ok, dismissed.error?.message).toBe(true);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Mint service token" })));
+  });
+
+  test("ignores backdrop click and Escape on the one-time token dialog and returns focus on dismiss", async () => {
+    const user = userEvent.setup();
+    spyOn(api.serviceAccounts, "create").mockImplementation((_org, input) =>
+      Promise.resolve({ id: "sa-3", name: input.name, token: RAW_TOKEN, expiresAt: "2099-01-01T00:00:00Z", accessProfile: "deploy" }),
+    );
+    renderPage();
+    await screen.findByRole("table", { name: "Service tokens" });
+
+    const trigger = screen.getByRole("button", { name: "Mint service token" });
+    await user.click(trigger);
+    await screen.findByRole("dialog", { name: "Mint a service token" });
+
+    const minted = await agent.act({
+      steps: [
+        { ref: "Token description", action: "setValue", args: ["github-actions/deploy"] },
+        { ref: "Organization for the token", action: "setValue", args: ["beta"] },
+        { ref: "Mint token for beta", action: "press" },
+      ],
+    });
+    expect(minted.ok, minted.error?.message).toBe(true);
+
+    const shown = await screen.findByRole("dialog", { name: "Your service token" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Mint a service token" })).toBeNull());
+    expect(shown.textContent).toContain(RAW_TOKEN);
+    await waitFor(() => expect(shown.contains(document.activeElement)).toBe(true));
+
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Your service token" })).toBeTruthy();
+
+    const backdrop = document.querySelector<HTMLElement>('[data-slot="dialog-backdrop"]');
+    expect(backdrop).not.toBeNull();
+    await user.click(backdrop!);
+    expect(screen.getByRole("dialog", { name: "Your service token" })).toBeTruthy();
+
+    await user.click(within(shown).getByRole("button", { name: "I've copied it" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   test("revokes a token only after the person approves", async () => {

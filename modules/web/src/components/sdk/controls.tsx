@@ -1,4 +1,4 @@
-import type { FormEvent, KeyboardEvent, ReactNode } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode, Ref } from "react";
 import { useMemo, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import {
@@ -894,6 +894,7 @@ export function SdkFormDialog({
   triggerLabel,
   triggerClassName,
   triggerDisabled,
+  triggerRef,
   title,
   description,
   submitLabel,
@@ -906,6 +907,7 @@ export function SdkFormDialog({
   triggerLabel?: string;
   triggerClassName?: string;
   triggerDisabled?: boolean;
+  triggerRef?: Ref<HTMLButtonElement>;
   title: string;
   description?: ReactNode;
   submitLabel: string;
@@ -929,7 +931,7 @@ export function SdkFormDialog({
   }
   return (
     <Dialog open={open} onOpenChange={change}>
-      <DialogTrigger disabled={triggerDisabled} aria-label={triggerLabel} className={triggerClassName ?? sdkButtonClass("primary", "md")}>
+      <DialogTrigger ref={triggerRef} disabled={triggerDisabled} aria-label={triggerLabel} className={triggerClassName ?? sdkButtonClass("primary", "md")}>
         {trigger}
       </DialogTrigger>
       <DialogBackdrop className={sdkDialogBackdropClass} />
