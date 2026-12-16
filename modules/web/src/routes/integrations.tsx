@@ -11,6 +11,7 @@ import {
   SdkSkeleton,
   SdkTextField,
   SdkToneBadge,
+  type SdkCalloutTone,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
 import { api, type CurrentUser } from "@/lib/api";
@@ -28,16 +29,32 @@ export function canManageOrg(user: IntegrationUser, name: string | null) {
 
 const SETUP_DISABLED = "Set STATEDB_REPORTS_PUBLIC_BASE_URL and restart state-db to connect GitHub.";
 
-export function connectionNotice(result?: string) {
+export type ConnectionNotice = { tone: SdkCalloutTone; message: string };
+
+export function connectionNotice(result?: string): ConnectionNotice | null {
   switch (result) {
-    case "connected": return "GitHub connected. Future completed runs can publish PR reports.";
-    case "installation-updated": return "GitHub installation updated. Existing connections are checked below; select Connect GitHub to link a new installation.";
-    case "registered": return "GitHub App created. Connect an organization below.";
-    case "denied": return "GitHub authorization was cancelled. Nothing was connected.";
-    case "installation-pending": return "The GitHub installation needs approval. After approval, select Connect GitHub again.";
-    case "restart": return "The GitHub App changed during setup. Select Connect GitHub again.";
-    case "verification-failed": return "Could not verify GitHub access. Use an account with access to the installation and select Connect GitHub again.";
-    default: return null;
+    case "connected":
+      return { tone: "info", message: "GitHub connected. Future completed runs can publish PR reports." };
+    case "installation-updated":
+      return {
+        tone: "info",
+        message: "GitHub installation updated. Existing connections are checked below; select Connect GitHub to link a new installation.",
+      };
+    case "registered":
+      return { tone: "info", message: "GitHub App created. Connect an organization below." };
+    case "denied":
+      return { tone: "warning", message: "GitHub authorization was cancelled. Nothing was connected." };
+    case "installation-pending":
+      return { tone: "warning", message: "The GitHub installation needs approval. After approval, select Connect GitHub again." };
+    case "restart":
+      return { tone: "warning", message: "The GitHub App changed during setup. Select Connect GitHub again." };
+    case "verification-failed":
+      return {
+        tone: "destructive",
+        message: "Could not verify GitHub access. Use an account with access to the installation and select Connect GitHub again.",
+      };
+    default:
+      return null;
   }
 }
 
@@ -102,7 +119,11 @@ export function IntegrationsPage({
         <h1 className="text-2xl font-semibold tracking-tight">Integrations</h1>
         <p className="text-sm text-muted-foreground">Connect GitHub pull requests to state-db previews.</p>
       </div>
-      {notice && <SdkCallout title={`GitHub setup${org ? ` · ${org}` : ""}`}>{notice}</SdkCallout>}
+      {notice && (
+        <SdkCallout tone={notice.tone} title={`GitHub setup${org ? ` · ${org}` : ""}`}>
+          {notice.message}
+        </SdkCallout>
+      )}
       {!user.siteAdmin && !allowed ? (
         <SdkCallout title="Select an organization">Select an organization you own to connect GitHub.</SdkCallout>
       ) : appQuery.error ? (

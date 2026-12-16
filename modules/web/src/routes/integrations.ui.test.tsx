@@ -174,7 +174,14 @@ describe("Integrations page", () => {
 
   test("shows the GitHub callback notice", async () => {
     renderPage({ github: "connected" });
-    expect(await screen.findByText("GitHub connected. Future completed runs can publish PR reports.")).toBeTruthy();
+    const notice = await screen.findByText("GitHub connected. Future completed runs can publish PR reports.");
+    expect(notice.closest('[role="alert"]')).toBeNull();
+  });
+
+  test("announces verification failure as an alert", async () => {
+    renderPage({ github: "verification-failed" });
+    const notice = await screen.findByText(/Could not verify GitHub access\./);
+    expect(notice.closest('[role="alert"]')).not.toBeNull();
   });
 
   test("lets a site administrator create the GitHub App", async () => {

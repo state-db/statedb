@@ -573,4 +573,38 @@ describe("Stack detail workspace", () => {
     expect(state).not.toContain("never-show-this-secret");
     expect(state).not.toContain("provider-ciphertext");
   });
+
+  test("expands internal properties when a property search matches them", async () => {
+    const user = userEvent.setup();
+    await renderStack();
+    await user.click(screen.getByRole("button", { name: "Inspect assets-bucket (aws:s3/bucket:Bucket)" }));
+    const inspector = await screen.findByRole("dialog", { name: "Resource inspector: assets-bucket" });
+    const toggle = within(inspector).getByRole("button", { name: "Toggle internal properties" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    const search = within(inspector).getByRole("searchbox", { name: "Search properties" });
+    await user.type(search, "__internal");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(within(inspector).getByText("__internal")).toBeTruthy();
+
+    await user.clear(search);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("handles blocked localStorage when rendering and switching resource views", async () => {
+    const getItem = spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("Storage disabled", "SecurityError");
+    });
+    const setItem = spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage disabled", "SecurityError");
+    });
+
+    await renderStack();
+    expect(getItem).toHaveBeenCalledWith("statedb.resources.view");
+
+    const switched = await agentAct([{ ref: "Resource view", action: "setValue", args: ["Tree"] }]);
+    expect(switched.ok, switched.error?.message).toBe(true);
+    expect(setItem).toHaveBeenCalledWith("statedb.resources.view", "tree");
+    expect(screen.getByRole("tree", { name: "Resource hierarchy" })).toBeTruthy();
+  });
 });

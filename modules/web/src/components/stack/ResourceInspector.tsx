@@ -268,6 +268,7 @@ type PropertyFilter = "all" | "differs" | "input" | "output";
 function ResourceProperties({ resource }: { resource: PulumiResource }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<PropertyFilter>("all");
+  const [internalOpen, setInternalOpen] = useState(false);
   const rows = useMemo(() => buildPropertyRows(resource.inputs, resource.outputs), [resource.inputs, resource.outputs]);
   const needle = search.trim().toLowerCase();
   const matches = rows.filter((row) => row.key.toLowerCase().includes(needle) && (
@@ -275,6 +276,12 @@ function ResourceProperties({ resource }: { resource: PulumiResource }) {
   ));
   const visible = matches.filter((row) => !isInternalPropertyKey(row.key));
   const internal = matches.filter((row) => isInternalPropertyKey(row.key));
+  const hasInternalMatch = Boolean(needle) && internal.length > 0;
+  const [prevHasInternalMatch, setPrevHasInternalMatch] = useState(hasInternalMatch);
+  if (hasInternalMatch !== prevHasInternalMatch) {
+    setPrevHasInternalMatch(hasInternalMatch);
+    setInternalOpen(hasInternalMatch);
+  }
   const differing = rows.filter((row) => row.differs && !isInternalPropertyKey(row.key)).length;
 
   if (!rows.length) return <p className="text-sm text-muted-foreground">No properties recorded.</p>;
@@ -305,7 +312,7 @@ function ResourceProperties({ resource }: { resource: PulumiResource }) {
       {matches.length === 0 && <p className="py-2 text-sm text-muted-foreground">No properties match.</p>}
       {!!visible.length && <PropertyRows rows={visible} />}
       {!!internal.length && (
-        <Collapsible defaultOpen={Boolean(needle)}>
+        <Collapsible open={internalOpen} onOpenChange={setInternalOpen}>
           <CollapsibleTrigger
             aria-label="Toggle internal properties"
             className={sdkButtonClass("ghost", "xs", "my-2 data-open:[&_svg]:rotate-90")}

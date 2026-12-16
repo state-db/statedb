@@ -53,6 +53,17 @@ const kindOptions: { value: ResourceKindFilter; label: string }[] = [
   { value: "component", label: "Components" },
 ];
 
+const RESOURCE_VIEW_STORAGE_KEY = "statedb.resources.view";
+
+function loadInitialResourceView(): ViewMode {
+  if (typeof window === "undefined") return "flat";
+  try {
+    return window.localStorage.getItem(RESOURCE_VIEW_STORAGE_KEY) === "tree" ? "tree" : "flat";
+  } catch {
+    return "flat";
+  }
+}
+
 export function StackResourcesPanel({ resources }: { resources: PulumiResource[] }) {
   const workspace = useRef<HTMLElement>(null);
   const [wide, setWide] = useState(false);
@@ -62,11 +73,7 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
   const [sort, setSort] = useState<ResourceSortKey>("name");
   const [page, setPage] = useState(1);
   const [trail, setTrail] = useState<string[]>([]);
-  const [view, setView] = useState<ViewMode>(() =>
-    typeof window !== "undefined" && window.localStorage.getItem("statedb.resources.view") === "tree"
-      ? "tree"
-      : "flat",
-  );
+  const [view, setView] = useState<ViewMode>(loadInitialResourceView);
 
   const hasResources = resources.length > 0;
   useEffect(() => {
@@ -261,7 +268,11 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
           onValueChange={(value: ViewMode) => {
             setView(value);
             setPage(1);
-            window.localStorage.setItem("statedb.resources.view", value);
+            try {
+              window.localStorage.setItem(RESOURCE_VIEW_STORAGE_KEY, value);
+            } catch {
+              // Storage can be blocked in private browsing.
+            }
           }}
           options={[
             { value: "flat", label: <><List size={14} aria-hidden="true" /> List</> },
