@@ -33,6 +33,21 @@ public final class Races {
   public static <T> T holdThenContend(
       EntityManager em, Runnable acquireLock, String waitingQuery, Callable<T> contender)
       throws Exception {
+    return holdThenContend(em, acquireLock, waitingQuery, contender, () -> {});
+  }
+
+  /**
+   * Like {@link #holdThenContend(EntityManager, Runnable, String, Callable)}, but the holder runs
+   * {@code holderFollowUp} in its transaction once the contender is blocked, so a contender that
+   * took locks in the opposite order deadlocks.
+   */
+  public static <T> T holdThenContend(
+      EntityManager em,
+      Runnable acquireLock,
+      String waitingQuery,
+      Callable<T> contender,
+      Runnable holderFollowUp)
+      throws Exception {
     var holderPid = new CompletableFuture<Integer>();
     var release = new CountDownLatch(1);
     var pool = Executors.newFixedThreadPool(2);
@@ -59,6 +74,7 @@ public final class Races {
                               Thread.currentThread().interrupt();
                               throw new AssertionError("Interrupted while holding the lock", e);
                             }
+                            holderFollowUp.run();
                           });
                 } catch (RuntimeException | Error e) {
                   holderPid.completeExceptionally(e);

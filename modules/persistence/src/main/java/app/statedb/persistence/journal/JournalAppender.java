@@ -3,6 +3,7 @@ package app.statedb.persistence.journal;
 import app.statedb.persistence.PersistenceExceptions;
 import app.statedb.persistence.RequestValidationException;
 import app.statedb.persistence.lock.LeaseRevalidator;
+import app.statedb.persistence.stack.StackRowLocks;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -84,13 +85,7 @@ public class JournalAppender {
     }
 
     // 2. Serialize appenders cross-pod for this stack. Also blocks /complete from racing.
-    long currentJournalSeq =
-        ((Number)
-                em.createNativeQuery(
-                        "SELECT journal_seq FROM stack_state WHERE stack_id = ?1 FOR UPDATE")
-                    .setParameter(1, stackId)
-                    .getSingleResult())
-            .longValue();
+    long currentJournalSeq = StackRowLocks.lockJournalSeq(stackId);
 
     // 2a. Revalidate the lease inside the tx. If /complete (or a cancel) ran between filter
     //     admission and our stack_state lock, the lock row is gone and requireLive throws — so we

@@ -7,12 +7,12 @@ import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -33,9 +33,9 @@ import java.util.UUID;
  *       operation with no lease/poll, so the update is inserted already {@code SUCCEEDED}.
  * </ol>
  *
- * <p>Like {@link StackImporter}, this is a lease-less write: it takes a {@code PESSIMISTIC_WRITE}
- * row lock and refuses to run while an update is in progress so it can't race a live {@code up}.
- * Owner cannot change via a rename — the org is fixed by the request path — so only the project is
+ * <p>Like {@link StackImporter}, this is a lease-less write: it takes {@code PESSIMISTIC_WRITE} row
+ * locks and refuses to run while an update is in progress so it can't race a live {@code up}. Owner
+ * cannot change via a rename — the org is fixed by the request path — so only the project is
  * upserted (a rename into a not-yet-existing project succeeds like a first {@code init} would).
  */
 @ApplicationScoped
@@ -72,19 +72,12 @@ public class StackRenamer {
       return null;
     }
 
-    Stack stack =
-        Stack.<Stack>find("id", ref.stackId())
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .firstResult();
-    if (stack == null) {
+    Optional<StackRowLocks.Locked> locked = StackRowLocks.lockIdle(ref.stackId());
+    if (locked.isEmpty()) {
       return null;
     }
-    if (stack.activeUpdateId != null
-        || StackUpdate.count(
-                "stackId = ?1 and status = ?2", ref.stackId(), StackUpdate.Status.IN_PROGRESS)
-            > 0) {
-      throw new StackLockedException(ref.stackId());
-    }
+    StackState state = locked.get().state();
+    Stack stack = locked.get().stack();
 
     UUID projectId = projectUpserter.upsert(ref.orgId(), targetProject);
     stack.projectId = projectId;
@@ -106,12 +99,8 @@ public class StackRenamer {
       throw e;
     }
 
-    StackState state =
-        StackState.<StackState>find("stackId", ref.stackId())
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .firstResult();
     Integer installedSnapshotVersion = null;
-    if (state != null && (state.baseSnapshotId != null || state.journalSeq != 0)) {
+    if (state.baseSnapshotId != null || state.journalSeq != 0) {
       installedSnapshotVersion = rewriteCheckpoint(state, ref.stackId(), targetName, targetProject);
     }
 
@@ -152,7 +141,6 @@ public class StackRenamer {
       Integer installedSnapshotVersion,
       UUID startedByUserId,
       UUID startedByApiTokenId) {
-    long journalSeq = state == null ? 0L : state.journalSeq;
     Instant now = Instant.now();
 
     StackUpdate update = new StackUpdate();
@@ -160,8 +148,8 @@ public class StackRenamer {
     update.kind = StackUpdate.Kind.RENAME;
     update.status = StackUpdate.Status.SUCCEEDED;
     update.version = StackUpdate.nextAppliedVersionForLockedStack(stack.id);
-    update.startJournalSeq = journalSeq;
-    update.endJournalSeq = journalSeq;
+    update.startJournalSeq = state.journalSeq;
+    update.endJournalSeq = state.journalSeq;
     // Lineage fence for historical export: the rewritten snapshot supersedes the stale-URN
     // journal rows behind it, so versioned assembly of earlier versions must not use it.
     update.baseSnapshotVersion = installedSnapshotVersion;

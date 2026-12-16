@@ -63,4 +63,16 @@ public class Stack extends TimestampedEntity {
   @ManyToOne(fetch = FetchType.LAZY)
   @JoinColumn(name = "workspace_id", insertable = false, updatable = false)
   public Workspace workspace;
+
+  /**
+   * Clears {@code active_update_id} if it still names {@code updateId}, counting the update in
+   * {@code version} when {@code bumpVersion}. Returns whether it was cleared.
+   */
+  public static boolean clearActiveUpdate(UUID stackId, UUID updateId, boolean bumpVersion) {
+    String bump = bumpVersion ? "version = version + 1, " : "";
+    // A targeted write, so a concurrent tag edit is not overwritten.
+    return update(
+            bump + "activeUpdateId = null where id = ?1 and activeUpdateId = ?2", stackId, updateId)
+        > 0;
+  }
 }

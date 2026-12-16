@@ -3,6 +3,7 @@ package app.statedb.persistence.lock;
 import app.statedb.persistence.PersistenceIds;
 import app.statedb.persistence.stack.CompactionJob;
 import app.statedb.persistence.stack.Stack;
+import app.statedb.persistence.stack.StackRowLocks;
 import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.update.StackUpdateCompleter;
@@ -10,7 +11,6 @@ import io.quarkus.narayana.jta.QuarkusTransaction;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -105,10 +105,10 @@ public class StackLockAcquirer {
       Map<String, Object> tags) {
 
     // Shared serialization point with compaction.
-    StackState state =
-        StackState.find("stackId", stackId)
-            .withLock(LockModeType.PESSIMISTIC_WRITE)
-            .<StackState>firstResult();
+    Optional<StackState> state = StackRowLocks.lockState(stackId);
+    if (state.isEmpty()) {
+      return Optional.empty();
+    }
 
     // A lease for an ended update would set active_update_id that its completion never clears.
     StackUpdate target = StackUpdate.findById(updateId);
@@ -186,7 +186,7 @@ public class StackLockAcquirer {
       // Takeover can beat AbandonedUpdateReaper to an update whose lease expired mid-run.
       StackUpdate abandoned = StackUpdate.findById(abandonedUpdateId);
       if (abandoned != null && stackId.equals(abandoned.stackId)) {
-        completer.failAbandoned(state, abandoned);
+        completer.failAbandoned(state.get(), abandoned);
       }
     }
     // A targeted write, so a concurrent tag edit is not overwritten with this session's copy.
