@@ -244,8 +244,8 @@ function ProviderDialog({ provider }: { provider: OidcProvider | null }) {
       const body = providerWrite(form, editing);
       return provider ? api.admin.providers.update(provider.id, body) : api.admin.providers.create(body);
     },
-    onSuccess: (saved) => {
-      void queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY });
+    onSuccess: async (saved) => {
+      await queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY });
       toast.success(`${saved.name} ${editing ? "updated" : "added"}`);
     },
     meta: { errorToast: true, fallbackError: "The provider could not be saved." },

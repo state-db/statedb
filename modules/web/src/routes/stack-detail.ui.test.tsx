@@ -1,4 +1,13 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createAgent } from "@ui-sdk/react/agent";
@@ -9,8 +18,8 @@ import { PULUMI_SECRET_SIG, PULUMI_SIG_KEY } from "@/components/console/SecretBa
 import { focusRing } from "@/components/sdk/styles";
 import { StackActivityView } from "@/components/stack/StackActivityPanel";
 import type { StackTab } from "@/components/stack/stack-model";
-import type { PulumiResource, StackDetail, UpdateHistoryPage, Workspace } from "@/lib/api";
-import { StackDetailView } from "@/routes/stack-detail";
+import { api, type PulumiResource, type StackDetail, type UpdateHistoryPage, type Workspace } from "@/lib/api";
+import { StackDetailPage, StackDetailView } from "@/routes/stack-detail";
 import { assertNoLabelCollisions } from "@/test/agent";
 import { createTestRouter } from "@/test/dom";
 
@@ -606,5 +615,79 @@ describe("Stack detail workspace", () => {
     expect(switched.ok, switched.error?.message).toBe(true);
     expect(setItem).toHaveBeenCalledWith("statedb.resources.view", "tree");
     expect(screen.getByRole("tree", { name: "Resource hierarchy" })).toBeTruthy();
+  });
+
+  test("invalidates workspace lists and removes the deleted stack from the query cache", async () => {
+    const emptyStack = makeStackDetail({ resources: [], resourceCount: 0 });
+    spyOn(api.user, "get").mockResolvedValue({
+      id: "user-1",
+      iss: "https://issuer.test",
+      sub: "ada",
+      email: "ada@acme.test",
+      name: "Ada Lovelace",
+      siteAdmin: true,
+      organizations: [{ name: "acme", displayName: "Acme", role: "owner" }],
+    });
+    spyOn(api.workspaces, "get").mockResolvedValue(emptyStack);
+    const list = spyOn(api.workspaces, "list").mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 50,
+    });
+    const del = spyOn(api.workspaces, "delete").mockResolvedValue();
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = ["workspaces", { org: "acme", project: "platform" }] as const;
+    client.setQueryData(listKey, { items: [{ id: "ws-platform-prod", stack: "prod" }], total: 1 });
+
+    const rootRoute = createRootRoute({
+      component: () => (
+        <QueryClientProvider client={client}>
+          <Outlet />
+        </QueryClientProvider>
+      ),
+    });
+    const consoleRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/console",
+      component: () => <div>Console home</div>,
+    });
+    const stackRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/console/$org/$project/$stack",
+      component: () => (
+        <StackDetailPage
+          org="acme"
+          project="platform"
+          stack="prod"
+          tab="settings"
+          onTabChange={() => {}}
+        />
+      ),
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([consoleRoute, stackRoute]),
+      history: createMemoryHistory({ initialEntries: ["/console/acme/platform/prod"] }),
+    });
+
+    render(<RouterProvider router={router} />);
+    await screen.findByRole("heading", { name: "prod" });
+    expect(client.getQueryData<StackDetail>(["workspace", "acme", "platform", "prod"])).toEqual(emptyStack);
+
+    approveConfirm = true;
+    const deleted = await agentAct([
+      { ref: "Delete stack", action: "press" },
+      { ref: "Confirm stack name", action: "setValue", args: ["prod"] },
+      { ref: "Delete prod permanently?", action: "press", args: ["Delete permanently"] },
+    ]);
+    expect(deleted.ok, deleted.error?.message).toBe(true);
+
+    await waitFor(() => expect(del).toHaveBeenCalledWith("acme", "platform", "prod"));
+    await screen.findByText("Console home");
+    expect(router.state.location.pathname).toBe("/console");
+    await waitFor(() => expect(client.getQueryData(["workspace", "acme", "platform", "prod"])).toBeUndefined());
+    expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });

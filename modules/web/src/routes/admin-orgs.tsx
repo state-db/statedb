@@ -36,8 +36,8 @@ export function AdminOrganizationsPage() {
   const query = useQuery({ queryKey: KEY, queryFn: api.admin.orgs.list });
   const del = useMutation({
     mutationFn: (id: string) => api.admin.orgs.delete(id),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: KEY });
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: KEY });
       toast.success("Organization deleted");
     },
     meta: { errorToast: true },
@@ -172,8 +172,8 @@ function CreateOrganization() {
   const [submitted, setSubmitted] = useState(false);
   const mutation = useMutation({
     mutationFn: () => api.admin.orgs.create({ name, displayName: displayName.trim() }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: KEY });
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: KEY });
       toast.success("Organization created");
     },
     meta: { errorToast: true },

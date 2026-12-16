@@ -159,6 +159,78 @@ describe("Organization members page", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  test("shows a retryable error when loading candidates fails", async () => {
+    const members = MEMBERS.map((entry) => ({ ...entry }));
+    spyOn(api.orgs.members, "list").mockImplementation(() => Promise.resolve(members));
+    const candidates = spyOn(api.orgs.members, "candidates")
+      .mockRejectedValueOnce(new Error("directory unavailable"))
+      .mockResolvedValueOnce(CANDIDATES);
+    const add = spyOn(api.orgs.members, "add").mockImplementation((_org, userId, role) =>
+      Promise.resolve(member(`${userId}@acme.test`, { role })),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <OrganizationMembersPage org="acme" />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("table", { name: "Members" });
+
+    const opened = await agent.act({ steps: [{ ref: "Add member", action: "press" }] });
+    expect(opened.ok, opened.error?.message).toBe(true);
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to acme" });
+
+    await within(dialog).findByRole("alert");
+    expect(within(dialog).getByText("Could not load users")).toBeTruthy();
+    expect(within(dialog).getByText("directory unavailable")).toBeTruthy();
+    expect(within(dialog).queryByText("No users found.")).toBeNull();
+
+    const retried = await agent.act({ steps: [{ ref: "Retry loading users", action: "press" }] });
+    expect(retried.ok, retried.error?.message).toBe(true);
+    await waitFor(() => expect(candidates).toHaveBeenCalledTimes(2));
+    await within(dialog).findByRole("combobox", { name: "User to add" });
+    expect(within(dialog).queryByText("Choose a user to add.")).toBeNull();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  test("keeps the add-member dialog open until the member list refreshes", async () => {
+    let resolveRefresh!: (rows: OrganizationMember[]) => void;
+    const list = spyOn(api.orgs.members, "list")
+      .mockResolvedValueOnce(MEMBERS)
+      .mockImplementationOnce(
+        () =>
+          new Promise<OrganizationMember[]>((resolve) => {
+            resolveRefresh = resolve;
+          }),
+      );
+    spyOn(api.orgs.members, "candidates").mockResolvedValue(CANDIDATES);
+    spyOn(api.orgs.members, "add").mockResolvedValue(member("carol@acme.test", { role: "member" }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <OrganizationMembersPage org="acme" />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("table", { name: "Members" });
+
+    await agent.act({ steps: [{ ref: "Add member", action: "press" }] });
+    await screen.findByRole("dialog", { name: "Add a member to acme" });
+    await waitFor(() => expect(api.orgs.members.candidates).toHaveBeenCalled());
+
+    await agent.act({
+      steps: [
+        { ref: "User to add", action: "setValue", args: ["u-carol"] },
+        { ref: "Add to organization", action: "press" },
+      ],
+    });
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("dialog", { name: "Add a member to acme" })).toBeTruthy();
+
+    resolveRefresh([...MEMBERS, member("carol@acme.test", { displayName: "Carol" })]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("carol@acme.test")).toBeTruthy();
+  });
+
   test("removes a member only after the person approves", async () => {
     const remove = spyOn(api.orgs.members, "remove").mockImplementation(() => Promise.resolve());
     renderPage();

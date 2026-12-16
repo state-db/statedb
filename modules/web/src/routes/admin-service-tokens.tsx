@@ -215,9 +215,9 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
           organizations={manageableOrgs}
           preferredOrg={selectedOrg}
           activeAccounts={activeQuery.data ?? []}
-          onMinted={(value) => {
+          onMinted={async (value) => {
+            await queryClient.invalidateQueries({ queryKey: KEY });
             setMinted(value);
-            void queryClient.invalidateQueries({ queryKey: KEY });
           }}
         />
       </div>
@@ -327,7 +327,7 @@ function MintDialog({
   organizations: Array<{ name: string; displayName: string }>;
   preferredOrg: string | null;
   activeAccounts: ServiceAccount[];
-  onMinted: (value: MintedServiceAccount) => void;
+  onMinted: (value: MintedServiceAccount) => Promise<unknown> | void;
 }) {
   const initialOrg = organizations.some((org) => org.name === preferredOrg)
     ? (preferredOrg ?? "")
