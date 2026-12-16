@@ -29,7 +29,10 @@ export function StackSettingsPanel({
 }: SettingsProps) {
   const tags = Object.entries(detail.tags);
   const running = detail.lastUpdate?.status === "in-progress";
-  const canDelete = detail.resourceCount === 0 && !running && !detail.lock;
+  const canDelete =
+    detail.resources.every((resource) => resource.type === "pulumi:pulumi:Stack") &&
+    !running &&
+    !detail.lock;
 
   return (
     <section aria-label="Stack settings" className="divide-y rounded-xl border bg-card">
