@@ -21,16 +21,11 @@ import { api, type AdminUser, type AdminUserOrg } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const KEY = ["admin", "users"] as const;
-
-export type UserFilter = "human" | "service" | "all";
+const EMPTY_USERS: AdminUser[] = [];
 
 /** The canonical `<iss>:<sub>` identity — the exact string an operator pastes into STATEDB_ADMIN_SUBJECTS. */
 export function identityString(user: Pick<AdminUser, "iss" | "sub">): string {
   return `${user.iss}:${user.sub}`;
-}
-
-export function filterUsers(users: AdminUser[], filter: UserFilter): AdminUser[] {
-  return filter === "all" ? users : users.filter((u) => u.principalType === filter);
 }
 
 /**
@@ -68,7 +63,6 @@ function userColumns(names: Map<string, string>): SdkColumn<AdminUser>[] {
     {
       id: "user",
       header: "User",
-      sortValue: (user) => (user.displayName ?? user.email ?? user.sub).toLowerCase(),
       cell: (user) => (
         <div className="flex min-w-0 items-center gap-3">
           <span
@@ -133,14 +127,12 @@ function userColumns(names: Map<string, string>): SdkColumn<AdminUser>[] {
     {
       id: "lastLogin",
       header: "Last login",
-      sortValue: (user) => user.lastLoginAt,
       cell: (user) =>
         user.lastLoginAt ? <SdkTimestamp value={user.lastLoginAt} className="whitespace-nowrap" /> : <span className="text-muted-foreground">Never</span>,
     },
     {
       id: "created",
       header: "Created",
-      sortValue: (user) => user.createdAt,
       cell: (user) => <SdkTimestamp value={user.createdAt} className="whitespace-nowrap" />,
     },
     {
@@ -156,14 +148,13 @@ function userColumns(names: Map<string, string>): SdkColumn<AdminUser>[] {
 export function AdminUsersPage() {
   const [page, setPage] = useState(1);
   const [showService, setShowService] = useState(false);
-  const filter: UserFilter = showService ? "all" : "human";
   const query = useQuery({
     queryKey: [...KEY, page, showService],
     queryFn: () => api.admin.users.list(page, showService),
     placeholderData: keepPreviousData,
   });
 
-  const rows = useMemo(() => filterUsers(query.data?.users ?? [], filter), [query.data, filter]);
+  const rows = query.data?.users ?? EMPTY_USERS;
   const columns = useMemo(() => userColumns(rowNames(rows)), [rows]);
   const total = query.data?.total ?? 0;
 
