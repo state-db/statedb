@@ -71,8 +71,26 @@ summarize_test_failures() {
   $found || echo "  no failing test reports; the cause is in the Maven [ERROR] lines above"
 }
 
+active_parallel_dir=
+active_parallel_pids=()
+
+cleanup_parallel() {
+  local pid
+  for pid in "${active_parallel_pids[@]}"; do
+    pkill -TERM -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  active_parallel_pids=()
+  if [[ -n $active_parallel_dir ]]; then
+    rm -rf "$active_parallel_dir"
+    active_parallel_dir=
+  fi
+}
+
 report_step_failure() {
   local status=$?
+  cleanup_parallel
   [[ $status -ne 0 && -n $current_step ]] || return 0
   echo >&2
   echo "dev: FAILED at $current_step (exit $status)" >&2
@@ -81,33 +99,59 @@ report_step_failure() {
   esac
 }
 
+# Runs "label::command" pairs concurrently, capturing each output to its own log so lines never
+# interleave, and failing with the first failing label.
+run_parallel() {
+  local work_dir
+  work_dir=$(mktemp -d "$PWD/.dev-parallel.XXXXXX")
+  active_parallel_dir=$work_dir
+  active_parallel_pids=()
+  local pids=() labels=() logs=()
+  local spec label cmd log i=0
+  for spec in "$@"; do
+    label=${spec%%::*}
+    cmd=${spec#*::}
+    log="$work_dir/$i.log"
+    labels+=("$label")
+    logs+=("$log")
+    (bash -euo pipefail -c "$cmd") >"$log" 2>&1 &
+    pids+=("$!")
+    active_parallel_pids+=("$!")
+    ((i += 1))
+  done
+
+  local failed_label= failed_status=0 rc=0
+  for ((i = 0; i < ${#pids[@]}; i += 1)); do
+    rc=0
+    wait "${pids[$i]}" || rc=$?
+    echo "==> parallel done: ${labels[$i]} (exit $rc)"
+    if ((rc != 0)); then
+      cat "${logs[$i]}" >&2
+      if [[ -z $failed_label ]]; then
+        failed_label=${labels[$i]}
+        failed_status=$rc
+      fi
+    else
+      cat "${logs[$i]}"
+    fi
+  done
+  active_parallel_pids=()
+  rm -rf "$work_dir"
+  active_parallel_dir=
+  if [[ -n $failed_label ]]; then
+    current_step=$failed_label
+    return "$failed_status"
+  fi
+}
+
 java_verify() {
   ./bin/prepare-native-agent-jvm >/dev/null
-  "$MVNW" -f modules/pom.xml verify -Pnative-agent-tests
+  "$MVNW" -T 1C -f modules/pom.xml verify -Pnative-agent-tests "$@"
 }
 
-web_verify() {
+web_install_once() {
   step "web_verify: bun install"
   (cd modules/web && bun install --frozen-lockfile)
-  step "web_verify: lint"
-  (cd modules/web && bun run lint)
-  step "web_verify: typecheck"
-  (cd modules/web && bun run typecheck)
-  step "web_verify: bun test"
-  (cd modules/web && bun test)
-}
-
-go_verify() {
-  local module
-  for module in tools/pulumi/api-extract tools/pulumi/verify tools/pulumi/recorder workbench/pulumi/providers/statedbsim; do
-    step "go_verify: $module"
-    (cd "$module" && go test ./... && go build ./...)
-  done
-}
-
-release_tooling_verify() {
-  step release_tooling_verify
-  ./bin/verify-release-tooling
 }
 
 publish_candidate() {
@@ -162,34 +206,48 @@ run_isolated_task() {
   local task=${1:?internal task is required}
   shift
   trap report_step_failure EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   case "$task" in
   quick)
     [[ $# -eq 0 ]] || fail "internal quick task takes no arguments"
-    step spotless
-    "$MVNW" -f modules/pom.xml spotless:check
-    web_verify
-    go_verify
-    release_tooling_verify
+    web_install_once
+    step "quick: spotless, go, release tooling"
+    run_parallel \
+      "spotless::$MVNW -T 2 -f modules/pom.xml spotless:check" \
+      "go_verify::for m in tools/pulumi/api-extract tools/pulumi/verify tools/pulumi/recorder workbench/pulumi/providers/statedbsim; do (cd \"\$m\" && go test ./... && go build ./...); done" \
+      "release_tooling_verify::./bin/verify-release-tooling"
+    step "quick: web lint, typecheck, test"
+    run_parallel \
+      "web_verify: lint::cd modules/web && bun run lint" \
+      "web_verify: typecheck::cd modules/web && bun run typecheck"
+    step "quick: web tests"
+    (cd modules/web && WEB_TEST_WORKERS=4 bun run test)
     ;;
   check)
     [[ $# -eq 0 ]] || fail "internal check task takes no arguments"
+    web_install_once
+    step "web_verify: build"
+    (cd modules/web && bun run build)
     step java_verify
-    java_verify
-    web_verify
-    step notices-check
-    ./bin/generate-third-party-notices --check
-    step schema-check
-    ./bin/generate-db-schema --check
-    for postgres_version in 14 16 18; do
-      step "schema-check: postgres $postgres_version"
-      STATEDB_SCHEMA_PG_IMAGE="postgres:${postgres_version}-alpine" \
-        ./bin/generate-db-schema --check
-    done
-    step verify-db-schema-generator
-    ./bin/verify-db-schema-generator
-    go_verify
-    release_tooling_verify
+    java_verify -Dweb.build.skip=true
+    step "check: web lint and typecheck"
+    run_parallel \
+      "web_verify: lint::cd modules/web && bun run lint" \
+      "web_verify: typecheck::cd modules/web && bun run typecheck"
+    step "check: web tests"
+    (cd modules/web && WEB_TEST_WORKERS=4 bun run test)
+    step "check: notices, schema, go, release tooling"
+    run_parallel \
+      "notices-check::./bin/generate-third-party-notices --check" \
+      "schema-check: postgres 17::./bin/generate-db-schema --check" \
+      "schema-check: postgres 14::STATEDB_SCHEMA_PG_IMAGE=postgres:14-alpine ./bin/generate-db-schema --check" \
+      "schema-check: postgres 16::STATEDB_SCHEMA_PG_IMAGE=postgres:16-alpine ./bin/generate-db-schema --check" \
+      "schema-check: postgres 18::STATEDB_SCHEMA_PG_IMAGE=postgres:18-alpine ./bin/generate-db-schema --check" \
+      "verify-db-schema-generator::./bin/verify-db-schema-generator" \
+      "go_verify::for m in tools/pulumi/api-extract tools/pulumi/verify tools/pulumi/recorder workbench/pulumi/providers/statedbsim; do (cd \"\$m\" && go test ./... && go build ./...); done" \
+      "release_tooling_verify::./bin/verify-release-tooling"
     ;;
   notices)
     [[ $# -eq 0 ]] || fail "internal notices task takes no arguments"
@@ -208,8 +266,14 @@ run_isolated_task() {
     ;;
   native-contract)
     [[ $# -eq 0 ]] || fail "internal native-contract task takes no arguments"
-    step java_verify
-    java_verify
+    step native-contract
+    mkdir -p modules/web/dist
+    ./bin/prepare-native-agent-jvm >/dev/null
+    "$MVNW" -T 1C -f modules/pom.xml -pl app -am verify -Pnative-agent-tests \
+      -Dweb.build.skip=true \
+      -Dstatedb.skipDefaultTests=true \
+      -Dspotbugs.skip=true \
+      -Dspotless.check.skip=true
     ;;
   protocol)
     local pulumi_image=pulumi/pulumi:3.234.0 arg
@@ -272,14 +336,26 @@ guest_bootstrap() {
     [[ $("$mise_path" --version | awk '{print $1}') == "${expected_mise_version#v}" ]] ||
       fail "pinned mise binary reports the wrong version"
 
-    "$mise_path" trust --yes "$workspace/mise.toml"
-    "$mise_path" install --yes
-    if [[ -x $MVNW ]]; then
-      "$mise_path" exec -- "$MVNW" --version >/dev/null
+    local bootstrap_fp expected_fp
+    bootstrap_fp="$HOME/.cache/state-db-mise-bootstrap.fingerprint"
+    expected_fp=$(
+      {
+        printf '%s\n' "$expected_mise_version"
+        cat "$workspace/mise.toml" "$workspace/mise.lock" \
+          "$workspace/modules/.mvn/wrapper/maven-wrapper.properties" 2>/dev/null || true
+      } | sha256sum | cut -d' ' -f1
+    )
+    if [[ ! -f $bootstrap_fp || $(<"$bootstrap_fp") != "$expected_fp" ]]; then
+      "$mise_path" trust --yes "$workspace/mise.toml"
+      "$mise_path" install --yes
+      if [[ -x $MVNW ]]; then
+        "$mise_path" exec -- "$MVNW" --version >/dev/null
+      fi
+      printf '%s\n' "$expected_fp" >"$bootstrap_fp"
     fi
   ) 9>"$bootstrap_lock"
 
-  exec "$mise_path" exec -- bash "$workspace/dev" __isolated-task "$task"
+  MISE_TRUSTED_CONFIG_PATHS="$workspace" exec "$mise_path" exec -- bash "$workspace/dev" __isolated-task "$task"
 }
 
 require_mise() {
@@ -738,7 +814,7 @@ run_isolated() {
     XDG_RUNTIME_DIR="/run/user/$guest_uid" \
     DOCKER_HOST="unix:///run/user/$guest_uid/docker.sock" \
     STATEDB_ISOLATED=1 \
-    setsid bash "$guest_dir/dev" __guest-bootstrap "$guest_dir" "$MISE_VERSION" \
+    setsid -w bash "$guest_dir/dev" __guest-bootstrap "$guest_dir" "$MISE_VERSION" \
       "$MISE_SHA256_LINUX_ARM64" "$MISE_SHA256_LINUX_X64" "$task" &
   ACTIVE_CHILD_PID=$!
   wait "$ACTIVE_CHILD_PID" || status=$?

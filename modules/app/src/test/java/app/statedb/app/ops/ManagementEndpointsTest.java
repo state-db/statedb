@@ -1,6 +1,10 @@
 package app.statedb.app.ops;
 
+import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -68,6 +72,20 @@ class ManagementEndpointsTest {
     assertTrue(body.contains("jvm_gc_"), "missing GC metrics");
     assertTrue(body.contains("agroal_active_count"), "missing JDBC pool gauge");
     assertTrue(body.contains("agroal_awaiting_count"), "missing JDBC pool saturation gauge");
+  }
+
+  @Test
+  void publicLivenessAndVersionEndpointsEnforceExpectedContract() {
+    // The body rules out SpaRouteFilter, which answers unknown GETs with index.html and a 200.
+    given().when().get("/health/live").then().statusCode(200).body(equalTo("ok"));
+    assertEquals(401, given().when().get("/api/version").getStatusCode());
+
+    BuildInfo info = BuildInfo.fromClasspath();
+    for (String value : new String[] {info.commit(), info.builtAt(), info.build()}) {
+      assertNotNull(value);
+      assertFalse(
+          value.contains("${"), "unfiltered placeholder in build-info.properties: " + value);
+    }
   }
 
   private void touchPool() throws SQLException {

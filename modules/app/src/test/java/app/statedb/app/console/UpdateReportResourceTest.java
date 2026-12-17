@@ -20,7 +20,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.oidc.server.OidcWiremockTestResource;
 import io.restassured.http.Cookie;
 import io.restassured.response.Response;
@@ -43,7 +42,6 @@ import org.junit.jupiter.api.Test;
  * matters is the status a caller actually receives.
  */
 @QuarkusTest
-@TestProfile(LocalGlassTestSupport.Profile.class)
 @QuarkusTestResource(OidcWiremockTestResource.class)
 class UpdateReportResourceTest extends DatabaseTest {
 

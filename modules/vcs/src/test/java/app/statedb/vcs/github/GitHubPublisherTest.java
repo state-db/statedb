@@ -23,10 +23,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class GitHubPublisherTest {
 
   private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -38,6 +41,7 @@ class GitHubPublisherTest {
   private final List<ObjectNode> comments = new ArrayList<>();
   private final List<String> methods = new ArrayList<>();
   private HttpServer server;
+  private HttpClient httpClient;
   private GitHubPublisher publisher;
   private boolean losePostResponse;
   private boolean loseMinimizeResponse;
@@ -45,14 +49,16 @@ class GitHubPublisherTest {
   private boolean forbidden;
   private int posts;
 
-  @BeforeEach
+  @BeforeAll
   void startServer() throws IOException {
+    System.setProperty("sun.net.httpserver.nodelay", "true");
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/", this::handle);
     server.start();
+    httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     publisher =
         new GitHubPublisher(
-            HttpClient.newHttpClient(),
+            httpClient,
             json,
             new GitHubTokenSource() {
               public String token(Repository repository) {
@@ -66,9 +72,21 @@ class GitHubPublisherTest {
             URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
   }
 
-  @AfterEach
+  @BeforeEach
+  void resetState() {
+    comments.clear();
+    methods.clear();
+    losePostResponse = false;
+    loseMinimizeResponse = false;
+    endlessPages = false;
+    forbidden = false;
+    posts = 0;
+  }
+
+  @AfterAll
   void stopServer() {
     server.stop(0);
+    httpClient.close();
   }
 
   @Test

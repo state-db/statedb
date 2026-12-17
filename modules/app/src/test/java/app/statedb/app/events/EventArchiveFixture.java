@@ -23,9 +23,14 @@ public final class EventArchiveFixture {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String FIXTURES_ROOT = "tools/pulumi/recorder/fixtures/by-command";
+  private static final List<JsonNode> RECORDED_EVENTS = loadRecordedEvents();
 
   /** Every recorded engine event, in fixture order. */
   public static List<JsonNode> recordedEvents() {
+    return RECORDED_EVENTS;
+  }
+
+  private static List<JsonNode> loadRecordedEvents() {
     List<JsonNode> events = new ArrayList<>();
     try (Stream<Path> commands = Files.list(RepoRoot.get().resolve(FIXTURES_ROOT))) {
       List<Path> batches = new ArrayList<>();
@@ -46,7 +51,7 @@ public final class EventArchiveFixture {
     if (events.isEmpty()) {
       throw new IllegalStateException("no recorded events under " + FIXTURES_ROOT);
     }
-    return events;
+    return List.copyOf(events);
   }
 
   /**

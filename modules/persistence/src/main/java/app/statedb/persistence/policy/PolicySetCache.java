@@ -24,6 +24,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.jboss.logging.Logger;
 
 /**
@@ -58,6 +59,10 @@ public class PolicySetCache {
 
   @Inject GrantLinkFinder grantLinkFinder;
 
+  private Supplier<List<GrantLink>> standaloneGrants;
+
+  private final Object reloadLock = new Object();
+
   private volatile PolicySet policySet;
 
   // Action-group membership (e.g. stack:Create ∈ stack:WriteAccess) lives in the schema, but the
@@ -82,12 +87,23 @@ public class PolicySetCache {
    * Rebuilds the policy set from the classpath sources and the current {@code policy_grants} rows.
    * On failure the previous good set is retained.
    */
-  public synchronized void reload() {
-    try {
-      policySet = build(new Schema(policyStore.schema()));
-    } catch (Exception e) {
-      LOG.error("Cedar policy reload failed; keeping previous policy set", e);
+  public void reload() {
+    synchronized (reloadLock) {
+      try {
+        policySet = build(new Schema(policyStore.schema()));
+      } catch (Exception e) {
+        LOG.error("Cedar policy reload failed; keeping previous policy set", e);
+      }
     }
+  }
+
+  public static PolicySetCache standalone(
+      PolicyStore policyStore, Supplier<List<GrantLink>> grants) {
+    PolicySetCache cache = new PolicySetCache();
+    cache.policyStore = policyStore;
+    cache.standaloneGrants = grants;
+    cache.load();
+    return cache;
   }
 
   public PolicySet policySet() {
@@ -99,12 +115,19 @@ public class PolicySetCache {
   }
 
   private PolicySet build(Schema schema) throws Exception {
+    List<TemplateLink> links =
+        standaloneGrants != null
+            ? toLinks(standaloneGrants.get())
+            : QuarkusTransaction.requiringNew().call(this::loadLinks);
+    return buildWithLinks(schema, links);
+  }
+
+  private PolicySet buildWithLinks(Schema schema, List<TemplateLink> links) throws Exception {
     Set<Policy> statics = PolicySet.parsePolicies(policyStore.policies()).policies;
     Set<Policy> templates = new HashSet<>();
     for (Map.Entry<String, String> t : policyStore.templates().entrySet()) {
       templates.add(new Policy(t.getValue(), t.getKey()));
     }
-    List<TemplateLink> links = QuarkusTransaction.requiringNew().call(this::loadLinks);
 
     PolicySet assembled = new PolicySet(statics, templates, links);
     ValidationResponse response =
@@ -119,8 +142,12 @@ public class PolicySetCache {
   // One TemplateLink per policy_grants row: ?principal is always the user; ?resource is the stack
   // (org/project/stack) for a per-stack share, else the org for a managed (per-org) grant.
   private List<TemplateLink> loadLinks() {
+    return toLinks(grantLinkFinder.all());
+  }
+
+  private static List<TemplateLink> toLinks(List<GrantLink> grants) {
     List<TemplateLink> links = new ArrayList<>();
-    for (GrantLink g : grantLinkFinder.all()) {
+    for (GrantLink g : grants) {
       EntityUID resource =
           g.stackName() != null
               ? STACK.of(ResourceName.stack(g.stackOrg(), g.stackProject(), g.stackName()))

@@ -9,7 +9,6 @@ import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.User;
 import app.statedb.persistence.lock.Lease;
 import app.statedb.persistence.lock.StackLockAcquirer;
-import app.statedb.persistence.policy.PolicyGrant;
 import app.statedb.persistence.policy.PolicySetCache;
 import app.statedb.persistence.stack.StackCreator;
 import app.statedb.persistence.stack.StackRef;
@@ -43,6 +42,7 @@ public class TestDb {
       List.of("organizations", "users", "oidc_providers", "vcs_app_registrations");
 
   @Inject EntityManager em;
+  @Inject javax.sql.DataSource dataSource;
   @Inject ApiTokenHasher tokenHasher;
   @Inject StackCreator stackCreator;
   @Inject StackUpdateStarter updateStarter;
@@ -77,17 +77,19 @@ public class TestDb {
    * in-memory GitHub adapter.
    */
   public void reset() {
-    boolean hadGrants =
-        requiringNew()
-            .call(
-                () -> {
-                  em.createNativeQuery("SET LOCAL lock_timeout = '5s'").executeUpdate();
-                  boolean grants = PolicyGrant.count() > 0;
-                  for (String table : RESET_ROOT_TABLES) {
-                    em.createNativeQuery("DELETE FROM " + table).executeUpdate();
-                  }
-                  return grants;
-                });
+    boolean hadGrants;
+    try (var conn = dataSource.getConnection();
+        var stmt = conn.createStatement()) {
+      conn.setAutoCommit(false);
+      stmt.execute("SET LOCAL lock_timeout = '5s'");
+      hadGrants = stmt.executeUpdate("DELETE FROM policy_grants") > 0;
+      for (String table : RESET_ROOT_TABLES) {
+        stmt.executeUpdate("DELETE FROM " + table);
+      }
+      conn.commit();
+    } catch (java.sql.SQLException e) {
+      throw new RuntimeException("Failed to reset test database", e);
+    }
     if (hadGrants) {
       policySetCache.reload();
     }

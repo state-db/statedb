@@ -16,7 +16,6 @@ import app.statedb.persistence.policy.PolicyGrant;
 import app.statedb.persistence.stack.StackRef;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.oidc.server.OidcWiremockTestResource;
 import io.restassured.http.Cookie;
 import java.util.List;
@@ -27,7 +26,6 @@ import org.junit.jupiter.api.Test;
 
 /** Owner-or-admin HTTP contract for human organization membership management. */
 @QuarkusTest
-@TestProfile(LocalGlassTestSupport.Profile.class)
 @QuarkusTestResource(OidcWiremockTestResource.class)
 class OrganizationMembersResourceTest extends DatabaseTest {
   private static final String ORG = "members-resource-org";

@@ -20,3 +20,26 @@
   safe only for scalar `count()`, projections, and native `SELECT`s.
 - Use `Races.holdThenContend` for deterministic PostgreSQL lock-wait races
   instead of `Thread.sleep` barriers.
+
+## Test speed and structure
+
+- Keep `modules/app` on the single default Quarkus test boot. Do not add
+  `@TestProfile` subclasses just to vary a configuration property: override
+  `@ApplicationScoped` beans per test class with
+  `QuarkusMock.installMockForType(...)` (extracting a small `@ApplicationScoped`
+  config bean such as `BootstrapOidcProviderName` when needed), or pass policies
+  and configuration directly in pure JUnit tests.
+- Add cases to existing domain suites instead of creating 1–2 test
+  `@QuarkusTest` files. Prefer a single test using `assertAll` over
+  `@ParameterizedTest` matrices that repeat `TestDb.reset()` across static
+  endpoint or input tables.
+- Keep `native-agent-trace` in `modules/app/pom.xml` scoped to non-`@QuarkusTest`
+  unit tests (`CedarNativeAgentTraceTest`, `DatabaseCredentialsProviderTest`);
+  never run Quarkus HTTP suites under the JVMTI agent. Keep
+  `<statedb.skipDefaultTests>` defaulting to `${skipTests}` so `-DskipTests` in
+  `Dockerfile.native` skips `default-test`.
+- Avoid fixed `Thread.sleep` windows in concurrency tests; synchronize worker
+  startup with latches and assert completed concurrent work within a generous
+  ceiling. In embedded HTTP unit tests, share `HttpServer`/`HttpClient` across
+  tests with `sun.net.httpserver.nodelay=true` and HTTP/1.1 to avoid Linux
+  delayed-ACK stalls.

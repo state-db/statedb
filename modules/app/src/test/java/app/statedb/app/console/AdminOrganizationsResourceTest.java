@@ -8,14 +8,12 @@ import static org.hamcrest.Matchers.is;
 
 import app.statedb.app.DatabaseTest;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** HTTP contract and destructive guards for site-admin organization lifecycle operations. */
 @QuarkusTest
-@TestProfile(LocalGlassTestSupport.Profile.class)
 class AdminOrganizationsResourceTest extends DatabaseTest {
   private static final List<String> TEST_ORGS = List.of("empty-admin-org", "populated-admin-org");
 

@@ -1,8 +1,13 @@
 package app.statedb.app.console;
 
+import static app.statedb.app.console.LocalGlassTestSupport.COOKIE;
+import static app.statedb.app.console.LocalGlassTestSupport.PASSWORD;
+import static app.statedb.app.console.LocalGlassTestSupport.login;
 import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,9 +27,11 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.eclipse.microprofile.config.ConfigProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -471,6 +478,137 @@ class CliLoginFlowTest extends DatabaseTest {
       request.queryParam("cliSessionDescription", description);
     }
     return request.when().get("/api/auth/cli-login");
+  }
+
+  @Test
+  void breakGlassSignInCompletesCliLogin() {
+    requiringNew().run(() -> OidcProvider.deleteAll());
+
+    Response anonymous =
+        given()
+            .redirects()
+            .follow(false)
+            .accept("text/html")
+            .queryParam("cliSessionPort", "59123")
+            .queryParam("cliSessionNonce", "nonce-glass")
+            .when()
+            .get("/api/auth/cli-login");
+    assertRedirectsToSignInScreen(anonymous);
+    String returnTo = queryParams(anonymous.getHeader("Location")).get("returnTo");
+
+    Cookie glass =
+        new Cookie.Builder(COOKIE, login(PASSWORD).statusCode(200).extract().cookie(COOKIE))
+            .build();
+    Response confirmation =
+        given().redirects().follow(false).cookie(glass).accept("text/html").when().get(returnTo);
+    confirmation.then().statusCode(200).body(containsString("Allow CLI access?"));
+
+    Response mint =
+        approvalPost(glass, confirmation)
+            .formParam("request", hiddenInput(confirmation.asString(), "request"))
+            .formParam("decision", "allow")
+            .when()
+            .post("/api/auth/cli-login/approve");
+    mint.then().statusCode(302);
+    URI loopback = URI.create(mint.getHeader("Location"));
+    assertEquals("127.0.0.1", loopback.getHost());
+    Map<String, String> q = queryParams(loopback.toString());
+    assertEquals("nonce-glass", q.get("nonce"));
+    assertNotNull(q.get("accessToken"));
+
+    given()
+        .header("Authorization", "token " + q.get("accessToken"))
+        .header("Accept", "application/vnd.pulumi+9")
+        .when()
+        .get("/pulumi/api/user")
+        .then()
+        .statusCode(200);
+  }
+
+  @Test
+  void choosingProviderWithoutDefaultReturnsToCliApproval() {
+    List<String> providers = List.of("cli-idp-a", "cli-idp-b");
+    requiringNew()
+        .run(
+            () -> {
+              OidcProvider.deleteAll();
+              for (String name : providers) {
+                OidcProvider p = new OidcProvider();
+                p.name = name;
+                p.issuerUrl =
+                    name.equals(providers.get(1))
+                        ? ConfigProvider.getConfig().getValue("keycloak.url", String.class)
+                            + "/realms/quarkus"
+                        : "https://" + name + ".example";
+                p.clientId = "quarkus-app";
+                p.clientSecret = "secret";
+                p.scopes = List.of("openid");
+                p.enabled = true;
+                p.persist();
+              }
+            });
+
+    String description = "my laptop & desktop";
+    Response anonymous =
+        given()
+            .redirects()
+            .follow(false)
+            .accept("text/html")
+            .queryParam("cliSessionPort", "59123")
+            .queryParam("cliSessionNonce", "nonce-abc")
+            .queryParam("cliSessionDescription", description)
+            .when()
+            .get("/api/auth/cli-login");
+    assertRedirectsToSignInScreen(anonymous);
+    String returnTo = queryParams(anonymous.getHeader("Location")).get("returnTo");
+    assertEquals("nonce-abc", queryParams(returnTo).get("cliSessionNonce"));
+    assertEquals(description, queryParams(returnTo).get("cliSessionDescription"));
+
+    given()
+        .when()
+        .get("/api/auth/providers")
+        .then()
+        .statusCode(200)
+        .body("providers.name", hasItems(providers.get(0), providers.get(1)))
+        .body("breakGlass", equalTo(false));
+    Response selected =
+        given()
+            .redirects()
+            .follow(false)
+            .accept("text/html")
+            .queryParam("returnTo", returnTo)
+            .when()
+            .get("/api/auth/login/" + providers.get(1));
+    selected.then().statusCode(303);
+    String flow = pathWithQuery(selected.getHeader("Location"));
+    assertEquals(returnTo, queryParams(flow).get("returnTo"));
+    assertEquals("/api/auth/flow/" + providers.get(1), URI.create(flow).getPath());
+
+    SignIn signIn = signIn(flow);
+    Response restored =
+        given()
+            .urlEncodingEnabled(false)
+            .redirects()
+            .follow(false)
+            .cookie(signIn.session())
+            .accept("text/html")
+            .when()
+            .get(pathWithQuery(signIn.callback().getHeader("Location")));
+    restored.then().statusCode(303);
+    assertEquals(returnTo, pathWithQuery(restored.getHeader("Location")));
+
+    given()
+        .urlEncodingEnabled(false)
+        .redirects()
+        .follow(false)
+        .cookie(signIn.session())
+        .accept("text/html")
+        .when()
+        .get(pathWithQuery(restored.getHeader("Location")))
+        .then()
+        .statusCode(200)
+        .body(containsString("Allow CLI access?"))
+        .body(containsString("my laptop &amp; desktop"));
   }
 
   static void assertRedirectsToSignInScreen(Response response) {

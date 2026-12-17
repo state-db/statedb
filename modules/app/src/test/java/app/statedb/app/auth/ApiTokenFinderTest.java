@@ -9,6 +9,7 @@ import app.statedb.persistence.auth.ApiTokenFinder;
 import app.statedb.persistence.auth.AuthenticatedPrincipal;
 import app.statedb.persistence.auth.AuthenticatedPrincipal.CredentialKind;
 import app.statedb.persistence.auth.AuthenticatedPrincipal.CredentialScopeKind;
+import app.statedb.persistence.auth.ExpiredApiTokenPurger;
 import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.User;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Test;
 class ApiTokenFinderTest extends DatabaseTest {
 
   @Inject ApiTokenFinder finder;
+  @Inject ExpiredApiTokenPurger purger;
 
   @Test
   @TestTransaction
@@ -120,5 +122,33 @@ class ApiTokenFinderTest extends DatabaseTest {
     java.util.UUID tokenId() {
       return token.id;
     }
+  }
+
+  @Test
+  @TestTransaction
+  void retainsExpiredServiceCredentialsButPurgesPersonalTokens() {
+    Fixture f = seed("expired-token-purger");
+    Instant oldExpiry = Instant.now().minus(31, ChronoUnit.DAYS);
+
+    ApiToken personal = new ApiToken();
+    personal.tokenHash = "oidc-old";
+    personal.userId = f.user.id;
+    personal.orgId = null;
+    personal.kind = ApiToken.Kind.oidc;
+    personal.expiresAt = oldExpiry;
+    personal.persist();
+
+    ApiToken service = new ApiToken();
+    service.tokenHash = "service-old";
+    service.userId = f.user.id;
+    service.orgId = f.org.id;
+    service.kind = ApiToken.Kind.service_account;
+    service.expiresAt = oldExpiry;
+    service.persist();
+
+    purger.purge();
+
+    assertEquals(0L, ApiToken.count("tokenHash", "oidc-old"));
+    assertEquals(1L, ApiToken.count("tokenHash", "service-old"));
   }
 }

@@ -2,13 +2,13 @@ package app.statedb.app.stack;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import app.statedb.app.DatabaseTest;
 import io.quarkus.test.junit.QuarkusTest;
-import java.util.stream.Stream;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /**
  * Pins the "not supported" stubs for the Pulumi Cloud surfaces state-db does not implement —
@@ -43,8 +43,8 @@ class UnsupportedFeatureContractTest extends DatabaseTest {
     }
   }
 
-  private static Stream<UnsupportedEndpoint> unsupportedEndpoints() {
-    return Stream.of(
+  private static List<UnsupportedEndpoint> unsupportedEndpoints() {
+    return List.of(
         new UnsupportedEndpoint("stack schedule list", "GET", SCHEDULES, "stack schedules"),
         new UnsupportedEndpoint("stack schedule create", "POST", SCHEDULES, "stack schedules"),
         new UnsupportedEndpoint(
@@ -143,28 +143,43 @@ class UnsupportedFeatureContractTest extends DatabaseTest {
             "registry packages"));
   }
 
-  @BeforeEach
-  void seed() {
+  @Test
+  void returnsNotSupported() {
     db.seedOwner(ORG_NAME, RAW_TOKEN);
+    assertAll(
+        unsupportedEndpoints().stream()
+            .map(
+                endpoint ->
+                    (Executable)
+                        () ->
+                            given()
+                                .header("Authorization", "token " + RAW_TOKEN)
+                                .when()
+                                .request(endpoint.method(), endpoint.path())
+                                .then()
+                                // 404, not 501: the CLI retries every 5xx four times before showing
+                                // the message.
+                                .statusCode(404)
+                                .body("code", equalTo(404))
+                                .body(
+                                    "message",
+                                    equalTo(
+                                        endpoint.message()
+                                            + " are not supported by this backend"))));
   }
 
-  @ParameterizedTest
-  @MethodSource("unsupportedEndpoints")
-  void returnsNotSupported(UnsupportedEndpoint endpoint) {
-    given()
-        .header("Authorization", "token " + RAW_TOKEN)
-        .when()
-        .request(endpoint.method(), endpoint.path())
-        .then()
-        // 404, not 501: the CLI retries every 5xx four times before showing the message.
-        .statusCode(404)
-        .body("code", equalTo(404))
-        .body("message", equalTo(endpoint.message() + " are not supported by this backend"));
-  }
-
-  @ParameterizedTest
-  @MethodSource("unsupportedEndpoints")
-  void withoutTokenReturns401(UnsupportedEndpoint endpoint) {
-    given().when().request(endpoint.method(), endpoint.path()).then().statusCode(401);
+  @Test
+  void withoutTokenReturns401() {
+    assertAll(
+        unsupportedEndpoints().stream()
+            .map(
+                endpoint ->
+                    (Executable)
+                        () ->
+                            given()
+                                .when()
+                                .request(endpoint.method(), endpoint.path())
+                                .then()
+                                .statusCode(401)));
   }
 }

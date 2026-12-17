@@ -77,9 +77,9 @@ docker run -d --name "$CONTAINER" \
   "$PG_IMAGE" >/dev/null
 
 # Probe over TCP: the image's first-boot setup server answers on the Unix socket only, then stops.
-for _ in $(seq 1 60); do
+for _ in $(seq 1 300); do
   docker exec "$CONTAINER" pg_isready -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1 && break
-  sleep 1
+  sleep 0.2
 done
 docker exec "$CONTAINER" pg_isready -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1 || {
   echo "generate-db-schema: PostgreSQL did not become ready" >&2

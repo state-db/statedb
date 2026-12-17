@@ -25,7 +25,6 @@ import app.statedb.persistence.stack.StackCreator;
 import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.update.StackUpdate;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import jakarta.inject.Inject;
 import java.time.Instant;
 import java.util.Map;
@@ -34,7 +33,6 @@ import org.junit.jupiter.api.Test;
 
 /** HTTP contract for the site-admin locks and compaction queue inventory. */
 @QuarkusTest
-@TestProfile(LocalGlassTestSupport.Profile.class)
 class AdminOperationsResourceTest extends DatabaseTest {
   private static final String ORG = "s14-operations";
   private static final String PROJECT = "infra";

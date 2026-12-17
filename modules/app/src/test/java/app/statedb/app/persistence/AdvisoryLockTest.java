@@ -34,7 +34,7 @@ class AdvisoryLockTest {
   @Test
   void runExclusive_serializesConcurrentCallers() throws Exception {
     int callers = 4;
-    Duration holdTime = Duration.ofMillis(150);
+    Duration holdTime = Duration.ofMillis(30);
     AtomicInteger inside = new AtomicInteger();
     AtomicInteger maxObservedOverlap = new AtomicInteger();
     AtomicInteger completed = new AtomicInteger();

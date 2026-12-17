@@ -56,16 +56,30 @@ public class SnapshotPruner {
   @ConfigProperty(name = "statedb.compaction.prune.ladder-update-spacing", defaultValue = "50")
   int ladderUpdateSpacing;
 
-  void validateConfig(@Observes StartupEvent event) {
-    if (newestSnapshots < 0 || ladderJournalSpacing < 0 || ladderUpdateSpacing < 0) {
-      throw new IllegalStateException(
-          "statedb.compaction.prune.{newest-snapshots,ladder-journal-spacing,"
-              + "ladder-update-spacing} must be >= 0");
+  public record Policy(int newestSnapshots, long ladderJournalSpacing, int ladderUpdateSpacing) {
+    public Policy {
+      if (newestSnapshots < 0 || ladderJournalSpacing < 0 || ladderUpdateSpacing < 0) {
+        throw new IllegalStateException(
+            "statedb.compaction.prune.{newest-snapshots,ladder-journal-spacing,"
+                + "ladder-update-spacing} must be >= 0");
+      }
     }
   }
 
+  public Policy configuredPolicy() {
+    return new Policy(newestSnapshots, ladderJournalSpacing, ladderUpdateSpacing);
+  }
+
+  void validateConfig(@Observes StartupEvent event) {
+    configuredPolicy();
+  }
+
   public int prune(UUID stackId, UUID liveBaseSnapshotId) {
-    if (newestSnapshots == 0) {
+    return prune(stackId, liveBaseSnapshotId, configuredPolicy());
+  }
+
+  public int prune(UUID stackId, UUID liveBaseSnapshotId, Policy policy) {
+    if (policy.newestSnapshots() == 0) {
       return 0;
     }
 
@@ -83,8 +97,8 @@ public class SnapshotPruner {
       keep.add(liveBaseSnapshotId);
     }
     keepLineageBases(keep, stackId, snapshots);
-    keepNewest(keep, snapshots);
-    keepLadderRungs(keep, stackId, snapshots);
+    keepNewest(keep, snapshots, policy.newestSnapshots());
+    keepLadderRungs(keep, stackId, snapshots, policy);
 
     List<UUID> deleteIds =
         snapshots.stream().map(SnapshotRetentionRow::id).filter(id -> !keep.contains(id)).toList();
@@ -113,9 +127,10 @@ public class SnapshotPruner {
         .forEach(snapshot -> keep.add(snapshot.id()));
   }
 
-  private void keepNewest(Set<UUID> keep, List<SnapshotRetentionRow> snapshots) {
+  private static void keepNewest(
+      Set<UUID> keep, List<SnapshotRetentionRow> snapshots, int newestCount) {
     // The query ordered them oldest-first, so the newest are the tail.
-    int from = Math.max(0, snapshots.size() - newestSnapshots);
+    int from = Math.max(0, snapshots.size() - newestCount);
     snapshots.subList(from, snapshots.size()).forEach(snapshot -> keep.add(snapshot.id()));
   }
 
@@ -129,15 +144,16 @@ public class SnapshotPruner {
    * <p>Walking from the oldest keeps the ladder deterministic: every rung it kept last time is
    * still present, so the same rungs are reproduced from the survivors alone.
    */
-  private void keepLadderRungs(Set<UUID> keep, UUID stackId, List<SnapshotRetentionRow> snapshots) {
-    if (ladderJournalSpacing == 0 && ladderUpdateSpacing == 0) {
+  private void keepLadderRungs(
+      Set<UUID> keep, UUID stackId, List<SnapshotRetentionRow> snapshots, Policy policy) {
+    if (policy.ladderJournalSpacing() == 0 && policy.ladderUpdateSpacing() == 0) {
       return;
     }
 
     SnapshotRetentionRow anchor = snapshots.getFirst();
     keep.add(anchor.id());
 
-    long[] boundaries = ladderUpdateSpacing == 0 ? null : updateBoundaries(stackId);
+    long[] boundaries = policy.ladderUpdateSpacing() == 0 ? null : updateBoundaries(stackId);
     long survivorSeq = anchor.compactedFromJournalSeq();
     int survivorOrdinal = ordinalOf(boundaries, survivorSeq);
 
@@ -145,9 +161,10 @@ public class SnapshotPruner {
       long seq = snapshot.compactedFromJournalSeq();
       int ordinal = ordinalOf(boundaries, seq);
       boolean journalBudgetSpent =
-          ladderJournalSpacing > 0 && seq - survivorSeq >= ladderJournalSpacing;
+          policy.ladderJournalSpacing() > 0 && seq - survivorSeq >= policy.ladderJournalSpacing();
       boolean updateBudgetSpent =
-          ladderUpdateSpacing > 0 && ordinal - survivorOrdinal >= ladderUpdateSpacing;
+          policy.ladderUpdateSpacing() > 0
+              && ordinal - survivorOrdinal >= policy.ladderUpdateSpacing();
       if (journalBudgetSpent || updateBudgetSpent) {
         keep.add(snapshot.id());
         survivorSeq = seq;

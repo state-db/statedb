@@ -34,6 +34,14 @@ public class Authorizer {
 
   @Inject AdminAllowList adminAllowList;
 
+  public static Authorizer standalone(
+      PolicySetCache policySetCache, AdminAllowList adminAllowList) {
+    Authorizer authorizer = new Authorizer();
+    authorizer.policySetCache = policySetCache;
+    authorizer.adminAllowList = adminAllowList;
+    return authorizer;
+  }
+
   public AuthorizationDecision authorize(
       AuthenticatedPrincipal principal,
       OrgMember.Role role,

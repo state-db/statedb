@@ -13,6 +13,8 @@
     <properties>
         <!-- Set true by the image build, whose Maven stage has no bun and supplies ../web/dist. -->
         <web.build.skip>false</web.build.skip>
+        <!-- Set true by ./dev native-contract to skip the default Surefire run while tracing. -->
+        <statedb.skipDefaultTests>${skipTests}</statedb.skipDefaultTests>
         <!-- Filtered into build-info.properties, served at /api/version. -->
         <statedb.build.version>unknown</statedb.build.version>
         <statedb.build.commit>unknown</statedb.build.commit>
@@ -295,6 +297,12 @@
                         </configuration>
                         <executions>
                             <execution>
+                                <id>default-test</id>
+                                <configuration>
+                                    <skipTests>${statedb.skipDefaultTests}</skipTests>
+                                </configuration>
+                            </execution>
+                            <execution>
                                 <id>cedar-jni-isolated</id>
                                 <goals>
                                     <goal>test</goal>
@@ -323,12 +331,12 @@
             </properties>
             <build>
                 <plugins>
-                    <!-- Re-run the focused authorization and AWS credential-boundary tests inside the same
+                    <!-- Trace the standalone Cedar and AWS credential-boundary tests inside the same
                          pinned Mandrel JVM used by the native build, and observe their dynamic
-                         reachability. They exercise every Cedar call path, which is the reachability
-                         Quarkus cannot derive at build time; everything else in the suite resolves to
-                         entities, REST payloads, and the source-local RDS signer path. The default
-                         Surefire execution above still runs the comprehensive suite on the
+                         reachability. They exercise every Cedar call path without booting Quarkus
+                         or RestAssured under the JVMTI agent; everything else in the suite resolves
+                         to entities, REST payloads, and the source-local RDS signer path. The
+                         default Surefire execution above still runs the comprehensive suite on the
                          mise-pinned Temurin JDK. -->
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
@@ -345,7 +353,7 @@
                                     <jvm>${native.agent.java}</jvm>
                                     <argLine>@{argLine} -agentlib:native-image-agent=config-merge-dir=${project.build.directory}/native-image-agent-base-config</argLine>
                                     <includes>
-                                        <include>app/statedb/app/auth/*Test.java</include>
+                                        <include>app/statedb/app/auth/CedarNativeAgentTraceTest.java</include>
                                         <include>app/statedb/app/database/DatabaseCredentialsProviderTest.java</include>
                                     </includes>
                                     <reportsDirectory>${project.build.directory}/surefire-reports-native-agent</reportsDirectory>

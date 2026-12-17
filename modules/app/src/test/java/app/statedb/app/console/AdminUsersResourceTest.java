@@ -15,7 +15,6 @@ import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.ServiceAccountCreator;
 import app.statedb.persistence.identity.User;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import jakarta.inject.Inject;
 import java.time.Instant;
 import java.util.UUID;
@@ -23,7 +22,6 @@ import org.junit.jupiter.api.Test;
 
 /** HTTP contract for the site-admin users audit view: identity, org role, and the service split. */
 @QuarkusTest
-@TestProfile(LocalGlassTestSupport.Profile.class)
 class AdminUsersResourceTest extends DatabaseTest {
   private static final String HUMAN_ISS = "https://accounts.google.com";
   private static final String HUMAN_SUB = "s12-user-115";

@@ -114,6 +114,11 @@ snapshot entry is named; one `act` step per control; each
 and dialogs, with focus returning to the trigger; required fields submitted
 empty; secrets and hidden values absent from `agent.snapshot()`.
 
+`bun run test` shards test files across isolated JSDOM worker processes via
+`scripts/run-tests.ts`. Keep test files independent of execution order and free
+of cross-file state; forward explicit `bun test` filters with
+`bun run test -- <args>`.
+
 ## Verification
 
 - `./dev quick` while iterating and `./dev check` before a PR. Never run `bun`

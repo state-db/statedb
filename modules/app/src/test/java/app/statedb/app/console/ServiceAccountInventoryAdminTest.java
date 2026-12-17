@@ -9,7 +9,6 @@ import static org.hamcrest.Matchers.is;
 
 import app.statedb.app.DatabaseTest;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,7 +16,6 @@ import org.junit.jupiter.api.Test;
 
 /** Site admins can inventory and mint credentials across orgs without holding memberships. */
 @QuarkusTest
-@TestProfile(LocalGlassTestSupport.Profile.class)
 class ServiceAccountInventoryAdminTest extends DatabaseTest {
 
   private static final List<String> ORGS = List.of("svc-admin-a", "svc-admin-b");
