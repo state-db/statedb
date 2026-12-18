@@ -8,6 +8,11 @@ body.
 
 ### Added
 
+- `tools/pulumi/migrate/pulumi-cloud-to-statedb` moves a repository's stacks from Pulumi Cloud to
+  statedb. It copies repository tags, re-encrypts state and config secrets, and verifies each
+  import. It can resume from a ledger and write a passphrase-encrypted backup to S3 or another
+  DIY backend.
+
 - Recent updates link to GitHub pull requests. Stack and workspace headers, **Runs** and run
   details link to pull requests and commits. Run details also link to the repository.
 

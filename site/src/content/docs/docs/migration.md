@@ -9,6 +9,13 @@ conversion step or statedb-specific tooling.
 
 Migrate one stack at a time; you do not have to move everything at once.
 
+:::tip[Coming from Pulumi Cloud?]
+Pulumi Cloud keeps the keys for its secrets, so its stacks need a decrypt and
+re-encrypt step that the commands below do not cover.
+[Migrate from Pulumi Cloud](/docs/migrate-from-pulumi-cloud/) explains the
+script that moves a whole repository, including config secrets.
+:::
+
 ## Before you start
 
 - Back up the source backend.
@@ -46,7 +53,8 @@ worked. Anything else needs investigation before you delete the source copy.
 
 Passphrase and external KMS providers travel with the checkpoint and need no
 attention. A backend-managed secrets provider is the case that requires work,
-since the old backend's key does not come with the file.
+since the old backend's key does not come with the file. For Pulumi Cloud, use
+the [migration script](/docs/migrate-from-pulumi-cloud/).
 
 Use `pulumi stack change-secrets-provider` when the destination cannot use the
 current provider, and test decryption on the imported stack before removing the
