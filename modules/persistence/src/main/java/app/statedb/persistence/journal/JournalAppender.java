@@ -48,10 +48,13 @@ import java.util.UUID;
 @ApplicationScoped
 public class JournalAppender {
 
+  // Kinds 0..7 per design/db-schema.md §Journal entry kinds (pinned to Pulumi v3.242.0).
   private static final short MIN_KIND = 0;
   private static final short MAX_KIND = 7;
 
-  // Kinds 0..7 per design/db-schema.md §Journal entry kinds (pinned to Pulumi v3.242.0).
+  // Pulumi starts at 1 for each update. Bound how far one update can advance the stack counter.
+  public static final long MAX_WIRE_SEQUENCE_ID = 100_000_000L;
+
   @Inject EntityManager em;
 
   @Inject LeaseRevalidator leaseRevalidator;
@@ -63,26 +66,7 @@ public class JournalAppender {
     }
 
     // 1. Pure validation pass — no DB writes if anything is malformed.
-    List<JournalEntryView> views = rawEntries.stream().map(JournalEntryView::new).toList();
-    long maxWireInBatch = 0L;
-    for (JournalEntryView v : views) {
-      short kind;
-      long seq;
-      try {
-        kind = v.kind();
-        seq = v.sequenceId();
-      } catch (IllegalArgumentException e) {
-        throw new RequestValidationException(e.getMessage(), e);
-      }
-      if (kind < MIN_KIND || kind > MAX_KIND) {
-        throw new RequestValidationException(
-            "unknown journal entry kind " + kind + " (supported: 0..7)");
-      }
-      if (seq <= 0) {
-        throw new RequestValidationException("sequenceID must be positive, got " + seq);
-      }
-      if (seq > maxWireInBatch) maxWireInBatch = seq;
-    }
+    ValidatedBatch batch = validateBatch(rawEntries);
 
     // 2. Serialize appenders cross-pod for this stack. Also blocks /complete from racing.
     long currentJournalSeq = StackRowLocks.lockJournalSeq(stackId);
@@ -100,22 +84,15 @@ public class JournalAppender {
       throw new RequestValidationException("dry-run updates cannot append journal entries");
     }
 
-    // 3. Atomically capture the per-update offset on first PATCH; otherwise read the existing one.
-    //    Reuses stack_updates.start_journal_seq as the offset.
-    em.createNativeQuery(
-            "UPDATE stack_updates SET start_journal_seq = ?1 "
-                + "WHERE id = ?2 AND start_journal_seq IS NULL")
-        .setParameter(1, currentJournalSeq)
-        .setParameter(2, updateId)
-        .executeUpdate();
-    long offset =
-        ((Number)
-                em.createNativeQuery("SELECT start_journal_seq FROM stack_updates WHERE id = ?1")
-                    .setParameter(1, updateId)
-                    .getSingleResult())
-            .longValue();
+    // 3. The stack_state lock serializes the first PATCH with all subsequent batches.
+    long offset = update.startJournalSeq != null ? update.startJournalSeq : currentJournalSeq;
+    long maxSequence = addSequence(offset, batch.maxWireSeq());
+    long nextJournalSeq = addSequence(maxSequence, 1);
+    if (update.startJournalSeq == null) {
+      update.startJournalSeq = offset;
+    }
 
-    List<JournalEntryView> viewsToInsert = missingEntries(updateId, offset, views);
+    List<JournalEntryView> viewsToInsert = missingEntries(updateId, offset, batch.views());
     if (viewsToInsert.isEmpty()) {
       return;
     }
@@ -127,7 +104,7 @@ public class JournalAppender {
       JournalEntry je = new JournalEntry();
       je.stackId = stackId;
       je.updateId = updateId;
-      je.sequenceId = offset + wireSeq;
+      je.sequenceId = addSequence(offset, wireSeq);
       je.wireSequenceId = wireSeq;
       je.kind = kind;
       je.operationId = v.operationId();
@@ -163,7 +140,7 @@ public class JournalAppender {
                 + "   SET journal_seq = GREATEST(journal_seq, ?1), "
                 + "       journal_entries_since_compaction = journal_entries_since_compaction + ?2 "
                 + " WHERE stack_id = ?3")
-        .setParameter(1, offset + maxWireInBatch + 1)
+        .setParameter(1, nextJournalSeq)
         .setParameter(2, viewsToInsert.size())
         .setParameter(3, stackId)
         .executeUpdate();
@@ -196,7 +173,7 @@ public class JournalAppender {
   }
 
   private boolean sameEntry(JournalEntry entry, long offset, JournalEntryView view) {
-    return entry.sequenceId == offset + view.sequenceId()
+    return entry.sequenceId == addSequence(offset, view.sequenceId())
         && entry.kind == view.kind()
         && Objects.equals(entry.operationId, view.operationId())
         && entry.version == view.version()
@@ -211,6 +188,59 @@ public class JournalAppender {
         && Objects.equals(entry.resourceUrn, view.resourceUrn());
   }
 
+  private static ValidatedBatch validateBatch(List<JsonNode> rawEntries) {
+    List<JournalEntryView> views = new ArrayList<>(rawEntries.size());
+    long maxWireInBatch = 0L;
+    for (JsonNode raw : rawEntries) {
+      JournalEntryView v;
+      short kind;
+      long seq;
+      try {
+        v = new JournalEntryView(raw);
+        kind = v.kind();
+        seq = v.sequenceId();
+        v.operationId();
+        v.version();
+        v.removeOld();
+        v.removeNew();
+        v.deleteOld();
+        v.deleteNew();
+        v.pendingReplacementOld();
+        v.pendingReplacementNew();
+      } catch (IllegalArgumentException e) {
+        throw new RequestValidationException(e.getMessage(), e);
+      }
+      if (kind < MIN_KIND || kind > MAX_KIND) {
+        throw new RequestValidationException(
+            "unknown journal entry kind " + kind + " (supported: 0..7)");
+      }
+      if (seq <= 0) {
+        throw new RequestValidationException("sequenceID must be positive, got " + seq);
+      }
+      if (seq > MAX_WIRE_SEQUENCE_ID) {
+        throw new RequestValidationException(
+            "sequenceID exceeds maximum per-update bound ("
+                + MAX_WIRE_SEQUENCE_ID
+                + "), got "
+                + seq);
+      }
+      views.add(v);
+      if (seq > maxWireInBatch) maxWireInBatch = seq;
+    }
+    return new ValidatedBatch(views, maxWireInBatch);
+  }
+
+  private static long addSequence(long offset, long wireSeq) {
+    if (offset < 0) {
+      throw new RequestValidationException("invalid negative journal offset: " + offset);
+    }
+    try {
+      return Math.addExact(offset, wireSeq);
+    } catch (ArithmeticException e) {
+      throw new RequestValidationException("journal sequence overflow", e);
+    }
+  }
+
   private boolean payloadEquals(JsonNode stored, JsonNode incoming) {
     // jsonb canonicalizes numerics and object representation; use Postgres' own equality here so
     // retry detection matches the durable payload, not Jackson node-shape details.
@@ -220,4 +250,6 @@ public class JournalAppender {
             .setParameter(2, incoming.toString())
             .getSingleResult();
   }
+
+  private record ValidatedBatch(List<JournalEntryView> views, long maxWireSeq) {}
 }

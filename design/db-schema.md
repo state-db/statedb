@@ -122,12 +122,16 @@ them out of order, so a later batch may carry lower IDs than an earlier one.
 Because `sequence_id` is a function of the wire ID rather than of arrival order,
 `ORDER BY sequence_id` always reproduces the CLI's order. The server does not
 require wire IDs to be contiguous or increasing across batches. Unique constraints
-cover `(update_id, wire_sequence_id)` and `(stack_id, sequence_id)`.
+cover `(update_id, wire_sequence_id)` and `(stack_id, sequence_id)`, and check
+constraints keep `sequence_id` and `wire_sequence_id` positive and
+`stack_state.journal_seq` non-negative.
 
 `stack_state.journal_seq` is the next sequence position, not a row count. The
-appender advances it to at least the batch's largest sequence plus one, holding
-the `stack_state` row lock for the whole batch. A retry with identical content is
-a no-op; different content under an existing wire ID returns 409.
+appender caps per-update wire IDs, computes `start_journal_seq + wire_sequence_id`
+and the next `journal_seq` with checked 64-bit addition, and advances `journal_seq`
+to at least the batch's largest sequence plus one while holding the `stack_state`
+row lock for the whole batch. A retry with identical content is a no-op; different
+content under an existing wire ID returns 409.
 
 ### Journal entry kinds
 

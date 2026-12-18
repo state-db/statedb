@@ -18,6 +18,7 @@ import app.statedb.persistence.lock.LeaseExpiredException;
 import app.statedb.persistence.lock.StackLockCanceller;
 import app.statedb.persistence.stack.AssembledDeployment;
 import app.statedb.persistence.stack.StackAssembler;
+import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.testsupport.pulumi.PulumiDeploymentAssert;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -93,13 +94,7 @@ class JournalAppenderTest extends DatabaseTest {
             .getResultList();
     assertEquals(3, rows.size());
 
-    long stateSeq =
-        ((Number)
-                em.createNativeQuery("SELECT journal_seq FROM stack_state WHERE stack_id = ?1")
-                    .setParameter(1, stackId)
-                    .getSingleResult())
-            .longValue();
-    assertEquals(4L, stateSeq);
+    assertEquals(4L, journalSeq());
   }
 
   @Test
@@ -111,14 +106,7 @@ class JournalAppenderTest extends DatabaseTest {
             RuntimeException.class,
             () -> appender.append(otherStackId, updateId, leaseId, List.of(entry(1, 1, 1L, "{}"))));
     assertFalse(thrown instanceof JournalSequenceConflictException);
-    String sqlState = null;
-    for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
-      if (cause instanceof ConstraintViolationException cve && cve.getSQLException() != null) {
-        sqlState = cve.getSQLException().getSQLState();
-        break;
-      }
-    }
-    assertEquals("23503", sqlState);
+    assertEquals("23503", sqlState(thrown));
   }
 
   @Test
@@ -208,13 +196,7 @@ class JournalAppenderTest extends DatabaseTest {
             .getResultList();
     assertEquals(List.of(3L, 4L, 5L, 6L), wireSeqs.stream().map(Number::longValue).toList());
 
-    long stateSeq =
-        ((Number)
-                em.createNativeQuery("SELECT journal_seq FROM stack_state WHERE stack_id = ?1")
-                    .setParameter(1, stackId)
-                    .getSingleResult())
-            .longValue();
-    assertEquals(7L, stateSeq);
+    assertEquals(7L, journalSeq());
   }
 
   @Test
@@ -226,13 +208,7 @@ class JournalAppenderTest extends DatabaseTest {
 
     assertEquals(1L, JournalEntry.count("updateId", updateId));
 
-    long stateSeq =
-        ((Number)
-                em.createNativeQuery("SELECT journal_seq FROM stack_state WHERE stack_id = ?1")
-                    .setParameter(1, stackId)
-                    .getSingleResult())
-            .longValue();
-    assertEquals(2L, stateSeq);
+    assertEquals(2L, journalSeq());
 
     long sinceCompaction =
         ((Number)
@@ -264,13 +240,7 @@ class JournalAppenderTest extends DatabaseTest {
 
     assertEquals(3L, JournalEntry.count("updateId", updateId));
 
-    long stateSeq =
-        ((Number)
-                em.createNativeQuery("SELECT journal_seq FROM stack_state WHERE stack_id = ?1")
-                    .setParameter(1, stackId)
-                    .getSingleResult())
-            .longValue();
-    assertEquals(4L, stateSeq);
+    assertEquals(4L, journalSeq());
 
     long sinceCompaction =
         ((Number)
@@ -323,10 +293,46 @@ class JournalAppenderTest extends DatabaseTest {
   }
 
   @Test
-  void nonPositiveSequenceRejected() {
+  void invalidWireSequencesRejectTheWholeBatch() {
+    long offset = 10;
+    setJournalSeq(offset);
+    assertRejectedBatch(offset, 0);
+    assertRejectedBatch(offset, -1);
+    assertRejectedBatch(offset, JournalAppender.MAX_WIRE_SEQUENCE_ID + 1);
+    assertRejectedBatch(offset, Long.MAX_VALUE - offset);
+    assertRejectedBatch(offset, Long.MAX_VALUE - offset - 1);
+  }
+
+  @Test
+  void rejectsOverflowOfEitherTheNextSequenceOrTheEntryItself() {
+    long offset = Long.MAX_VALUE - 5;
+    setJournalSeq(offset);
+    assertRejectedBatch(offset, 5);
+    assertRejectedBatch(offset, 6);
+  }
+
+  @Test
+  void lastRepresentableSequenceLeavesTheNextUpdateExhausted() {
+    setJournalSeq(Long.MAX_VALUE - 2);
+    appender.append(stackId, updateId, leaseId, List.of(entry(1, 1, 1L, "{}")));
+    assertEquals(Long.MAX_VALUE, journalSeq());
+
+    lockCanceller.gracefulCancel(leaseId, stackId, updateId);
+    TestDb.ActiveUpdate next = db.seedActiveUpdate(stackId, StackUpdate.Kind.UPDATE);
     assertThrows(
         RequestValidationException.class,
-        () -> appender.append(stackId, updateId, leaseId, List.of(entry(0, 0, 1L, "{}"))));
+        () ->
+            appender.append(
+                stackId, next.updateId(), next.leaseId(), List.of(entry(1, 1, 1L, "{}"))));
+    assertEquals(0L, JournalEntry.count("updateId", next.updateId()));
+    assertEquals(Long.MAX_VALUE, journalSeq());
+  }
+
+  @Test
+  void databaseRejectsInvalidJournalSequences() {
+    appender.append(stackId, updateId, leaseId, List.of(entry(1, 1, 1L, "{}")));
+    assertCheckViolation(() -> JournalEntry.update("sequenceId = 0 where updateId = ?1", updateId));
+    assertCheckViolation(() -> StackState.update("journalSeq = -1 where stackId = ?1", stackId));
   }
 
   @Test
@@ -517,13 +523,7 @@ class JournalAppenderTest extends DatabaseTest {
 
     assertEquals(0L, JournalEntry.count("updateId", updateId));
 
-    long seq =
-        ((Number)
-                em.createNativeQuery("SELECT journal_seq FROM stack_state WHERE stack_id = ?1")
-                    .setParameter(1, stackId)
-                    .getSingleResult())
-            .longValue();
-    assertEquals(0L, seq);
+    assertEquals(0L, journalSeq());
   }
 
   @Test
@@ -564,6 +564,42 @@ class JournalAppenderTest extends DatabaseTest {
                     .getSingleResult())
             .longValue();
     assertEquals(4L, seq);
+  }
+
+  private void assertRejectedBatch(long offset, long wireSeq) {
+    List<JsonNode> batch = List.of(entry(1, 1, 1L, "{}"), entry(wireSeq, 1, 2L, "{}"));
+    assertThrows(
+        RequestValidationException.class,
+        () -> appender.append(stackId, updateId, leaseId, batch),
+        "sequenceID " + wireSeq);
+    assertEquals(0L, JournalEntry.count("updateId", updateId));
+    assertEquals(offset, journalSeq());
+    requiringNew()
+        .run(() -> assertNull(StackUpdate.<StackUpdate>findById(updateId).startJournalSeq));
+  }
+
+  private long journalSeq() {
+    return requiringNew()
+        .call(() -> StackState.find("stackId", stackId).<StackState>singleResult().journalSeq);
+  }
+
+  private void setJournalSeq(long value) {
+    requiringNew()
+        .run(() -> StackState.update("journalSeq = ?1 where stackId = ?2", value, stackId));
+  }
+
+  private static void assertCheckViolation(Runnable write) {
+    RuntimeException thrown = assertThrows(RuntimeException.class, () -> requiringNew().run(write));
+    assertEquals("23514", sqlState(thrown));
+  }
+
+  private static String sqlState(Throwable thrown) {
+    for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
+      if (cause instanceof ConstraintViolationException violation) {
+        return violation.getSQLState();
+      }
+    }
+    return null;
   }
 
   // Assembled exports must pass Pulumi's own integrity rules even mid-race.

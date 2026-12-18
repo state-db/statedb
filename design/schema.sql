@@ -84,7 +84,8 @@ CREATE TABLE public.journal_entries (
     is_refresh boolean DEFAULT false NOT NULL,
     payload jsonb NOT NULL,
     resource_urn text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT journal_entries_sequence_positive CHECK (((sequence_id > 0) AND (wire_sequence_id > 0)))
 );
 ALTER TABLE ONLY public.journal_entries ALTER COLUMN payload SET COMPRESSION lz4;
 
@@ -255,7 +256,8 @@ CREATE TABLE public.stack_state (
     journal_seq bigint DEFAULT 0 NOT NULL,
     journal_entries_since_compaction integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT stack_state_journal_seq_nonnegative CHECK ((journal_seq >= 0))
 );
 
 --
