@@ -59,7 +59,8 @@ same change.
 
 ## Drift and failure checks
 
-`./dev native-contract` reruns the authorization tests and
+`./dev native-contract` runs `CedarNativeAgentTraceTest` (the standalone
+`ClasspathPolicyStore`, `PolicySetCache`, and `Authorizer` call paths) and
 `DatabaseCredentialsProviderTest` in the JVM of the digest-pinned Mandrel builder
 image with the tracing agent attached. `bin/prepare-native-agent-jvm` extracts
 that JVM from the same builder the native build uses, so agent output and

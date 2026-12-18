@@ -190,6 +190,11 @@ statedb:
 # connection). Five minutes is generous; trim later if it masks real hangs.
 "%test":
   statedb:
+    admin:
+      subjects: https://idp.test:admin-sub
+    local-glass:
+      # Cost-4 bcrypt hash of "glass-recovery-pw" for fast break-glass test logins.
+      password-hash: '$2a$04$P0e9n/jNExfCh5RxFrdSn.aH2XlCTDuoaNV0HFBmUt2x/UgUQfEjO'
     # The scheduler is off below, so tests drive compaction directly; nothing would clear a job.
     lock:
       compaction-wait: 0

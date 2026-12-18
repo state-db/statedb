@@ -27,6 +27,13 @@ public class VcsPublicUrl {
     base = configured.map(VcsPublicUrl::normalize).orElse(null);
   }
 
+  public static VcsPublicUrl forConfigured(Optional<URI> configured) {
+    VcsPublicUrl url = new VcsPublicUrl();
+    url.configured = configured;
+    url.validate();
+    return url;
+  }
+
   public boolean enabled() {
     return base != null;
   }

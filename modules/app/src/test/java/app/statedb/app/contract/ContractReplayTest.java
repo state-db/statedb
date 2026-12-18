@@ -29,22 +29,7 @@ class ContractReplayTest extends DatabaseTest {
 
   enum Scenario {
     LOGIN(FixtureReplay::seedIdentity, "01-login"),
-    STACK_INIT(FixtureReplay::seedIdentity, "02-stack-init"),
     STACK_RM(FixtureReplay::seedIdentityWithStack, "10-stack-rm"),
-    // The first recorded CLI session: init through up/preview/refresh/destroy to rm.
-    LIFECYCLE_SESSION(
-        FixtureReplay::seedIdentity,
-        "02-stack-init",
-        "03-up",
-        "04-preview",
-        "05-refresh",
-        "06-stack-ls",
-        "07-stack-export",
-        "08-destroy",
-        "09-stack-export-after-destroy",
-        "09a-up-after-destroy",
-        "09b-destroy-after-rebuild",
-        "10-stack-rm"),
     // The second recorded CLI session: output/history/tags/select/graph, the 501 surfaces
     // (schedule, webhook), destroy, secrets-provider change, rename, and teardown.
     METADATA_SESSION(
@@ -96,19 +81,17 @@ class ContractReplayTest extends DatabaseTest {
   }
 
   /**
-   * {@code pulumi stack export --version N}, against the recorded session's stack after it has been
-   * built up and torn down twice: up (1), refresh (2), destroy (3), up (4), destroy (5). Each
-   * recorded export is the head state its update produced, so addressing it by version has to
-   * return it again now that the stack has moved well past it.
+   * Replays the full lifecycle session (init through up/preview/refresh/destroy/rebuild/destroy)
+   * and verifies {@code pulumi stack export --version N} against prior versions before finishing
+   * with {@code 10-stack-rm}.
    *
    * <p>Version 4 is the load-bearing one — an update with a destroy on either side. Neither the
    * head state nor the neighbouring versions hold its resources, so only a journal replay bounded
    * at both ends can produce them.
    */
   @Test
-  void exportsPriorVersions() {
+  void replaysLifecycleSessionAndExportsPriorVersions() {
     FixtureReplay.seedIdentity(em);
-    // The lifecycle session without its trailing `stack rm` — the stack has to survive the reads.
     FixtureReplay replay =
         FixtureReplay.commands(
             "02-stack-init",
@@ -133,6 +116,8 @@ class ContractReplayTest extends DatabaseTest {
     assertEquals(List.of(), urns(afterFirstDestroy));
     assertEquals(RECORDER_PROJECT_URNS, urns(afterFirstUp));
     assertEquals(RECORDER_PROJECT_URNS, urns(afterRebuild));
+
+    FixtureReplay.commands("10-stack-rm").replay();
   }
 
   private static final String PROJECT = "recorder-test";

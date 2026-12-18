@@ -4,17 +4,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import app.statedb.app.ManagedInstallerProfile;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** Retention by journal-entry distance, recency, and import lineage. */
 @QuarkusTest
-@TestProfile(SnapshotPrunerTest.JournalLadderProfile.class)
+@TestProfile(ManagedInstallerProfile.class)
 class SnapshotPrunerTest extends AbstractSnapshotPruningTest {
 
   @Override
@@ -93,15 +92,5 @@ class SnapshotPrunerTest extends AbstractSnapshotPruningTest {
 
     assertEquals(0, pruneAgain(), "a converged ladder must delete nothing");
     assertEquals(afterFirst, snapshotBoundaries());
-  }
-
-  public static final class JournalLadderProfile implements QuarkusTestProfile {
-    @Override
-    public Map<String, String> getConfigOverrides() {
-      return Map.of(
-          "statedb.compaction.prune.newest-snapshots", "2",
-          "statedb.compaction.prune.ladder-journal-spacing", "3",
-          "statedb.compaction.prune.ladder-update-spacing", "0");
-    }
   }
 }

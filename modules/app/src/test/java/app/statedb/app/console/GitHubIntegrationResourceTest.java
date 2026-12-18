@@ -4,56 +4,49 @@ import static app.statedb.app.console.LocalGlassTestSupport.COOKIE;
 import static app.statedb.app.console.LocalGlassTestSupport.PASSWORD;
 import static app.statedb.app.console.LocalGlassTestSupport.login;
 import static io.restassured.RestAssured.given;
-import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import app.statedb.app.DatabaseTest;
 import app.statedb.persistence.vcs.VcsAuthFlow;
+import app.statedb.persistence.vcs.VcsPublicUrl;
+import io.quarkus.test.junit.QuarkusMock;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
-import io.quarkus.test.junit.TestProfile;
-import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/** Without a public URL, GitHub setup is disabled and leaves no auth-flow rows behind. */
+/** Without a public URL, GitHub setup is disabled over HTTP and writes no auth-flow rows. */
 @QuarkusTest
-@TestProfile(GitHubIntegrationResourceTest.Profile.class)
 class GitHubIntegrationResourceTest extends DatabaseTest {
 
+  @BeforeAll
+  static void disablePublicUrl() {
+    QuarkusMock.installMockForType(
+        VcsPublicUrl.forConfigured(Optional.empty()), VcsPublicUrl.class);
+  }
+
   @Test
-  void setupIsDisabledWhenPublicUrlIsUnset() {
+  void setupIsDisabledOverHttpWhenPublicUrlIsUnset() {
     String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
 
     given()
         .cookie(COOKIE, cookie)
+        .when()
         .get("/api/admin/vcs/github")
         .then()
         .statusCode(200)
-        .body("setupEnabled", equalTo(false));
+        .body("setupEnabled", is(false));
+
     given()
         .cookie(COOKIE, cookie)
         .contentType("application/json")
         .body("{}")
+        .when()
         .post("/api/admin/vcs/github/manifest")
         .then()
         .statusCode(404);
 
-    assertEquals(0, VcsAuthFlow.count());
-  }
-
-  public static final class Profile implements QuarkusTestProfile {
-    @Override
-    public Map<String, String> getConfigOverrides() {
-      // An empty override unsets the test profile's http://statedb.test/.
-      return Map.of(
-          "statedb.local-glass.password-hash",
-          io.quarkus.elytron.security.common.BcryptUtil.bcryptHash(PASSWORD),
-          "statedb.oidc.bootstrap.name",
-          "env-provider",
-          "quarkus.arc.exclude-types",
-          "app.statedb.persistence.bootstrap.OidcProviderBootstrap",
-          "statedb.reports.public-base-url",
-          "");
-    }
+    assertEquals(0L, VcsAuthFlow.count());
   }
 }

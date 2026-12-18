@@ -64,7 +64,7 @@ MAVEN_LIST="modules/app/target/generated-sources/license/THIRD-PARTY.txt"
 # The mojo's up-to-date check only watches the module's own pom, so config
 # changes in the parent would silently reuse a stale file. Force regeneration.
 rm -f "$MAVEN_LIST"
-modules/mvnw -f modules/pom.xml -pl app -am -q -DskipTests \
+modules/mvnw -T 1C -f modules/pom.xml -pl app -am -q -DskipTests \
   compile license:add-third-party
 if [[ ! -s "$MAVEN_LIST" ]]; then
   echo "error: $MAVEN_LIST was not generated" >&2
@@ -141,7 +141,9 @@ JAVA_TEXTS="$WORK_DIR/java-license-texts.txt"
 echo "Collecting web console (bun) dependency licenses..." >&2
 (
   cd modules/web
-  bun install --frozen-lockfile >/dev/null
+  if [[ ! -d node_modules ]]; then
+    bun install --frozen-lockfile >/dev/null
+  fi
   bun scripts/collect-licenses.ts
 ) > "$WORK_DIR/web-licenses.txt"
 

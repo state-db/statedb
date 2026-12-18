@@ -4,9 +4,17 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import app.statedb.app.DatabaseTest;
+import app.statedb.persistence.lock.StackLockedException;
+import app.statedb.persistence.stack.StackImporter;
+import app.statedb.persistence.update.StackUpdate;
+import app.statedb.persistence.update.StackUpdateStarter;
+import app.statedb.persistence.update.StartUpdateRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -21,6 +29,10 @@ class StackImportContractTest extends DatabaseTest {
   private static final String STACK = "dev";
   private static final String RAW_TOKEN = "import-token";
   private static final String ROOT_URN = "urn:pulumi:dev::proj::pulumi:pulumi:Stack::proj-dev";
+
+  @Inject StackUpdateStarter starter;
+  @Inject StackImporter importer;
+  @Inject ObjectMapper mapper;
 
   @BeforeEach
   void seed() {
@@ -159,5 +171,22 @@ class StackImportContractTest extends DatabaseTest {
 
   private static String updatePath(String updateId) {
     return "/pulumi/api/stacks/" + ORG + "/" + PROJECT + "/" + STACK + "/update/" + updateId;
+  }
+
+  @Test
+  void importWaitsForAStartedUpdateThatHasNoLeaseYet() throws Exception {
+    UUID stackId = db.seedStack("import-started-org").stackId();
+    starter.start(
+        stackId,
+        StackUpdate.Kind.UPDATE,
+        null,
+        null,
+        UUID.randomUUID().toString(),
+        new StartUpdateRequest(Map.of(), Map.of(), Map.of(), "test", "yaml", "v3.242.0", "test"));
+
+    assertThrows(
+        StackLockedException.class,
+        () ->
+            importer.importDeployment(stackId, null, null, mapper.readTree("{\"resources\":[]}")));
   }
 }

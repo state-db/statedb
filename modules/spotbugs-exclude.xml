@@ -107,4 +107,13 @@
         <Method name="load"/>
     </Match>
 
+    <!--
+      Test-only helper that builds and invokes the repository's local
+      tools/pulumi/verify Go binary via ProcessBuilder.
+    -->
+    <Match>
+        <Bug pattern="COMMAND_INJECTION,PATH_TRAVERSAL_IN"/>
+        <Class name="~app\.statedb\.testsupport\.pulumi\.PulumiDeploymentAssert(\$.*)?"/>
+    </Match>
+
 </FindBugsFilter>

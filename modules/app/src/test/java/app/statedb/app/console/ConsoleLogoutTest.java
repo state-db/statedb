@@ -1,17 +1,20 @@
 package app.statedb.app.console;
 
+import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import app.statedb.app.DatabaseTest;
+import app.statedb.persistence.identity.OidcProvider;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.oidc.server.OidcWiremockTestResource;
 import io.restassured.http.Cookie;
 import io.restassured.response.Response;
 import java.net.URI;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -93,5 +96,37 @@ class ConsoleLogoutTest extends DatabaseTest {
     assertEquals("/console/login", URI.create(logout.getHeader("Location")).getPath());
     assertTrue(
         logout.getDetailedCookies().asList().isEmpty(), "nothing to expire when unauthenticated");
+  }
+
+  @Test
+  void unauthenticatedUserAndUnknownOrDisabledProvidersAreRejected() {
+    requiringNew()
+        .run(
+            () -> {
+              OidcProvider p = new OidcProvider();
+              p.name = "rejection-disabled";
+              p.issuerUrl = "https://disabled.example";
+              p.clientId = "cid";
+              p.clientSecret = "sec";
+              p.scopes = List.of("openid");
+              p.enabled = false;
+              p.persist();
+            });
+
+    given().redirects().follow(false).when().get("/api/user").then().statusCode(401);
+    given()
+        .redirects()
+        .follow(false)
+        .when()
+        .get("/api/auth/login/no-such-provider")
+        .then()
+        .statusCode(404);
+    given()
+        .redirects()
+        .follow(false)
+        .when()
+        .get("/api/auth/login/rejection-disabled")
+        .then()
+        .statusCode(404);
   }
 }

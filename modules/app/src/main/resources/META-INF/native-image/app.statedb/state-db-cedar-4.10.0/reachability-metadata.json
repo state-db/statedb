@@ -45,7 +45,15 @@
         }
       ]
     },
-    { "type": "com.cedarpolicy.model.AuthorizationSuccessResponse$AuthorizationError" },
+    {
+      "type": "com.cedarpolicy.model.AuthorizationSuccessResponse$AuthorizationError",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": ["java.lang.String", "com.cedarpolicy.model.DetailedError"]
+        }
+      ]
+    },
     { "type": "com.cedarpolicy.model.AuthorizationSuccessResponse$Decision" },
     {
       "type": "com.cedarpolicy.model.AuthorizationSuccessResponse$Diagnostics",
@@ -56,9 +64,33 @@
         }
       ]
     },
-    { "type": "com.cedarpolicy.model.DetailedError" },
+    {
+      "type": "com.cedarpolicy.model.DetailedError",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional",
+            "java.util.Optional"
+          ]
+        }
+      ]
+    },
     { "type": "com.cedarpolicy.model.DetailedError$Severity" },
-    { "type": "com.cedarpolicy.model.DetailedError$SourceLabel" },
+    {
+      "type": "com.cedarpolicy.model.DetailedError$SourceLabel",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": ["java.util.Optional", "int", "int"]
+        }
+      ]
+    },
     { "type": "com.cedarpolicy.serializer.JsonEUID", "allDeclaredConstructors": true, "allPublicFields": true },
     {
       "type": "com.cedarpolicy.model.ValidationRequest",

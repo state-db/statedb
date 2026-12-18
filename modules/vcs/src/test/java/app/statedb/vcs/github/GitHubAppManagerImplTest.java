@@ -27,14 +27,19 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class GitHubAppManagerImplTest {
 
   private final ObjectMapper json = new ObjectMapper();
   private HttpServer server;
+  private HttpClient httpClient;
+  private String privateKeyPem;
   private FakeRegistrationStore registrations;
   private GitHubAppManagerImpl manager;
   private String httpBase;
@@ -46,16 +51,30 @@ class GitHubAppManagerImplTest {
   private int userRequests;
   private Map<String, String> tokenForm;
 
-  @BeforeEach
-  void start() throws Exception {
+  @BeforeAll
+  void startServer() throws Exception {
+    System.setProperty("sun.net.httpserver.nodelay", "true");
+    privateKeyPem = privateKey();
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/", this::handle);
     server.start();
     httpBase = "http://127.0.0.1:" + server.getAddress().getPort();
-    registrations = new FakeRegistrationStore(privateKey());
+    httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+  }
+
+  @BeforeEach
+  void reset() {
+    userHasAccess = true;
+    suspended = false;
+    writable = true;
+    otherApp = false;
+    exchanges = 0;
+    userRequests = 0;
+    tokenForm = null;
+    registrations = new FakeRegistrationStore(privateKeyPem);
     manager =
         new GitHubAppManagerImpl(
-            HttpClient.newHttpClient(),
+            httpClient,
             json,
             registrations,
             URI.create(httpBase),
@@ -63,9 +82,10 @@ class GitHubAppManagerImplTest {
             Clock.systemUTC());
   }
 
-  @AfterEach
-  void stop() {
+  @AfterAll
+  void stopServer() {
     server.stop(0);
+    httpClient.close();
   }
 
   @Test

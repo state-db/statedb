@@ -24,6 +24,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.jboss.logging.Logger;
 
 /**
@@ -56,7 +57,14 @@ public class PolicySetCache {
 
   @Inject PolicyStore policyStore;
 
-  @Inject GrantLinkFinder grantLinkFinder;
+  private Supplier<List<GrantLink>> grants;
+
+  @Inject
+  void configureGrants(GrantLinkFinder finder) {
+    grants = () -> QuarkusTransaction.requiringNew().call(finder::all);
+  }
+
+  private final Object reloadLock = new Object();
 
   private volatile PolicySet policySet;
 
@@ -82,12 +90,23 @@ public class PolicySetCache {
    * Rebuilds the policy set from the classpath sources and the current {@code policy_grants} rows.
    * On failure the previous good set is retained.
    */
-  public synchronized void reload() {
-    try {
-      policySet = build(new Schema(policyStore.schema()));
-    } catch (Exception e) {
-      LOG.error("Cedar policy reload failed; keeping previous policy set", e);
+  public void reload() {
+    synchronized (reloadLock) {
+      try {
+        policySet = build(new Schema(policyStore.schema()));
+      } catch (Exception e) {
+        LOG.error("Cedar policy reload failed; keeping previous policy set", e);
+      }
     }
+  }
+
+  public static PolicySetCache standalone(
+      PolicyStore policyStore, Supplier<List<GrantLink>> grants) {
+    PolicySetCache cache = new PolicySetCache();
+    cache.policyStore = policyStore;
+    cache.grants = grants;
+    cache.load();
+    return cache;
   }
 
   public PolicySet policySet() {
@@ -104,9 +123,8 @@ public class PolicySetCache {
     for (Map.Entry<String, String> t : policyStore.templates().entrySet()) {
       templates.add(new Policy(t.getValue(), t.getKey()));
     }
-    List<TemplateLink> links = QuarkusTransaction.requiringNew().call(this::loadLinks);
 
-    PolicySet assembled = new PolicySet(statics, templates, links);
+    PolicySet assembled = new PolicySet(statics, templates, toLinks(grants.get()));
     ValidationResponse response =
         new BasicAuthorizationEngine().validate(new ValidationRequest(schema, assembled));
     if (!response.validationPassed()) {
@@ -118,9 +136,9 @@ public class PolicySetCache {
 
   // One TemplateLink per policy_grants row: ?principal is always the user; ?resource is the stack
   // (org/project/stack) for a per-stack share, else the org for a managed (per-org) grant.
-  private List<TemplateLink> loadLinks() {
+  private static List<TemplateLink> toLinks(List<GrantLink> grants) {
     List<TemplateLink> links = new ArrayList<>();
-    for (GrantLink g : grantLinkFinder.all()) {
+    for (GrantLink g : grants) {
       EntityUID resource =
           g.stackName() != null
               ? STACK.of(ResourceName.stack(g.stackOrg(), g.stackProject(), g.stackName()))

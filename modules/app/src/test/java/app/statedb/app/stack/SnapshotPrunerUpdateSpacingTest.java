@@ -2,12 +2,11 @@ package app.statedb.app.stack;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import app.statedb.app.NoDefaultProviderProfile;
 import app.statedb.persistence.stack.CompactionJob;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -20,7 +19,7 @@ import org.junit.jupiter.api.Test;
  * the database before the pruner's delete runs.
  */
 @QuarkusTest
-@TestProfile(SnapshotPrunerUpdateSpacingTest.UpdateLadderProfile.class)
+@TestProfile(NoDefaultProviderProfile.class)
 class SnapshotPrunerUpdateSpacingTest extends AbstractSnapshotPruningTest {
 
   @Override
@@ -40,15 +39,5 @@ class SnapshotPrunerUpdateSpacingTest extends AbstractSnapshotPruningTest {
 
     // Anchor at 1, then a rung every 2 updates; recency 1 keeps only the live base.
     assertEquals(List.of(1L, 3L, 5L), snapshotBoundaries());
-  }
-
-  public static final class UpdateLadderProfile implements QuarkusTestProfile {
-    @Override
-    public Map<String, String> getConfigOverrides() {
-      return Map.of(
-          "statedb.compaction.prune.newest-snapshots", "1",
-          "statedb.compaction.prune.ladder-journal-spacing", "0",
-          "statedb.compaction.prune.ladder-update-spacing", "2");
-    }
   }
 }

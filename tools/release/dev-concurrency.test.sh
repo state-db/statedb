@@ -123,7 +123,7 @@ shell)
     exec /bin/sh "$@"
     ;;
   env)
-    # Extract guest_dir and task from: env -i ... setsid bash <guest_dir>/dev __guest-bootstrap <guest_dir> ... <task>
+    # Extract guest_dir and task from: env -i ... setsid -w bash <guest_dir>/dev __guest-bootstrap <guest_dir> ... <task>
     guest_dir=
     task=
     prev=

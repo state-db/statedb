@@ -5,8 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.agroal.api.AgroalDataSource;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.config.ConfigProvider;
 import org.flywaydb.core.Flyway;
@@ -17,6 +21,7 @@ import org.junit.jupiter.api.Test;
 class FlywayConfigurationTest {
 
   @Inject Flyway flyway;
+  @Inject AgroalDataSource dataSource;
   @Inject jakarta.persistence.EntityManager em;
 
   @Test
@@ -73,5 +78,34 @@ class FlywayConfigurationTest {
     assertTrue(config.getValue("quarkus.flyway.migrate-at-start", Boolean.class));
     assertFalse(config.getValue("quarkus.flyway.clean-at-start", Boolean.class));
     assertFalse(config.getValue("quarkus.flyway.repair-at-start", Boolean.class));
+  }
+
+  @Test
+  void embeddedFlywayRunsNontransactionalAndRepeatableMigrations() throws Exception {
+    String probeSchema = "flyway_nontransactional";
+    Flyway probe =
+        Flyway.configure()
+            .dataSource(dataSource)
+            .locations("classpath:db/nontransactional")
+            .defaultSchema(probeSchema)
+            .schemas(probeSchema)
+            .createSchemas(true)
+            .cleanDisabled(true)
+            .validateMigrationNaming(true)
+            .load();
+
+    probe.migrate();
+
+    assertEquals("002", probe.info().current().getVersion().getVersion());
+    try (Connection connection = dataSource.getConnection();
+        Statement statement = connection.createStatement();
+        ResultSet result =
+            statement.executeQuery(
+                "SELECT count(*) FROM pg_views"
+                    + " WHERE schemaname = 'flyway_nontransactional'"
+                    + " AND viewname = 'flyway_nontransactional_probe_view'")) {
+      result.next();
+      assertEquals(1, result.getInt(1));
+    }
   }
 }

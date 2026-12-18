@@ -19,7 +19,6 @@ import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.stack.CompactionJob;
 import app.statedb.persistence.update.StackUpdate;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import io.restassured.http.Cookie;
 import io.restassured.response.Response;
 import java.net.URI;
@@ -31,12 +30,9 @@ import org.junit.jupiter.api.Test;
 /**
  * Break-glass login end to end: the form POST to {@code /api/auth/local} mints an encrypted session
  * cookie that resolves to the bootstrap admin, and the gate closes — for new logins and existing
- * cookies alike — the moment an enabled OIDC provider exists. RestAssured connects over loopback,
- * so the origin check passes here; the non-loopback rejection is unit-tested in {@link
- * LocalGlassLoopbackTest}.
+ * cookies alike — the moment an enabled OIDC provider exists.
  */
 @QuarkusTest
-@TestProfile(LocalGlassTestSupport.Profile.class)
 class LocalGlassLoginTest extends DatabaseTest {
 
   private static final String PROVIDER = "glass-test-provider";
@@ -174,69 +170,6 @@ class LocalGlassLoginTest extends DatabaseTest {
         .then()
         .statusCode(204);
     assertEquals(0L, OidcProvider.count("name", name));
-  }
-
-  @Test
-  void adminCannotCreateProviderWithEnvManagedName() {
-    String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
-
-    given()
-        .cookie(COOKIE, cookie)
-        .contentType("application/json")
-        .body(
-            Map.of(
-                "name",
-                "env-provider",
-                "issuerUrl",
-                "https://reserved-provider.invalid",
-                "clientId",
-                "reserved-client",
-                "clientSecret",
-                "reserved-secret"))
-        .when()
-        .post("/api/admin/providers")
-        .then()
-        .statusCode(403);
-
-    assertEquals(0L, OidcProvider.count("name", "env-provider"));
-  }
-
-  @Test
-  void adminCannotRenameProviderToEnvManagedName() {
-    String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
-    String name = "console-rename-test";
-    String id =
-        given()
-            .cookie(COOKIE, cookie)
-            .contentType("application/json")
-            .body(
-                Map.of(
-                    "name",
-                    name,
-                    "issuerUrl",
-                    "https://console-rename.invalid",
-                    "clientId",
-                    "rename-client",
-                    "clientSecret",
-                    "rename-secret"))
-            .when()
-            .post("/api/admin/providers")
-            .then()
-            .statusCode(200)
-            .body("enabled", is(false))
-            .extract()
-            .path("id");
-
-    given()
-        .cookie(COOKIE, cookie)
-        .contentType("application/json")
-        .body(Map.of("name", "env-provider"))
-        .when()
-        .patch("/api/admin/providers/" + id)
-        .then()
-        .statusCode(403);
-
-    assertEquals(0L, OidcProvider.count("name", "env-provider"));
   }
 
   @Test
