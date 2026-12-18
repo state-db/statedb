@@ -10,7 +10,8 @@ rules.
 ## What the stack creates
 
 The default profile provisions two 1-vCPU, 2-GiB tasks on AWS Fargate
-behind an Amazon ECS Express Mode service with managed HTTPS. Behind them sits a
+behind an Application Load Balancer, with an optional ACM certificate and
+Route 53 record for your own domain. Behind them sits a
 private, encrypted PostgreSQL 17 RDS instance with 80 GiB of gp3 storage that
 grows automatically to 500 GiB, and seven days of backups.
 
@@ -27,7 +28,7 @@ production.
 Pulumi CLI or browser
         |
         v
-ECS Express Mode HTTPS endpoint
+Application Load Balancer (HTTPS with a domain)
         |
         v
 Two statedb tasks on Fargate
@@ -58,6 +59,9 @@ replace network resources or the database itself, so read the CloudFormation
 change set before applying any such update.
 :::
 
+Without the three domain parameters, the console is served over plain HTTP at
+the load balancer's DNS name. Use that only for short-lived tests.
+
 ## Parameters
 
 | Parameter | Default | Meaning |
@@ -66,6 +70,11 @@ change set before applying any such update.
 | `ApplicationSubnetType` | `Public` | Public or private application routing |
 | `OrganizationName` | `default` | Name of the first statedb organization |
 | `AppTaskSize` | `1vCPU-2GB` | Fargate CPU and memory for each application task |
+| `MinTaskCount` | `2` | Minimum running application tasks |
+| `MaxTaskCount` | `4` | Maximum tasks under CPU autoscaling |
+| `Route53RecordName` | empty | Console domain; also the GitHub reports base URL |
+| `Route53HostedZoneId` | empty | Zone that receives the alias record |
+| `CertificateValidationHostedZoneId` | empty | Public zone for ACM validation; enables HTTPS |
 | `DbInstanceClass` | `db.t4g.small` | RDS instance size |
 | `DbAllocatedStorage` | `80` | Initial gp3 storage in GiB |
 

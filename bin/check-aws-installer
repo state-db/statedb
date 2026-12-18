@@ -18,13 +18,20 @@ contains() {
 template=deploy/aws/cloudformation.yaml
 contains "$template" "$IMAGE_REPOSITORY"
 contains "$template" "ContainerPort: $APP_PORT"
-contains "$template" 'MinTaskCount: !Ref MinTaskCount'
-contains "$template" 'MaxTaskCount: !Ref MaxTaskCount'
+contains "$template" 'MinCapacity: !Ref MinTaskCount'
+contains "$template" 'MaxCapacity: !Ref MaxTaskCount'
+contains "$template" 'DesiredCount: !Ref MinTaskCount'
 contains "$template" "HealthCheckPath: $HEALTH_PATH"
-contains "$template" 'Type: AWS::ECS::ExpressGatewayService'
+contains "$template" 'Type: AWS::ECS::Service'
+contains "$template" 'Type: AWS::ElasticLoadBalancingV2::LoadBalancer'
 contains "$template" 'Type: AWS::ECS::TaskDefinition'
 contains "$template" 'CpuArchitecture: !Ref CpuArchitecture'
-contains "$template" 'TaskDefinitionArn: !Ref AppTaskDefinition'
+contains "$template" 'TaskDefinition: !Ref AppTaskDefinition'
+contains "$template" 'ContainerName: Main'
+contains "$template" 'StopTimeout: 45'
+contains "$template" 'Name: STATEDB_REPORTS_PUBLIC_BASE_URL'
+contains "$template" 'HasCertificate:'
+contains "$template" 'StatusCode: HTTP_301'
 contains "$template" 'Name: Main'
 contains "$template" 'EnableIAMDatabaseAuthentication: true'
 contains "$template" 'DbBackupRetentionDays:'
@@ -36,7 +43,8 @@ contains "$template" 'AdminSubjects:'
 contains "$template" 'Name: STATEDB_ADMIN_SUBJECTS'
 contains "$template" 'Value: !Ref AdminSubjects'
 contains "$template" 'ManageMasterUserPassword: true'
-contains "$template" 'Value: !Sub pulumi login https://${Service.Endpoint}/pulumi'
+contains "$template" '!Sub pulumi login https://${Route53RecordName}/pulumi'
+contains "$template" '!Sub pulumi login http://${LoadBalancer.DNSName}/pulumi'
 contains "$template" ':__VERSION__@sha256:__IMAGE_DIGEST__'
 contains "$template" 'public.ecr.aws/docker/library/postgres:18@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280'
 contains "$template" "pg_advisory_xact_lock(hashtext('statedb:database-bootstrap'))"
@@ -107,6 +115,17 @@ fi
 if block TaskExecutionRole "$template" | grep -F 'BreakGlassPassword' >/dev/null; then
   fail "$template lets the application task read the break-glass password rather than only its hash"
 fi
+if ! block Service "$template" | grep -A2 'DeploymentCircuitBreaker:' | grep -F 'Rollback: true' >/dev/null; then
+  fail "$template does not roll back a failed service deployment"
+fi
+for task_definition in AppTaskDefinition BootstrapTaskDefinition; do
+  if ! block "$task_definition" "$template" | grep -F 'ReadonlyRootFilesystem: true' >/dev/null; then
+    fail "$template gives $task_definition a writable root filesystem"
+  fi
+  if ! block "$task_definition" "$template" | grep -F 'ContainerPath: /tmp' >/dev/null; then
+    fail "$template gives $task_definition no writable /tmp under its read-only root"
+  fi
+done
 runtime_platform_count=$(grep -Fc 'CpuArchitecture: !Ref CpuArchitecture' "$template")
 [[ $runtime_platform_count == 2 ]] ||
   fail "$template must select CpuArchitecture for both application and bootstrap tasks"

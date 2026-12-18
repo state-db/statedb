@@ -192,7 +192,7 @@ parameter. The template maps it into the application container:
 ```
 
 Changing the parameter creates a new `AppTaskDefinition` revision. The ECS
-Express service then rolls its tasks, and each new state-db process reads the
+service then rolls its tasks, and each new state-db process reads the
 allow-list during startup. No database update grants site-administrator status.
 
 When you update the stack in the CloudFormation console instead, select the

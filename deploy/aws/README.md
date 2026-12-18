@@ -5,8 +5,9 @@ request path, database bootstrap, IAM boundaries, and cost posture.
 
 For Microsoft Entra authentication, follow the [Microsoft Entra OIDC guide](microsoft-entra-oidc.md).
 
-This template deploys two state-db replicas behind Amazon ECS Express Mode's managed HTTPS
-Application Load Balancer. It creates an encrypted, private, Single-AZ PostgreSQL 17 RDS instance
+This template deploys two state-db replicas as an ECS Fargate service behind an Application Load
+Balancer that the stack owns, with optional ACM certificate and Route 53 record for your own domain.
+It creates an encrypted, private, Single-AZ PostgreSQL 17 RDS instance
 with 80 GiB of gp3 storage by default and storage autoscaling up to 500 GiB. You can deploy into a
 small dedicated VPC or supply an existing VPC and four subnets. The application task definition is
 explicit so digest-pinned, single-architecture ARM64 and X86_64 candidates can both be tested;
@@ -33,10 +34,28 @@ console creates a deployment-owned GitHub App, stores its private key encrypted 
 guides organization owners through installation and repository binding.
 
 GitHub setup stays disabled until `STATEDB_REPORTS_PUBLIC_BASE_URL` is set, because GitHub's
-callbacks need the console's public URL. This template does not set it. To enable GitHub, add it to
-the `Main` container environment with the `ConsoleUrl` output or your own domain, then update the
-stack. Connections that already exist keep publishing reports without a console link while it is
-unset.
+callbacks need the console's public URL. The template sets it to `https://<Route53RecordName>/`
+when a domain is supplied and leaves it empty otherwise. Connections that already exist keep
+publishing reports without a console link while it is unset.
+
+## Domain and TLS
+
+ECS Express Mode, which earlier versions of this template used, provisions and owns its load
+balancer and returns an AWS-generated endpoint. Its API accepts no domain, certificate, or listener
+settings, so a custom name and an ACM certificate cannot be attached. The stack therefore owns the
+load balancer, listeners, and target group directly.
+
+| Parameters set | Result |
+| --- | --- |
+| none | HTTP on port 80 at the load balancer's DNS name (`ConsoleUrl`) |
+| `Route53RecordName` + `Route53HostedZoneId` | Alias record to the load balancer, still HTTP |
+| all three, including `CertificateValidationHostedZoneId` | DNS-validated ACM certificate, HTTPS on 443, HTTP redirects with 301 |
+
+The validation zone is separate because the record's zone may be private, and ACM validates only
+through public DNS. Set it to the same zone when that zone is public. Without a certificate,
+passwords and session cookies cross the network unencrypted, so use the HTTP-only modes only for
+short-lived tests or behind a network you trust. `LoadBalancerDnsName` is an output for operators
+who manage DNS outside the stack.
 
 ## First sign-in
 
@@ -76,13 +95,15 @@ For a guided command-line test deployment, run:
 deploy/aws/deploy.sh
 ```
 
-The script defaults to a pinned ARM64 candidate image. It confirms the AWS caller and region,
+The script defaults to the pinned 0.2.0 release image. It confirms the AWS caller and region,
 validates the template, displays a CloudFormation change set, and pauses before execution. It also
 verifies that a GHCR image is anonymously pullable because the stack does not inject third-party
 registry credentials.
 The script sets automated backup retention to one day for test stacks. Override it with
 `STATEDB_DB_BACKUP_RETENTION_DAYS`; the template defaults to seven days.
-Run `deploy/aws/deploy.sh --help` for image, network, database, and non-interactive overrides.
+Run `deploy/aws/deploy.sh --help` for image, sizing, domain, network, database, and
+non-interactive overrides. On updates, sizing and domain settings keep their previous values unless
+set.
 
 To delete the test stack after validation, use the same profile, region, and stack name:
 
@@ -95,11 +116,13 @@ and continues to incur snapshot-storage charges until you delete it separately.
 
 ## Topology and cost posture
 
-- Two Fargate tasks (1 vCPU, 2 GiB each by default, set by `AppTaskSize`) run at all times and may scale to four.
-- Express Mode owns HTTPS, the ALB, target groups, alarms, and autoscaling. The stack owns the
-  application task definition and log group so it can select the container CPU architecture.
-- Express Mode creates and manages the load balancer security group. The stack adds a separate task
-  security group so PostgreSQL can identify application and bootstrap tasks without a CIDR rule.
+- `MinTaskCount` Fargate tasks (two, 1 vCPU and 2 GiB each by default, set by `AppTaskSize`) run at
+  all times. Target tracking at 60% average CPU scales them up to `MaxTaskCount` (four by default).
+- Deployments keep 100% of tasks healthy, surge to 200%, and roll back automatically through the
+  ECS deployment circuit breaker. Tasks get 45 seconds after SIGTERM, which outlasts the app's 30s
+  drain. Both containers run with a read-only root filesystem and a 64 MiB tmpfs at `/tmp`.
+- The load balancer security group accepts 80 and 443 from anywhere; the task security group
+  accepts 8080 only from the load balancer, and PostgreSQL accepts 5432 only from the tasks.
 - RDS uses isolated subnets, is never public, and snapshots on stack deletion or replacement. The
   template retains seven days of automated backups; the guided test script requests one day.
 - At the default 80 GiB, RDS gp3 includes 3,000 IOPS and 125 MiB/s. The template deliberately does
@@ -136,10 +159,10 @@ The two pairs do not have to be four unique subnets. A private deployment can re
 subnet IDs for application and database placement if that matches the existing network policy;
 the stack's security groups still restrict PostgreSQL to state-db tasks.
 
-For public application subnets, each subnet needs a route to an attached internet gateway. Express
-Mode and the bootstrap task assign public IP addresses. For private application subnets, select
-`ApplicationSubnetType=Private`. The bootstrap task does not receive a public IP, and Express Mode
-creates an internal load balancer. The existing network must then provide outbound access through a
+For public application subnets, each subnet needs a route to an attached internet gateway. The
+application and bootstrap tasks receive public IP addresses and the load balancer is internet-facing.
+For private application subnets, select `ApplicationSubnetType=Private`. Tasks do not receive a
+public IP, and the load balancer is internal. The existing network must then provide outbound access through a
 NAT Gateway or the required VPC endpoints for the selected ECR registry, Amazon S3 image layers,
 CloudWatch Logs, and Secrets Manager. The template deliberately does not alter existing route
 tables, gateways, endpoints, network ACLs, or DNS settings.
@@ -150,14 +173,11 @@ change set first; the database has snapshot-on-replacement protection, but repla
 an endpoint change and downtime.
 
 CloudFormation checks that all five existing-network identifiers are present. AWS then validates
-that the subnets exist, belong to the selected VPC, and satisfy the RDS and Express Mode placement
+that the subnets exist, belong to the selected VPC, and satisfy the RDS and load balancer placement
 requirements. Check these facts before deployment so a mismatch fails before billable resources
-are useful. The first Express service in a VPC also fixes the Availability Zones supported by its
-managed load balancer; use application subnets in the same set of zones as any existing Express
-service in that VPC.
+are useful.
 
-See the AWS documentation for [Express Mode networking](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/express-service-work.html)
-and [CloudFormation conditions](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/conditions-section-structure.html).
+See the AWS documentation for [CloudFormation conditions](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/conditions-section-structure.html).
 
 ## Image portability
 

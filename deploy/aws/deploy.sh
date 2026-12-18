@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Guided CloudFormation deployment for a state-db test stack.
 #
-# The defaults deploy the ARM64 candidate built from commit d186ef2 into a new, minimal VPC.
+# The defaults deploy the ARM64 0.2.0 release into a new, minimal VPC.
 # Run with --help to see every override. This script creates a change set, displays it, and waits
 # for an explicit Enter press before AWS starts creating billable resources.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-readonly DEFAULT_IMAGE='ghcr.io/state-db/statedb-candidates@sha256:223f6c6ec13a7b034c8c24c21f7ef8ce6989cfbb771a8473ad5bd36e97bac79a'
+readonly DEFAULT_IMAGE='ghcr.io/state-db/statedb:0.2.0@sha256:efc2945b6217bb6005e44c30a59e269040a9db6eaf7f8b9eb27a3ab23ed7bf67'
 readonly DEFAULT_BOOTSTRAP_IMAGE='public.ecr.aws/docker/library/postgres:18@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280'
 readonly SOURCE_IMAGE='ghcr.io/state-db/statedb:__VERSION__@sha256:__IMAGE_DIGEST__'
 
@@ -27,6 +27,10 @@ Common environment overrides:
   STATEDB_CPU_ARCHITECTURE            ARM64 or X86_64 (default: ARM64)
   STATEDB_ORGANIZATION_NAME           initial Pulumi organization (default: default)
   STATEDB_ADMIN_SUBJECTS              comma-separated exact OIDC <issuer>:<subject> identities
+  STATEDB_APP_TASK_SIZE               0.25vCPU-512MB, 0.5vCPU-1GB, 1vCPU-2GB, 2vCPU-4GB, or 4vCPU-8GB
+                                      (default: 1vCPU-2GB)
+  STATEDB_MIN_TASK_COUNT              minimum application tasks (default: 2)
+  STATEDB_MAX_TASK_COUNT              maximum application tasks (default: 4)
   STATEDB_DB_INSTANCE_CLASS           RDS class (default: db.t4g.small)
   STATEDB_DB_ALLOCATED_STORAGE        initial gp3 GiB (default: 80)
   STATEDB_DB_BACKUP_RETENTION_DAYS    automated backup days (default: 1; 0 disables)
@@ -44,7 +48,15 @@ To use an existing network, set STATEDB_NETWORK_MODE=UseExisting plus:
   STATEDB_EXISTING_DB_SUBNET_B_ID
 
 Also set STATEDB_APPLICATION_SUBNET_TYPE=Public or Private. Private application subnets must
-already have NAT or the required VPC endpoints. The stack never changes an existing network.
+already have NAT or the required VPC endpoints, and get an internal load balancer. The stack never
+changes an existing network.
+
+Without a domain the console is served over plain HTTP at the load balancer's DNS name. For HTTPS
+on your own name, set:
+  STATEDB_DOMAIN_NAME                 console name, such as statedb.example.com
+  STATEDB_HOSTED_ZONE_ID              zone, public or private, that receives the alias record
+  STATEDB_CERT_VALIDATION_ZONE_ID     public zone for ACM DNS validation (may equal the above)
+On updates, task sizing and domain settings keep their previous values unless set.
 EOF
 }
 
@@ -85,6 +97,9 @@ admin_subjects=${STATEDB_ADMIN_SUBJECTS:-}
 db_instance_class=${STATEDB_DB_INSTANCE_CLASS:-db.t4g.small}
 db_storage=${STATEDB_DB_ALLOCATED_STORAGE:-80}
 db_backup_retention_days=${STATEDB_DB_BACKUP_RETENTION_DAYS:-1}
+app_task_size=${STATEDB_APP_TASK_SIZE:-}
+min_task_count=${STATEDB_MIN_TASK_COUNT:-}
+max_task_count=${STATEDB_MAX_TASK_COUNT:-}
 network_mode=${STATEDB_NETWORK_MODE:-CreateNew}
 application_subnet_type=${STATEDB_APPLICATION_SUBNET_TYPE:-Public}
 
@@ -98,6 +113,19 @@ case "$network_mode" in CreateNew|UseExisting) ;; *) fail "network mode must be 
 case "$application_subnet_type" in Public|Private) ;; *) fail "application subnet type must be Public or Private" ;; esac
 [[ $db_backup_retention_days =~ ^[0-9]+$ ]] && (( db_backup_retention_days <= 35 )) ||
   fail "STATEDB_DB_BACKUP_RETENTION_DAYS must be an integer from 0 through 35"
+case "$app_task_size" in ''|0.25vCPU-512MB|0.5vCPU-1GB|1vCPU-2GB|2vCPU-4GB|4vCPU-8GB) ;;
+  *) fail "STATEDB_APP_TASK_SIZE must be one of the sizes shown by --help" ;;
+esac
+[[ -z $min_task_count || $min_task_count =~ ^[1-9][0-9]*$ ]] ||
+  fail "STATEDB_MIN_TASK_COUNT must be a positive integer"
+[[ -z $max_task_count || $max_task_count =~ ^[1-9][0-9]*$ ]] ||
+  fail "STATEDB_MAX_TASK_COUNT must be a positive integer"
+(( ${max_task_count:-4} >= ${min_task_count:-2} )) ||
+  fail "STATEDB_MAX_TASK_COUNT must be at least STATEDB_MIN_TASK_COUNT"
+[[ -z ${STATEDB_CERT_VALIDATION_ZONE_ID:-} || -n ${STATEDB_HOSTED_ZONE_ID:-} ]] ||
+  fail "STATEDB_CERT_VALIDATION_ZONE_ID also requires STATEDB_HOSTED_ZONE_ID"
+[[ -z ${STATEDB_HOSTED_ZONE_ID:-}${STATEDB_CERT_VALIDATION_ZONE_ID:-} || -n ${STATEDB_DOMAIN_NAME:-} ]] ||
+  fail "a hosted zone requires STATEDB_DOMAIN_NAME"
 [[ $network_mode != CreateNew || $application_subnet_type == Public ]] ||
   fail "CreateNew supports Public application subnets; use an existing network for private tasks"
 
@@ -152,13 +180,15 @@ echo "  stack:        $stack_name"
 echo "  image:        $image_reference"
 echo "  bootstrap:    $bootstrap_image_reference"
 echo "  architecture: $cpu_architecture"
-echo "  replicas:     2 minimum, 4 maximum"
+echo "  task size:    ${app_task_size:-template default or previous value}"
+echo "  replicas:     ${min_task_count:-default/previous} minimum, ${max_task_count:-default/previous} maximum"
+echo "  domain:       ${STATEDB_DOMAIN_NAME:-none (HTTP at the load balancer name, or previous value)}"
 echo "  database:     PostgreSQL 17, $db_instance_class, ${db_storage} GiB gp3 baseline, Single-AZ"
 echo "  backups:      $db_backup_retention_days day(s)"
 echo "  network:      $network_mode ($application_subnet_type application subnets)"
 echo
-echo "This stack creates IAM roles, an RDS database, two always-running Fargate tasks, and an HTTPS"
-echo "load balancer. These resources incur charges until the teardown script finishes."
+echo "This stack creates IAM roles, an RDS database, always-running Fargate tasks, and an Application"
+echo "Load Balancer. These resources incur charges until the teardown script finishes."
 pause "Review the account, region, image architecture, and cost-bearing resources."
 
 if [[ $image_reference == ghcr.io/* ]]; then
@@ -169,14 +199,14 @@ if [[ $image_reference == ghcr.io/* ]]; then
   echo "Checking that ECS can pull the GHCR image without your laptop's Docker credentials..."
   token_response=$(curl -fsS \
     "https://ghcr.io/token?service=ghcr.io&scope=repository:${ghcr_repository}:pull") ||
-    fail "GHCR did not grant an anonymous pull token; make the candidate package public"
+    fail "GHCR did not grant an anonymous pull token; make the image package public"
   ghcr_token=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' <<<"$token_response")
-  [[ -n $ghcr_token ]] || fail "GHCR response contained no anonymous pull token; make the candidate package public"
+  [[ -n $ghcr_token ]] || fail "GHCR response contained no anonymous pull token; make the image package public"
   curl -fsSI \
     -H "Authorization: Bearer $ghcr_token" \
     -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
     "https://ghcr.io/v2/${ghcr_repository}/manifests/${ghcr_digest}" >/dev/null ||
-    fail "the candidate digest is not anonymously pullable; make ghcr.io/${ghcr_repository} public"
+    fail "the image digest is not anonymously pullable; make ghcr.io/${ghcr_repository} public"
   echo "Anonymous GHCR pull check passed."
 fi
 
@@ -186,7 +216,7 @@ template="$temp_dir/cloudformation.yaml"
 escaped_image=${image_reference//&/\\&}
 escaped_image=${escaped_image//|/\\|}
 sed "s|$SOURCE_IMAGE|$escaped_image|" deploy/aws/cloudformation.yaml >"$template"
-grep -F "$image_reference" "$template" >/dev/null || fail "failed to stamp the candidate image"
+grep -F "$image_reference" "$template" >/dev/null || fail "failed to stamp the image reference"
 ! grep -E '__VERSION__|__IMAGE_DIGEST__' "$template" >/dev/null || fail "release placeholder remains in rendered template"
 
 echo
@@ -233,6 +263,23 @@ elif [[ $change_type == UPDATE ]]; then
   # An ordinary image or infrastructure update must not silently remove every OIDC administrator.
   parameters+=("ParameterKey=AdminSubjects,UsePreviousValue=true")
 fi
+
+# Set a parameter when its variable is present; otherwise keep the stack's value on updates and
+# the template default on create, so an image bump never resizes or detaches the domain.
+optional_parameter() {
+  local key=$1 variable=$2
+  if [[ ${!variable+x} ]]; then
+    parameters+=("ParameterKey=$key,ParameterValue=${!variable}")
+  elif [[ $change_type == UPDATE ]]; then
+    parameters+=("ParameterKey=$key,UsePreviousValue=true")
+  fi
+}
+optional_parameter AppTaskSize STATEDB_APP_TASK_SIZE
+optional_parameter MinTaskCount STATEDB_MIN_TASK_COUNT
+optional_parameter MaxTaskCount STATEDB_MAX_TASK_COUNT
+optional_parameter Route53RecordName STATEDB_DOMAIN_NAME
+optional_parameter Route53HostedZoneId STATEDB_HOSTED_ZONE_ID
+optional_parameter CertificateValidationHostedZoneId STATEDB_CERT_VALIDATION_ZONE_ID
 change_set="guided-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 
 echo "Creating a $change_type change set. This does not execute it..."
@@ -264,7 +311,8 @@ aws_cli cloudformation describe-change-set \
   --output table
 echo
 echo "Execution uses normal CloudFormation rollback. Initial creation usually takes 15–25 minutes,"
-echo "mostly because RDS must become available before the database bootstrap task runs."
+echo "mostly because RDS must become available before the database bootstrap task runs. With a"
+echo "domain, ACM DNS validation can add several minutes."
 pause "Execute this change set and begin creating or updating the stack?"
 
 aws_cli cloudformation execute-change-set --change-set-name "$change_set_id"
