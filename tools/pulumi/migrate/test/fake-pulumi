@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# A stand-in for the Pulumi CLI that models two Pulumi-service backends on disk, so the migration
+# script can be tested without Pulumi Cloud or a running statedb. It keeps only the behavior the
+# script depends on:
+#
+# - Backends live under $FAKE_ROOT/backends/<url-tag>/; tokens/<token> holds "user org...".
+# - Pulumi.<stack>.yaml holds one config key per line; secure values are "enc:<url-tag>:<b64>",
+#   so a backend decrypts only what it encrypted (Cloud ciphertext is unreadable by statedb).
+# - The service secrets provider resolves its token from PULUMI_HOME/credentials.json by URL and
+#   ignores PULUMI_ACCESS_TOKEN, as pkg/secrets/service does.
+# - Importing a checkpoint with no secrets provider fails ("attempt to encrypt value"), and so
+#   does one that still carries ciphertext.
+#
+# Every call is appended to $FAKE_ROOT/calls.log as tab-separated home, backend, token, argv.
+set -euo pipefail
+
+: "${FAKE_ROOT:?}"
+backend=${PULUMI_BACKEND_URL:-}
+token=${PULUMI_ACCESS_TOKEN:-}
+home=${PULUMI_HOME:?fake-pulumi: PULUMI_HOME must be set explicitly}
+printf '%s\t%s\t%s\t%s\n' "$home" "$backend" "$token" "$*" >>"$FAKE_ROOT/calls.log"
+
+fail() {
+  echo "error: $*" >&2
+  exit 255
+}
+
+tag_of() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'; }
+
+cwd=$PWD
+args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+  --non-interactive) shift ;;
+  -C | --cwd) cwd=$2; shift 2 ;;
+  *) args+=("$1"); shift ;;
+  esac
+done
+set -- "${args[@]}"
+
+btag=$(tag_of "$backend")
+bdir=$FAKE_ROOT/backends/$btag
+
+auth() {
+  [ -n "$backend" ] || fail "no backend"
+  [ -f "$bdir/tokens/$token" ] || fail "[401] unauthorized"
+  read -r USER_NAME ORGS <"$bdir/tokens/$token"
+}
+
+can_org() {
+  case " $ORGS " in *" $1 "*) return 0 ;; esac
+  fail "[403] $USER_NAME cannot access $1"
+}
+
+# Parse org/project/stack and check access.
+ref() {
+  IFS=/ read -r ORG PROJECT STACK <<<"$1"
+  [ -n "$STACK" ] || fail "fake-pulumi needs fully qualified stack names, got $1"
+  can_org "$ORG"
+  SFILE=$bdir/stacks/$ORG/$PROJECT/$STACK.json
+}
+
+flag() {
+  local name=$1
+  shift
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "$name" ]; then
+      printf '%s' "$2"
+      return 0
+    fi
+    shift
+  done
+  return 1
+}
+
+has() {
+  local name=$1
+  shift
+  for a in "$@"; do [ "$a" = "$name" ] && return 0; done
+  return 1
+}
+
+stored_token() {
+  jq -re --arg u "$1" '.accessTokens[$u] // empty' "$home/credentials.json" 2>/dev/null
+}
+
+# Mirrors NewServiceSecretsManagerFromState: a token for the provider's URL must be on disk.
+service_manager() {
+  local file=$1 type url
+  type=$(jq -r '.deployment.secrets_providers.type // empty' "$file")
+  [ -n "$type" ] || fail "attempt to encrypt value: no secrets manager"
+  [ "$type" = service ] || return 0
+  url=$(jq -r '.deployment.secrets_providers.state.url' "$file")
+  stored_token "$url" >/dev/null || fail "could not find access token for $url, have you logged in?"
+}
+
+yaml_get_all() {
+  local yaml=$cwd/Pulumi.$1.yaml line key val plain
+  printf '{'
+  local first=1
+  [ -f "$yaml" ] || { printf '}\n'; return 0; }
+  while IFS= read -r line; do
+    case "$line" in "  "*:*) ;; *) continue ;; esac
+    line=${line#  }
+    key=${line%%: *}
+    val=${line#*: }
+    [ "$first" = 1 ] || printf ','
+    first=0
+    case "$val" in
+    "{secure: enc:"*)
+      val=${val#\{secure: enc:}
+      val=${val%\}}
+      [ "${val%%:*}" = "$btag" ] || fail "failed to decrypt config $key: wrong key"
+      plain=$(printf '%s' "${val#*:}" | base64 -d; printf x)
+      plain=${plain%x}
+      jq -cn --arg k "$key" --arg v "$plain" '{($k): {value: $v, secret: true}}' | sed 's/^{//; s/}$//'
+      ;;
+    *)
+      jq -cn --arg k "$key" --arg v "$val" '{($k): {value: $v, secret: false}}' | sed 's/^{//; s/}$//'
+      ;;
+    esac
+  done <"$yaml"
+  printf '}\n'
+}
+
+case "${1:-} ${2:-}" in
+"login "*)
+  auth
+  mkdir -p "$home"
+  creds=$home/credentials.json
+  [ -f "$creds" ] || echo '{}' >"$creds"
+  # shellcheck disable=SC2086
+  jq --arg u "$2" --arg t "$token" --arg n "$USER_NAME" --argjson o "$(printf '%s\n' $ORGS | jq -R . | jq -sc .)" \
+    '.current = $u | .accessTokens[$u] = $t | .accounts[$u] = {accessToken: $t, username: $n, organizations: $o}' \
+    "$creds" >"$creds.tmp" && mv "$creds.tmp" "$creds"
+  echo "Logged in to $2 as $USER_NAME"
+  ;;
+"whoami "*)
+  auth
+  echo "$USER_NAME"
+  ;;
+"org get-default")
+  auth
+  if [ -f "$bdir/default-org" ]; then cat "$bdir/default-org"; else echo "No Default Org Specified"; fi
+  ;;
+"stack ls")
+  auth
+  org=$(flag --organization "$@")
+  project=$(flag --project "$@")
+  can_org "$org"
+  for f in "$bdir/stacks/$org/$project"/*.json; do
+    [ -e "$f" ] && printf '%s/%s/%s\n' "$org" "$project" "$(basename "$f" .json)"
+  done | jq -R '{name: .}' | jq -s .
+  ;;
+"stack export")
+  auth
+  ref "$(flag --stack "$@")"
+  [ -f "$SFILE" ] || fail "stack $ORG/$PROJECT/$STACK not found"
+  file=$(flag --file "$@")
+  if has --show-secrets "$@"; then
+    service_manager "$SFILE"
+  fi
+  if [ "${FAKE_CORRUPT_EXPORT:-}" = "$backend $ORG/$PROJECT/$STACK" ]; then
+    jq '.deployment.resources[1].outputs.result.plaintext = "\"tampered\""' "$SFILE" >"$file"
+  else
+    cp "$SFILE" "$file"
+  fi
+  ;;
+"stack init")
+  auth
+  ref "$3"
+  [ ! -f "$SFILE" ] || fail "stack '$3' already exists"
+  mkdir -p "$(dirname "$SFILE")"
+  jq -n --arg u "$backend" --arg o "$ORG" --arg p "$PROJECT" --arg s "$STACK" \
+    '{version: 3, deployment: {manifest: {time: "2026-01-01T00:00:00Z"}, secrets_providers: {type: "service", state: {url: $u, owner: $o, project: $p, stack: $s}}}}' >"$SFILE"
+  ;;
+"stack select")
+  auth
+  ref "$3"
+  [ -f "$SFILE" ] || fail "no stack named '$3' found"
+  ;;
+"stack import")
+  auth
+  ref "$(flag --stack "$@")"
+  [ -f "$SFILE" ] || fail "stack not found"
+  file=$(flag --file "$@")
+  service_manager "$file"
+  [ "$(jq '[.. | objects | select(has("ciphertext"))] | length' "$file")" = 0 ] ||
+    fail "failed to decrypt: ciphertext from another service"
+  # The CLI re-binds a service provider to the target stack's own secret manager.
+  jq --arg u "$backend" --arg o "$ORG" --arg p "$PROJECT" --arg s "$STACK" \
+    '.deployment.secrets_providers = {type: "service", state: {url: $u, owner: $o, project: $p, stack: $s}} | .deployment.manifest.time = "2026-01-02T00:00:00Z"' \
+    "$file" >"$SFILE"
+  echo "Import complete."
+  ;;
+"config set")
+  auth
+  ref "$(flag --stack "$@")"
+  has --secret "$@" || fail "fake-pulumi only models config set --secret"
+  key=${*: -1}
+  value=$(cat; printf x)
+  value=${value%x}
+  value=${value%$'\n'}
+  yaml=$cwd/Pulumi.$STACK.yaml
+  [ -f "$yaml" ] || printf 'config:\n' >"$yaml"
+  grep -v "^  $key: " "$yaml" >"$yaml.tmp" || true
+  printf '  %s: {secure: enc:%s:%s}\n' "$key" "$btag" "$(printf '%s' "$value" | base64 | tr -d '\n')" >>"$yaml.tmp"
+  mv "$yaml.tmp" "$yaml"
+  ;;
+"config --stack" | "config --show-secrets" | "config --json")
+  auth
+  ref "$(flag --stack "$@")"
+  yaml_get_all "$STACK"
+  ;;
+*)
+  fail "fake-pulumi does not model: $*"
+  ;;
+esac

@@ -1,0 +1,1079 @@
+#!/usr/bin/env bash
+# pulumi-cloud-to-statedb: copy stacks from Pulumi Cloud into a statedb backend.
+#
+# For each stack the script exports the checkpoint from Pulumi Cloud with
+# secrets decrypted, points its secrets provider at statedb's secret service,
+# imports it into statedb, re-encrypts the stack's config secrets through
+# statedb, and verifies the result by round trip. Pulumi Cloud is only read.
+#
+# Usage:
+#   pulumi-cloud-to-statedb [options]
+#
+# With no options, the current directory is migrated if it holds Pulumi.yaml;
+# otherwise directories below it are scanned. Log in to both backends once
+# beforehand and no flags are needed:
+#
+#   pulumi login                                         # Pulumi Cloud
+#   PULUMI_HOME=~/.pulumi-statedb pulumi login https://statedb.example.com/pulumi
+#
+# Projects:
+#   --project-dir DIR        project to migrate (repeatable; needs Pulumi.yaml)
+#   --projects-root DIR      scan DIR for Pulumi.yaml (repeatable)
+#   --max-depth N            scan depth (default 3)
+#   --stack NAME             migrate only this bare stack name in every project
+#
+# Backends and identity:
+#   --backend URL            statedb URL; must end in /pulumi
+#   --source-backend URL     source service URL (default https://api.pulumi.com)
+#   --source-org ORG         source organization (auto-detected)
+#   --target-org ORG         statedb organization (auto-detected)
+#   --pulumi-home DIR        statedb-side PULUMI_HOME (default ~/.pulumi-statedb)
+#
+# Run control:
+#   --ledger FILE            progress journal (default <pulumi-home>/import-ledger.tsv)
+#   --redo                   ignore the ledger and migrate every stack again
+#   --fail-fast              stop at the first failure
+#   --dry-run                export and validate only; write nothing to statedb
+#   --no-verify              skip the round-trip check
+#   --keep                   leave plaintext exports on disk (debugging only)
+#   -y, --yes                do not prompt for confirmation
+#   --allow-null-secrets     accept secrets whose exported value is null (normally a sign
+#                            that they failed to decrypt)
+#
+# Optional backup (a passphrase-encrypted copy readable by stock Pulumi):
+#   --s3-backup              back up to the default bucket
+#                            <target-org>-statedb-state-backup-<account>-<region>
+#   --s3-backup-bucket NAME  back up to this bucket (created if missing)
+#   --s3-backup-prefix P     key prefix (default pulumi-state-backup)
+#   --s3-backup-kms-key-id K KMS key for the bucket's default encryption
+#   --backup-url URL         back up to any Pulumi DIY backend URL instead
+#                            (s3://, gs://, azblob://, file://); no provisioning
+#   --secret-name NAME       Secrets Manager secret holding the passphrase
+#                            (default statedb/backup-passphrase)
+#   --secret-kms-key-id K    KMS key used when creating that secret
+#   --backup-passphrase-cmd C  shell command that prints the passphrase
+#   --no-s3-backup           disable backup even if configured by environment
+#
+# Environment:
+#   STATEDB_BACKEND_URL, STATEDB_TOKEN, PULUMI_CLOUD_URL, PULUMI_CLOUD_TOKEN,
+#   PULUMI_CLOUD_ORG, STATEDB_BACKUP_BUCKET, STATEDB_BACKUP_PREFIX,
+#   STATEDB_BACKUP_URL, STATEDB_BACKUP_SECRET_NAME, PULUMI_BACKUP_PASSPHRASE,
+#   STATEDB_BACKUP_KMS_TAG, STATEDB_SECRET_KMS_TAG
+#
+# Requires bash 3.2+, pulumi, and jq; the S3 backup also needs aws and openssl.
+# Documentation: https://statedb.app/docs/migrate-from-pulumi-cloud/
+
+# jq programs are single-quoted on purpose; their $variables are jq's, not the shell's.
+# shellcheck disable=SC2016
+set -uo pipefail
+
+# --- environment quarantine -----------------------------------------------------------------
+#
+# Capture, then clear, the variables that select a Pulumi backend or identity so that nothing
+# from the caller's shell reaches a child CLI call by accident. Every call goes through cloud(),
+# sdb(), or bkp(), which set them explicitly. PULUMI_CONFIG_PASSPHRASE stays: a source stack on a
+# passphrase provider needs it to decrypt during export.
+QUARANTINED_VARS="PULUMI_HOME PULUMI_BACKEND_URL PULUMI_ACCESS_TOKEN PULUMI_CONSOLE_DOMAIN"
+for _v in $QUARANTINED_VARS; do
+  if [ -n "${!_v+x}" ]; then
+    eval "AMBIENT_SET_$_v=1; AMBIENT_$_v=\${$_v}"
+  else
+    eval "AMBIENT_SET_$_v=0; AMBIENT_$_v="
+  fi
+  unset "$_v"
+done
+unset _v
+
+readonly CLOUD_URL_DEFAULT=https://api.pulumi.com
+ORIGINAL_UMASK=$(umask)
+
+# --- options --------------------------------------------------------------------------------
+
+PROJECT_DIRS=()
+PROJECT_ROOTS=()
+MAX_DEPTH=3
+STACK_FILTER=
+OPT_BACKEND=
+OPT_SOURCE_BACKEND=
+OPT_SOURCE_ORG=
+OPT_TARGET_ORG=
+OPT_PULUMI_HOME=
+LEDGER=
+REDO=0
+FAIL_FAST=0
+DRY_RUN=0
+VERIFY=1
+KEEP=0
+EXPLICIT_KEEP=0
+ASSUME_YES=0
+ALLOW_NULL_SECRETS=0
+BACKUP_MODE=
+OPT_BACKUP_BUCKET=
+OPT_BACKUP_PREFIX=
+OPT_BACKUP_KMS=
+OPT_BACKUP_URL=
+OPT_SECRET_NAME=
+OPT_SECRET_KMS=
+OPT_PASSPHRASE_CMD=
+NO_BACKUP=0
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+}
+
+need_arg() {
+  [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+  --project-dir) need_arg "$@"; PROJECT_DIRS+=("$2"); shift 2 ;;
+  --projects-root) need_arg "$@"; PROJECT_ROOTS+=("$2"); shift 2 ;;
+  --max-depth) need_arg "$@"; MAX_DEPTH=$2; shift 2 ;;
+  --stack) need_arg "$@"; STACK_FILTER=$2; shift 2 ;;
+  --backend) need_arg "$@"; OPT_BACKEND=$2; shift 2 ;;
+  --source-backend) need_arg "$@"; OPT_SOURCE_BACKEND=$2; shift 2 ;;
+  --source-org) need_arg "$@"; OPT_SOURCE_ORG=$2; shift 2 ;;
+  --target-org) need_arg "$@"; OPT_TARGET_ORG=$2; shift 2 ;;
+  --pulumi-home) need_arg "$@"; OPT_PULUMI_HOME=$2; shift 2 ;;
+  --ledger) need_arg "$@"; LEDGER=$2; shift 2 ;;
+  --redo) REDO=1; shift ;;
+  --fail-fast) FAIL_FAST=1; shift ;;
+  --dry-run) DRY_RUN=1; shift ;;
+  --no-verify) VERIFY=0; shift ;;
+  --keep) KEEP=1; EXPLICIT_KEEP=1; shift ;;
+  -y | --yes) ASSUME_YES=1; shift ;;
+  --allow-null-secrets) ALLOW_NULL_SECRETS=1; shift ;;
+  --s3-backup) BACKUP_MODE=${BACKUP_MODE:-s3}; shift ;;
+  --s3-backup-bucket) need_arg "$@"; OPT_BACKUP_BUCKET=$2; shift 2 ;;
+  --s3-backup-prefix) need_arg "$@"; OPT_BACKUP_PREFIX=$2; shift 2 ;;
+  --s3-backup-kms-key-id) need_arg "$@"; OPT_BACKUP_KMS=$2; shift 2 ;;
+  --backup-url) need_arg "$@"; OPT_BACKUP_URL=$2; shift 2 ;;
+  --secret-name) need_arg "$@"; OPT_SECRET_NAME=$2; shift 2 ;;
+  --secret-kms-key-id) need_arg "$@"; OPT_SECRET_KMS=$2; shift 2 ;;
+  --backup-passphrase-cmd) need_arg "$@"; OPT_PASSPHRASE_CMD=$2; shift 2 ;;
+  --no-s3-backup) NO_BACKUP=1; shift ;;
+  -h | --help) usage; exit 0 ;;
+  *) die "unknown option: $1 (see --help)" ;;
+  esac
+done
+
+case "$MAX_DEPTH" in '' | *[!0-9]*) die "--max-depth must be a number" ;; esac
+case "$STACK_FILTER" in */*) die "--stack takes a bare stack name, not $STACK_FILTER" ;; esac
+# A dry run keeps each project's exports until exit, so they can be inspected with --keep.
+[ "$DRY_RUN" = 1 ] && KEEP=1
+
+for tool in pulumi jq; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool is required on PATH"
+done
+
+# --- scratch space and cleanup -------------------------------------------------------------
+
+umask 077
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/statedb-import.XXXXXX") || die "cannot create a scratch directory"
+
+if [ "$(uname -s)" = Darwin ]; then
+  warn "APFS does not guarantee that overwriting a file erases it; plaintext exports in $WORK"
+  warn "may survive deletion. Point TMPDIR at an encrypted disk image for stronger guarantees."
+fi
+
+secure_rm() {
+  local f
+  for f in "$@"; do
+    [ -e "$f" ] || continue
+    if command -v shred >/dev/null 2>&1; then
+      shred -u "$f" 2>/dev/null || rm -f "$f"
+    elif rm -P "$f" 2>/dev/null; then
+      :
+    else
+      rm -f "$f"
+    fi
+  done
+}
+
+shred_tree() {
+  local dir=$1 f
+  [ -d "$dir" ] || return 0
+  while IFS= read -r f; do
+    secure_rm "$f"
+  done < <(find "$dir" -type f \( -name '*.json' -o -name '*.yaml' -o -name '*.txt' \) 2>/dev/null)
+  rm -rf "$dir"
+}
+
+# shellcheck disable=SC2329 # invoked by the EXIT trap
+cleanup() {
+  local status=$?
+  if [ -n "${WORK:-}" ] && [ -d "$WORK" ]; then
+    if [ "$EXPLICIT_KEEP" = 1 ]; then
+      printf '\n!!! --keep: decrypted exports remain in %s\n' "$WORK" >&2
+      printf '!!! They contain plaintext secrets. Delete them as soon as you are done.\n' >&2
+    else
+      shred_tree "$WORK"
+    fi
+  fi
+  # Only matters when the script is sourced: give the caller its environment back.
+  local v
+  for v in $QUARANTINED_VARS; do
+    if [ "$(eval "printf %s \"\$AMBIENT_SET_$v\"")" = 1 ]; then
+      eval "export $v=\$AMBIENT_$v"
+    fi
+  done
+  umask "$ORIGINAL_UMASK"
+  return "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# --- credentials helpers -------------------------------------------------------------------
+
+# creds_get FILE JQ_EXPR [jq args...]: print a non-null value from a credentials.json.
+creds_get() {
+  local file=$1 expr=$2
+  shift 2
+  [ -r "$file" ] || return 1
+  jq -re "$@" "$expr" "$file" 2>/dev/null
+}
+
+strip_slash() {
+  local u=$1
+  while [ "${u%/}" != "$u" ]; do u=${u%/}; done
+  printf '%s' "$u"
+}
+
+ends_in_pulumi() {
+  case "$1" in */pulumi) return 0 ;; *) return 1 ;; esac
+}
+
+canonical_dir() {
+  (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"
+}
+
+# --- homes ---------------------------------------------------------------------------------
+
+STATEDB_HOME=${OPT_PULUMI_HOME:-$HOME/.pulumi-statedb}
+mkdir -p "$STATEDB_HOME" || die "cannot create $STATEDB_HOME"
+chmod 700 "$STATEDB_HOME"
+STATEDB_HOME=$(canonical_dir "$STATEDB_HOME")
+
+DEFAULT_HOME=${AMBIENT_PULUMI_HOME:-$HOME/.pulumi}
+if [ "$(canonical_dir "$DEFAULT_HOME")" = "$STATEDB_HOME" ]; then
+  DEFAULT_HOME=$HOME/.pulumi
+fi
+[ "$(canonical_dir "$DEFAULT_HOME")" != "$STATEDB_HOME" ] ||
+  die "the statedb PULUMI_HOME must differ from your normal one; pass --pulumi-home"
+STATEDB_CREDS=$STATEDB_HOME/credentials.json
+DEFAULT_CREDS=$DEFAULT_HOME/credentials.json
+
+# --- source backend and token --------------------------------------------------------------
+
+if [ -n "$OPT_SOURCE_BACKEND" ]; then
+  SOURCE_URL=$OPT_SOURCE_BACKEND ORIGIN_SOURCE_URL=--source-backend
+elif [ -n "${PULUMI_CLOUD_URL:-}" ]; then
+  SOURCE_URL=$PULUMI_CLOUD_URL ORIGIN_SOURCE_URL=\$PULUMI_CLOUD_URL
+else
+  SOURCE_URL=$CLOUD_URL_DEFAULT ORIGIN_SOURCE_URL=default
+fi
+SOURCE_URL=$(strip_slash "$SOURCE_URL")
+
+if [ -n "${PULUMI_CLOUD_TOKEN:-}" ]; then
+  CLOUD_TOKEN=$PULUMI_CLOUD_TOKEN ORIGIN_CLOUD_TOKEN=\$PULUMI_CLOUD_TOKEN
+elif CLOUD_TOKEN=$(creds_get "$DEFAULT_CREDS" '.accessTokens[$u]' --arg u "$SOURCE_URL"); then
+  ORIGIN_CLOUD_TOKEN=$DEFAULT_CREDS
+elif [ -n "$AMBIENT_PULUMI_ACCESS_TOKEN" ]; then
+  CLOUD_TOKEN=$AMBIENT_PULUMI_ACCESS_TOKEN ORIGIN_CLOUD_TOKEN="ambient \$PULUMI_ACCESS_TOKEN"
+else
+  die "no Pulumi Cloud token: run 'pulumi login' or set PULUMI_CLOUD_TOKEN"
+fi
+
+# --- statedb backend and token -------------------------------------------------------------
+
+resolve_backend() {
+  local c candidates=
+  if [ -n "$OPT_BACKEND" ]; then
+    STATEDB_URL=$OPT_BACKEND ORIGIN_STATEDB_URL=--backend
+    return
+  fi
+  if [ -n "${STATEDB_BACKEND_URL:-}" ]; then
+    STATEDB_URL=$STATEDB_BACKEND_URL ORIGIN_STATEDB_URL=\$STATEDB_BACKEND_URL
+    return
+  fi
+  if [ -n "$AMBIENT_PULUMI_BACKEND_URL" ] && ends_in_pulumi "$(strip_slash "$AMBIENT_PULUMI_BACKEND_URL")"; then
+    STATEDB_URL=$AMBIENT_PULUMI_BACKEND_URL ORIGIN_STATEDB_URL="ambient \$PULUMI_BACKEND_URL"
+    return
+  fi
+  if c=$(creds_get "$STATEDB_CREDS" '.current'); then
+    STATEDB_URL=$c ORIGIN_STATEDB_URL="$STATEDB_CREDS .current"
+    return
+  fi
+  if c=$(creds_get "$DEFAULT_CREDS" '.current') && ends_in_pulumi "$(strip_slash "$c")" &&
+    [ "$(strip_slash "$c")" != "$SOURCE_URL" ]; then
+    STATEDB_URL=$c ORIGIN_STATEDB_URL="$DEFAULT_CREDS .current"
+    return
+  fi
+  candidates=$(
+    for f in "$STATEDB_CREDS" "$DEFAULT_CREDS"; do
+      creds_get "$f" '.accessTokens // {} | keys[]' || true
+    done | while IFS= read -r c; do
+      c=$(strip_slash "$c")
+      ends_in_pulumi "$c" && [ "$c" != "$SOURCE_URL" ] && printf '%s\n' "$c"
+    done | sort -u
+  )
+  case "$(printf '%s' "$candidates" | grep -c .)" in
+  1)
+    STATEDB_URL=$candidates ORIGIN_STATEDB_URL="only saved statedb login"
+    ;;
+  0)
+    die "no statedb backend: pass --backend https://<host>/pulumi or log in with
+  PULUMI_HOME=$STATEDB_HOME pulumi login https://<host>/pulumi"
+    ;;
+  *)
+    die "several statedb logins found; choose one with --backend:
+$(printf '%s\n' "$candidates" | sed 's/^/  /')"
+    ;;
+  esac
+}
+resolve_backend
+STATEDB_URL=$(strip_slash "$STATEDB_URL")
+# The CLI reserves /api/ on the console host; without the /pulumi prefix `pulumi login` probes
+# the console's /api/user and gets a 401 that reads like a bad token.
+ends_in_pulumi "$STATEDB_URL" || die "statedb backend URL must end in /pulumi: $STATEDB_URL"
+
+if [ -n "${STATEDB_TOKEN:-}" ]; then
+  STATEDB_TOKEN_VALUE=$STATEDB_TOKEN ORIGIN_STATEDB_TOKEN=\$STATEDB_TOKEN
+elif STATEDB_TOKEN_VALUE=$(creds_get "$STATEDB_CREDS" '.accessTokens[$u]' --arg u "$STATEDB_URL"); then
+  ORIGIN_STATEDB_TOKEN=$STATEDB_CREDS
+elif STATEDB_TOKEN_VALUE=$(creds_get "$DEFAULT_CREDS" '.accessTokens[$u]' --arg u "$STATEDB_URL"); then
+  ORIGIN_STATEDB_TOKEN=$DEFAULT_CREDS
+else
+  die "no statedb token for $STATEDB_URL: set STATEDB_TOKEN or run
+  PULUMI_HOME=$STATEDB_HOME pulumi login $STATEDB_URL"
+fi
+
+# The service secrets provider looks up its token in PULUMI_HOME/credentials.json by URL and
+# ignores PULUMI_ACCESS_TOKEN (pkg/secrets/service.NewServiceSecretsManagerFromState). Exports
+# with --show-secrets and imports of a service-provider checkpoint therefore need a stored login
+# on each side. Reuse the caller's home for the source when it already holds this token;
+# otherwise log in inside a private home under $WORK so the caller's setup is never modified.
+CLOUD_HOME=$DEFAULT_HOME
+if [ "$(creds_get "$DEFAULT_CREDS" '.accessTokens[$u]' --arg u "$SOURCE_URL" || true)" != "$CLOUD_TOKEN" ]; then
+  CLOUD_HOME=$WORK/source-home
+  mkdir -p "$CLOUD_HOME"
+fi
+
+# --- CLI wrappers --------------------------------------------------------------------------
+
+cloud() {
+  PULUMI_HOME=$CLOUD_HOME PULUMI_BACKEND_URL=$SOURCE_URL PULUMI_ACCESS_TOKEN=$CLOUD_TOKEN \
+    PULUMI_SKIP_UPDATE_CHECK=true pulumi --non-interactive "$@"
+}
+
+sdb() {
+  PULUMI_HOME=$STATEDB_HOME PULUMI_BACKEND_URL=$STATEDB_URL PULUMI_ACCESS_TOKEN=$STATEDB_TOKEN_VALUE \
+    PULUMI_SKIP_UPDATE_CHECK=true pulumi --non-interactive "$@"
+}
+
+first_line() {
+  head -n 1 | tr -d '[:space:]'
+}
+
+if [ "$CLOUD_HOME" != "$DEFAULT_HOME" ]; then
+  cloud login "$SOURCE_URL" >/dev/null 2>&1 ||
+    die "Pulumi Cloud rejected the token from $ORIGIN_CLOUD_TOKEN; run 'pulumi login' again"
+fi
+if [ "$(creds_get "$STATEDB_CREDS" '.accessTokens[$u]' --arg u "$STATEDB_URL" || true)" != "$STATEDB_TOKEN_VALUE" ]; then
+  sdb login "$STATEDB_URL" >/dev/null 2>&1 ||
+    die "statedb rejected the token from $ORIGIN_STATEDB_TOKEN; run
+  PULUMI_HOME=$STATEDB_HOME pulumi login $STATEDB_URL"
+fi
+
+# --- login validation ----------------------------------------------------------------------
+
+CLOUD_USER=$(cloud whoami 2>/dev/null | first_line)
+[ -n "$CLOUD_USER" ] ||
+  die "$SOURCE_URL rejected the token from $ORIGIN_CLOUD_TOKEN; run 'pulumi login' again"
+STATEDB_USER=$(sdb whoami 2>/dev/null | first_line)
+[ -n "$STATEDB_USER" ] ||
+  die "$STATEDB_URL rejected the token from $ORIGIN_STATEDB_TOKEN; run
+  PULUMI_HOME=$STATEDB_HOME pulumi login $STATEDB_URL"
+
+# --- organizations -------------------------------------------------------------------------
+
+default_org() {
+  local org
+  org=$("$@" org get-default 2>/dev/null | first_line) || return 1
+  case "$org" in '' | NoDefaultOrgSpecified) return 1 ;; esac
+  printf '%s' "$org"
+}
+
+if [ -n "$OPT_SOURCE_ORG" ]; then
+  SOURCE_ORG=$OPT_SOURCE_ORG ORIGIN_SOURCE_ORG=--source-org
+elif [ -n "${PULUMI_CLOUD_ORG:-}" ]; then
+  SOURCE_ORG=$PULUMI_CLOUD_ORG ORIGIN_SOURCE_ORG=\$PULUMI_CLOUD_ORG
+elif SOURCE_ORG=$(default_org cloud); then
+  ORIGIN_SOURCE_ORG="org get-default"
+elif SOURCE_ORG=$(creds_get "$CLOUD_HOME/credentials.json" '.accounts[$u].username' --arg u "$SOURCE_URL"); then
+  ORIGIN_SOURCE_ORG="personal account"
+else
+  SOURCE_ORG=$CLOUD_USER ORIGIN_SOURCE_ORG="whoami"
+fi
+
+if [ -n "$OPT_TARGET_ORG" ]; then
+  TARGET_ORG=$OPT_TARGET_ORG ORIGIN_TARGET_ORG=--target-org
+elif TARGET_ORG=$(default_org sdb); then
+  ORIGIN_TARGET_ORG="org get-default"
+elif TARGET_ORG=$(creds_get "$STATEDB_CREDS" '.accounts[$u].organizations[0]' --arg u "$STATEDB_URL"); then
+  ORIGIN_TARGET_ORG="first organization"
+elif TARGET_ORG=$(creds_get "$STATEDB_CREDS" '.accounts[$u].username' --arg u "$STATEDB_URL"); then
+  ORIGIN_TARGET_ORG="personal account"
+else
+  die "cannot determine the statedb organization; pass --target-org"
+fi
+
+# --- projects ------------------------------------------------------------------------------
+
+project_file() {
+  if [ -f "$1/Pulumi.yaml" ]; then
+    printf '%s' "$1/Pulumi.yaml"
+  elif [ -f "$1/Pulumi.yml" ]; then
+    printf '%s' "$1/Pulumi.yml"
+  else
+    return 1
+  fi
+}
+
+scan_root() {
+  find "$1" -maxdepth "$MAX_DEPTH" \( -name node_modules -o -name .git \) -prune -o \
+    -type f \( -name Pulumi.yaml -o -name Pulumi.yml \) -print 2>/dev/null |
+    while IFS= read -r f; do canonical_dir "$(dirname "$f")"; echo; done
+}
+
+PROJECT_LIST=$WORK/projects.txt
+: >"$PROJECT_LIST"
+if [ "${#PROJECT_DIRS[@]}" -gt 0 ] || [ "${#PROJECT_ROOTS[@]}" -gt 0 ]; then
+  ORIGIN_PROJECTS=
+  for d in ${PROJECT_DIRS[@]+"${PROJECT_DIRS[@]}"}; do
+    project_file "$d" >/dev/null || die "--project-dir $d has no Pulumi.yaml"
+    canonical_dir "$d" >>"$PROJECT_LIST"
+    echo >>"$PROJECT_LIST"
+    ORIGIN_PROJECTS="--project-dir"
+  done
+  for r in ${PROJECT_ROOTS[@]+"${PROJECT_ROOTS[@]}"}; do
+    [ -d "$r" ] || die "--projects-root $r is not a directory"
+    scan_root "$r" >>"$PROJECT_LIST"
+    ORIGIN_PROJECTS="${ORIGIN_PROJECTS:+$ORIGIN_PROJECTS, }--projects-root, depth $MAX_DEPTH"
+  done
+elif project_file . >/dev/null; then
+  canonical_dir . >>"$PROJECT_LIST"
+  echo >>"$PROJECT_LIST"
+  ORIGIN_PROJECTS="current directory"
+else
+  scan_root . >>"$PROJECT_LIST"
+  ORIGIN_PROJECTS="scanned . to depth $MAX_DEPTH"
+fi
+sort -u -o "$PROJECT_LIST" "$PROJECT_LIST"
+sed -i.tmp '/^$/d' "$PROJECT_LIST" && rm -f "$PROJECT_LIST.tmp"
+PROJECT_COUNT=$(grep -c . "$PROJECT_LIST" || true)
+[ "$PROJECT_COUNT" -gt 0 ] || die "no Pulumi projects found ($ORIGIN_PROJECTS)"
+
+# Cloud knows a project by the name in Pulumi.yaml, not by its folder.
+project_name() {
+  local file
+  file=$(project_file "$1") || return 1
+  sed -n 's/^name:[[:space:]]*//p' "$file" | head -n 1 | tr -d "\"'\r" | sed 's/[[:space:]]*$//'
+}
+
+# --- ledger --------------------------------------------------------------------------------
+
+LEDGER=${LEDGER:-$STATEDB_HOME/import-ledger.tsv}
+mkdir -p "$(dirname "$LEDGER")"
+{ touch "$LEDGER" && chmod 600 "$LEDGER"; } || die "cannot write the ledger $LEDGER"
+
+ledger() {
+  printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >>"$LEDGER"
+}
+
+ledger_done() {
+  grep -qE "$(printf '\t')$(printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g')$(printf '\t')done\$" "$LEDGER"
+}
+
+# --- backup configuration ------------------------------------------------------------------
+
+BACKUP_URL=
+BACKUP_PASSPHRASE=
+ORIGIN_BACKUP=disabled
+ORIGIN_PASSPHRASE=
+if [ "$NO_BACKUP" = 0 ]; then
+  if [ -n "$OPT_BACKUP_URL" ] || [ -n "${STATEDB_BACKUP_URL:-}" ]; then
+    BACKUP_MODE=url
+  elif [ -n "$OPT_BACKUP_BUCKET" ] || [ -n "${STATEDB_BACKUP_BUCKET:-}" ]; then
+    BACKUP_MODE=s3
+  fi
+else
+  BACKUP_MODE=
+fi
+
+aws_region() {
+  local r=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
+  [ -n "$r" ] || r=$(aws configure get region 2>/dev/null || true)
+  [ -n "$r" ] || return 1
+  printf '%s' "$r"
+}
+
+kms_key_by_tag() {
+  [ -n "$1" ] || return 1
+  aws resourcegroupstaggingapi get-resources --tag-filters "Key=$1" \
+    --resource-type-filters kms:key --query 'ResourceTagMappingList[0].ResourceARN' \
+    --output text 2>/dev/null | grep -v '^None$' | grep .
+}
+
+ensure_backup_bucket() {
+  local bucket=$1 region=$2 kms=$3 err enc
+  if err=$(aws s3api head-bucket --bucket "$bucket" 2>&1); then
+    return 0
+  fi
+  case "$err" in
+  *403* | *Forbidden* | *AccessDenied*)
+    die "backup bucket $bucket exists but is not accessible to these AWS credentials" ;;
+  esac
+  say "creating backup bucket s3://$bucket in $region"
+  if [ "$region" = us-east-1 ]; then
+    aws s3api create-bucket --bucket "$bucket" >/dev/null
+  else
+    aws s3api create-bucket --bucket "$bucket" \
+      --create-bucket-configuration "LocationConstraint=$region" >/dev/null
+  fi || die "cannot create bucket $bucket"
+  aws s3api put-bucket-versioning --bucket "$bucket" \
+    --versioning-configuration Status=Enabled || die "cannot enable versioning on $bucket"
+  aws s3api put-public-access-block --bucket "$bucket" --public-access-block-configuration \
+    BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true ||
+    die "cannot block public access on $bucket"
+  if [ -n "$kms" ]; then
+    enc=$(jq -cn --arg k "$kms" '{Rules: [{ApplyServerSideEncryptionByDefault: {SSEAlgorithm: "aws:kms", KMSMasterKeyID: $k}, BucketKeyEnabled: true}]}')
+  else
+    enc='{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"aws:kms"},"BucketKeyEnabled":true}]}'
+  fi
+  aws s3api put-bucket-encryption --bucket "$bucket" \
+    --server-side-encryption-configuration "$enc" || die "cannot set encryption on $bucket"
+  aws s3api put-bucket-lifecycle-configuration --bucket "$bucket" --lifecycle-configuration '{
+    "Rules": [{
+      "ID": "versioning-cleanup", "Status": "Enabled", "Filter": {},
+      "NoncurrentVersionExpiration": {"NoncurrentDays": 30},
+      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7},
+      "Expiration": {"ExpiredObjectDeleteMarker": true}
+    }]}' || die "cannot set the lifecycle rule on $bucket"
+  aws s3api put-bucket-policy --bucket "$bucket" --policy "$(jq -cn --arg b "$bucket" '{
+    Version: "2012-10-17",
+    Statement: [{
+      Sid: "DenyInsecureTransport", Effect: "Deny", Principal: "*", Action: "s3:*",
+      Resource: ["arn:aws:s3:::\($b)", "arn:aws:s3:::\($b)/*"],
+      Condition: {Bool: {"aws:SecureTransport": "false"}}
+    }]}')" || die "cannot set the bucket policy on $bucket"
+}
+
+resolve_passphrase() {
+  local name out err kms
+  if [ -n "$OPT_PASSPHRASE_CMD" ]; then
+    BACKUP_PASSPHRASE=$(eval "$OPT_PASSPHRASE_CMD") ||
+      die "--backup-passphrase-cmd failed"
+    [ -n "$BACKUP_PASSPHRASE" ] || die "--backup-passphrase-cmd printed nothing"
+    ORIGIN_PASSPHRASE=--backup-passphrase-cmd
+    return
+  fi
+  if [ -n "${PULUMI_BACKUP_PASSPHRASE:-}" ]; then
+    BACKUP_PASSPHRASE=$PULUMI_BACKUP_PASSPHRASE ORIGIN_PASSPHRASE=\$PULUMI_BACKUP_PASSPHRASE
+    return
+  fi
+  command -v aws >/dev/null 2>&1 ||
+    die "the backup passphrase needs --backup-passphrase-cmd, PULUMI_BACKUP_PASSPHRASE, or the aws CLI"
+  name=${OPT_SECRET_NAME:-${STATEDB_BACKUP_SECRET_NAME:-statedb/backup-passphrase}}
+  BACKUP_SECRET_NAME=$name
+  if out=$(aws secretsmanager get-secret-value --secret-id "$name" \
+    --query SecretString --output text 2>"$WORK/sm.err"); then
+    [ -n "$out" ] && [ "$out" != None ] || die "Secrets Manager secret $name is empty"
+    BACKUP_PASSPHRASE=$out ORIGIN_PASSPHRASE="Secrets Manager $name"
+    return
+  fi
+  err=$(cat "$WORK/sm.err")
+  case "$err" in
+  *ResourceNotFound*) ;;
+  *) die "cannot read Secrets Manager secret $name: $err" ;;
+  esac
+  command -v openssl >/dev/null 2>&1 || die "openssl is required to generate a backup passphrase"
+  out=$(openssl rand -base64 48 | tr -d '\n')
+  kms=$OPT_SECRET_KMS
+  [ -n "$kms" ] || kms=$(kms_key_by_tag "${STATEDB_SECRET_KMS_TAG:-}" || true)
+  if [ -n "$kms" ]; then
+    aws secretsmanager create-secret --name "$name" --kms-key-id "$kms" \
+      --description "statedb migration backup passphrase" --secret-string "$out" >/dev/null
+  else
+    aws secretsmanager create-secret --name "$name" \
+      --description "statedb migration backup passphrase" --secret-string "$out" >/dev/null
+  fi || die "cannot create Secrets Manager secret $name"
+  BACKUP_PASSPHRASE=$out ORIGIN_PASSPHRASE="Secrets Manager $name (created)"
+}
+
+configure_backup() {
+  local bucket prefix region account kms
+  case "$BACKUP_MODE" in
+  url)
+    BACKUP_URL=$(strip_slash "${OPT_BACKUP_URL:-$STATEDB_BACKUP_URL}")
+    ORIGIN_BACKUP=--backup-url
+    [ -n "$OPT_BACKUP_URL" ] || ORIGIN_BACKUP=\$STATEDB_BACKUP_URL
+    ;;
+  s3)
+    command -v aws >/dev/null 2>&1 || die "the S3 backup needs the aws CLI"
+    region=$(aws_region) || die "the S3 backup needs a region: set AWS_REGION"
+    bucket=${OPT_BACKUP_BUCKET:-${STATEDB_BACKUP_BUCKET:-}}
+    if [ -n "$bucket" ]; then
+      ORIGIN_BACKUP=${OPT_BACKUP_BUCKET:+--s3-backup-bucket}
+      ORIGIN_BACKUP=${ORIGIN_BACKUP:-\$STATEDB_BACKUP_BUCKET}
+    else
+      account=$(aws sts get-caller-identity --query Account --output text 2>/dev/null) ||
+        die "cannot read the AWS account id; check your AWS credentials"
+      bucket=$(printf '%s' "$TARGET_ORG-statedb-state-backup-$account-$region" |
+        tr '[:upper:]_' '[:lower:]-')
+      ORIGIN_BACKUP="derived from org, account, and region"
+    fi
+    [ "${#bucket}" -le 63 ] || die "bucket name $bucket is longer than 63 characters; pass --s3-backup-bucket"
+    prefix=${OPT_BACKUP_PREFIX:-${STATEDB_BACKUP_PREFIX:-pulumi-state-backup}}
+    prefix=$(strip_slash "$prefix")
+    kms=$OPT_BACKUP_KMS
+    [ -n "$kms" ] || kms=$(kms_key_by_tag "${STATEDB_BACKUP_KMS_TAG:-}" || true)
+    [ "$DRY_RUN" = 1 ] || ensure_backup_bucket "$bucket" "$region" "$kms"
+    BACKUP_URL="s3://$bucket${prefix:+/$prefix}"
+    ;;
+  *) return 0 ;;
+  esac
+  if [ "$DRY_RUN" = 1 ]; then
+    ORIGIN_PASSPHRASE="(not resolved in a dry run)"
+    return 0
+  fi
+  resolve_passphrase
+}
+configure_backup
+
+# --- preflight -----------------------------------------------------------------------------
+
+say "Pulumi Cloud to statedb migration"
+say ""
+say "  source   $SOURCE_URL ($ORIGIN_SOURCE_URL)"
+say "           user $CLOUD_USER, token from $ORIGIN_CLOUD_TOKEN"
+say "           org  $SOURCE_ORG ($ORIGIN_SOURCE_ORG)"
+say "  target   $STATEDB_URL ($ORIGIN_STATEDB_URL)"
+say "           user $STATEDB_USER, token from $ORIGIN_STATEDB_TOKEN"
+say "           org  $TARGET_ORG ($ORIGIN_TARGET_ORG)"
+say "  home     $STATEDB_HOME"
+say "  ledger   $LEDGER"
+say "  projects $PROJECT_COUNT ($ORIGIN_PROJECTS)"
+say "  stacks   ${STACK_FILTER:-all}"
+say "  verify   $([ "$VERIFY" = 1 ] && echo "round trip" || echo "skipped (--no-verify)")"
+if [ -n "$BACKUP_URL" ]; then
+  say "  backup   $BACKUP_URL ($ORIGIN_BACKUP), passphrase from $ORIGIN_PASSPHRASE"
+else
+  say "  backup   none"
+fi
+[ "$DRY_RUN" = 1 ] && say "  mode     dry run: export and validate only"
+say ""
+while IFS= read -r dir; do
+  say "  - $(project_name "$dir") ($dir)"
+done <"$PROJECT_LIST"
+say ""
+
+if [ "$DRY_RUN" = 0 ] && [ "$ASSUME_YES" = 0 ]; then
+  say "Importing rewrites each stack's Pulumi.<stack>.yaml so its config secrets are encrypted"
+  say "by statedb. A timestamped .bak copy is kept next to each file."
+  if [ -t 0 ]; then
+    printf 'Continue? [y/N] '
+    read -r answer
+    case "$answer" in y | Y | yes | YES) ;; *) die "aborted" ;; esac
+  else
+    die "not a terminal: pass --yes to proceed, or run --dry-run first"
+  fi
+fi
+
+# --- results -------------------------------------------------------------------------------
+
+OK=0
+SKIPPED=0
+FAILURES=()
+BACKUP_OK=0
+BACKUP_FAILURES=()
+VERIFY_NOTES=()
+
+fail_stack() {
+  local tgt=$1 status=$2 msg=$3
+  FAILURES+=("$tgt: $msg")
+  ledger "$tgt" "$status"
+  printf '  FAILED %s: %s\n' "$tgt" "$msg" >&2
+  [ "$FAIL_FAST" = 0 ] || die "stopping at the first failure (--fail-fast)"
+}
+
+# --- YAML side effects ---------------------------------------------------------------------
+
+# Some `stack init` paths write a lone encryptionsalt line into Pulumi.<stack>.yaml. A file that
+# holds nothing else is noise; remove it, and its .bak, so the repository does not collect them.
+clean_stray_salt() {
+  local dir=$1 stack=$2 f b
+  f=$dir/Pulumi.$stack.yaml
+  [ -f "$f" ] || return 0
+  if [ "$(grep -c . "$f")" = 1 ] && grep -q '^encryptionsalt:' "$f"; then
+    rm -f "$f"
+    for b in "$f".bak.*; do
+      [ -e "$b" ] && rm -f "$b"
+    done
+  fi
+  return 0
+}
+
+# --- config secrets ------------------------------------------------------------------------
+
+# Read the stack's config from Pulumi Cloud with secrets shown. After an earlier run has
+# re-encrypted Pulumi.<stack>.yaml for statedb, Cloud can no longer read it; the oldest timestamped
+# .bak is the file as Cloud left it, so read that copy from a scratch project instead.
+read_cloud_config() {
+  local dir=$1 src=$2 stack=$3 out=$4 pdir=$5 bak scratch pfile
+  if cloud -C "$dir" config --stack "$src" --show-secrets --json >"$out" 2>"$pdir/config.err"; then
+    return 0
+  fi
+  pfile=$(project_file "$dir") || return 1
+  for bak in "$dir/Pulumi.$stack.yaml.bak."*; do
+    [ -f "$bak" ] || continue
+    scratch=$pdir/config-$stack
+    rm -rf "$scratch"
+    mkdir -p "$scratch"
+    cp "$pfile" "$scratch/$(basename "$pfile")"
+    cp "$bak" "$scratch/Pulumi.$stack.yaml"
+    if cloud -C "$scratch" config --stack "$src" --show-secrets --json >"$out" 2>/dev/null; then
+      say "  note   read $src config from $(basename "$bak")"
+      shred_tree "$scratch"
+      return 0
+    fi
+    shred_tree "$scratch"
+  done
+  return 1
+}
+
+# Config secrets live in Pulumi.<stack>.yaml, so the import does not carry them. Re-set each one
+# through statedb, which replaces the Cloud ciphertext in the file.
+port_config_secrets() {
+  local dir=$1 tgt=$2 stack=$3 cfg=$4 yaml key failed=0
+  yaml=$dir/Pulumi.$stack.yaml
+  if [ -f "$yaml" ]; then
+    cp -p "$yaml" "$yaml.bak.$(date -u +%Y%m%dT%H%M%SZ)" || return 1
+  fi
+  if [ "$(jq '[to_entries[] | select(.value.secret == true and .value.objectValue != null)] | length' "$cfg")" != 0 ]; then
+    warn "$tgt has structured secret config that must be set by hand with --path:"
+    jq -r 'to_entries[] | select(.value.secret == true and .value.objectValue != null) | "    " + .key' "$cfg" >&2
+  fi
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    # The value goes through stdin, not argv, so it never shows up in a process listing. The
+    # CLI strips exactly one trailing newline from piped input, so add one to keep the value
+    # byte-for-byte. `--` stops a key from being parsed as a flag.
+    if ! jq -j --arg k "$key" '.[$k].value + "\n"' "$cfg" |
+      sdb -C "$dir" config set --stack "$tgt" --secret -- "$key" >/dev/null; then
+      warn "$tgt: could not set secret config $key"
+      failed=1
+    fi
+  done < <(jq -r 'to_entries[] | select(.value.secret == true and .value.objectValue == null) | .key' "$cfg")
+  return "$failed"
+}
+
+# --- verification --------------------------------------------------------------------------
+
+# same_json EXPR A B: whether EXPR gives equal values for files A and B. jq's own equality ignores
+# object key order. A jq error counts as a mismatch, so a broken comparison can never pass.
+same_json() {
+  local r
+  r=$(jq -n --slurpfile a "$2" --slurpfile b "$3" "(\$a[0] | $1) == (\$b[0] | $1)" 2>/dev/null) || return 1
+  [ "$r" = true ]
+}
+
+sorted_json() {
+  jq -S "$1" "$2" 2>/dev/null || jq "$1" "$2"
+}
+
+# Round trip against statedb only: re-export with secrets shown and compare to the Cloud baseline.
+verify_stack() {
+  local dir=$1 tgt=$2 raw=$3 cfg=$4 pdir=$5 stack out diff
+  stack=$(basename "$raw" .raw.json)
+  out=$pdir/$stack.verify.json
+  if ! sdb -C "$dir" stack export --stack "$tgt" --show-secrets --file "$out" >/dev/null 2>"$pdir/verify.err"; then
+    VERIFY_ERR="re-export failed: $(head -n 3 "$pdir/verify.err")"
+    return 1
+  fi
+  if ! same_json '[.deployment.resources[]?.urn]' "$raw" "$out"; then
+    VERIFY_ERR="resource URNs differ"
+    return 1
+  fi
+  if ! same_json '[.. | objects | select(has("plaintext")) | .plaintext] | sort' "$raw" "$out"; then
+    VERIFY_ERR="decrypted secrets differ"
+    return 1
+  fi
+  if sdb -C "$dir" config --stack "$tgt" --show-secrets --json >"$pdir/verify-config.json" 2>"$pdir/verify.err"; then
+    if ! same_json 'with_entries(.value = {value: .value.value, secret: (.value.secret // false)})' \
+      "$cfg" "$pdir/verify-config.json"; then
+      VERIFY_ERR="config values differ"
+      return 1
+    fi
+  else
+    # Structured secrets left for a manual --path pass are the usual cause; once they are set,
+    # a re-run verifies the stack and records it as done.
+    VERIFY_ERR="statedb cannot read Pulumi.$stack.yaml: $(head -n 1 "$pdir/verify.err")"
+    return 1
+  fi
+  # Soft check: the full state, minus the provider block that was changed on purpose and the
+  # manifest, which every import rewrites with its own time and CLI version.
+  local strip='del(.deployment.secrets_providers, .deployment.manifest)'
+  if ! same_json "$strip" "$raw" "$out"; then
+    local note
+    note=$STATEDB_HOME/diff-$(printf '%s' "$tgt" | tr '/' '_').txt
+    diff=$(diff <(sorted_json "$strip" "$raw") <(sorted_json "$strip" "$out") 2>&1)
+    printf '%s\n' "$diff" | sed -E 's/"plaintext": ".*"/"plaintext": "[redacted]"/' >"$note"
+    chmod 600 "$note"
+    VERIFY_NOTES+=("$tgt: state metadata differs, see $note")
+  fi
+  return 0
+}
+
+# --- backup --------------------------------------------------------------------------------
+
+bkp() {
+  (
+    unset PULUMI_CONFIG_PASSPHRASE_FILE
+    PULUMI_HOME=$WORK/backup-home PULUMI_BACKEND_URL=$BACKUP_URL PULUMI_CONFIG_PASSPHRASE=$BACKUP_PASSPHRASE \
+      PULUMI_SKIP_UPDATE_CHECK=true pulumi --non-interactive "$@"
+  )
+}
+
+# The passphrase provider's salt carries a verification token that only `stack init` produces, so
+# let Pulumi create the stack, read its secrets_providers block back, and import the statedb
+# export under it. Pulumi then re-encrypts every plaintext secret with the backup passphrase.
+# The commands run in a scratch project so `stack init` never writes into the repository's YAML.
+backup_stack_passphrase() {
+  local dir=$1 project=$2 stack=$3 tgt=$4 pdir=$5 bdir provider rc=1 err
+  local plain=$pdir/$stack.backup-src.json empty=$pdir/$stack.backup-empty.json
+  local final=$pdir/$stack.backup.json
+  bdir=$pdir/backup-project
+  mkdir -p "$bdir" "$WORK/backup-home"
+  printf 'name: %s\nruntime: yaml\n' "$project" >"$bdir/Pulumi.yaml"
+  err=$pdir/backup.err
+  : >"$err"
+  (
+    sdb -C "$dir" stack export --stack "$tgt" --show-secrets --file "$plain" >/dev/null 2>>"$err" || exit 1
+    if ! bkp -C "$bdir" stack init "$stack" >/dev/null 2>>"$err"; then
+      bkp -C "$bdir" stack select "$stack" >/dev/null 2>>"$err" || exit 1
+    fi
+    bkp -C "$bdir" stack export --stack "$stack" --file "$empty" >/dev/null 2>>"$err" || exit 1
+    provider=$(jq -c '.deployment.secrets_providers // empty' "$empty")
+    [ -n "$provider" ] || { echo "the new backup stack has no secrets provider" >>"$err"; exit 1; }
+    jq --argjson p "$provider" '.deployment.secrets_providers = $p' "$plain" >"$final" || exit 1
+    bkp -C "$bdir" stack import --stack "$stack" --file "$final" >/dev/null 2>>"$err" || exit 1
+  ) && rc=0
+  secure_rm "$plain" "$empty" "$final"
+  shred_tree "$bdir"
+  return "$rc"
+}
+
+# --- per-project pipeline ------------------------------------------------------------------
+
+migrate_project() {
+  local dir=$1 idx=$2 proj pdir stacks stack src tgt raw cfg rewritten n
+  local phase1_failed=0 pending=()
+  proj=$(project_name "$dir")
+  [ -n "$proj" ] || {
+    warn "$dir: Pulumi.yaml has no name; skipping"
+    FAILURES+=("$dir: Pulumi.yaml has no name")
+    return
+  }
+  pdir=$WORK/$idx-$proj
+  mkdir -p "$pdir"
+  say ""
+  say "== $proj ($dir)"
+
+  if [ -n "$STACK_FILTER" ]; then
+    stacks=$STACK_FILTER
+  elif ! stacks=$(cloud -C "$dir" stack ls --all --organization "$SOURCE_ORG" --project "$proj" --json \
+    2>"$pdir/ls.err" | jq -r '.[].name | split("/") | last'); then
+    FAILURES+=("$SOURCE_ORG/$proj: cannot list stacks: $(head -n 1 "$pdir/ls.err")")
+    warn "$proj: cannot list stacks"
+    [ "$FAIL_FAST" = 0 ] || die "stopping at the first failure (--fail-fast)"
+    return
+  fi
+  if [ -z "$stacks" ]; then
+    say "  no stacks in $SOURCE_ORG/$proj; skipping"
+    rm -rf "$pdir"
+    return
+  fi
+
+  # Phase 1: export and rewrite every stack; statedb is not touched yet.
+  for stack in $stacks; do
+    src=$SOURCE_ORG/$proj/$stack
+    tgt=$TARGET_ORG/$proj/$stack
+    if [ "$REDO" = 0 ] && ledger_done "$tgt"; then
+      say "  skip   $tgt (done in ledger)"
+      SKIPPED=$((SKIPPED + 1))
+      continue
+    fi
+    raw=$pdir/$stack.raw.json
+    cfg=$pdir/$stack.config.json
+    rewritten=$pdir/$stack.statedb.json
+    say "  export $src"
+    if ! cloud -C "$dir" stack export --stack "$src" --show-secrets --file "$raw" >/dev/null 2>"$pdir/export.err"; then
+      fail_stack "$tgt" failed-export "export failed: $(head -n 1 "$pdir/export.err")"
+      phase1_failed=1
+      continue
+    fi
+    if ! read_cloud_config "$dir" "$src" "$stack" "$cfg" "$pdir"; then
+      fail_stack "$tgt" failed-config-read "config read failed: $(head -n 1 "$pdir/config.err")"
+      phase1_failed=1
+      continue
+    fi
+    # --show-secrets turns every secret into {"<sig>": ..., "plaintext": "<json>"}. Anything still
+    # carrying ciphertext is encrypted under a key statedb can never read; importing it would only
+    # fail later, on the next `pulumi up`.
+    n=$(jq '[.. | objects | select(has("ciphertext"))] | length' "$raw")
+    if [ "$n" != 0 ]; then
+      fail_stack "$tgt" failed-ciphertext "$n value(s) still encrypted after --show-secrets"
+      phase1_failed=1
+      continue
+    fi
+    # `stack export --show-secrets` exits 0 even when a secret fails to decrypt (a wrong
+    # PULUMI_CONFIG_PASSPHRASE, for one) and emits the JSON null in its place. Importing that
+    # would replace the secret with null and still pass verification, so refuse it.
+    n=$(jq '[.. | objects | select(has("plaintext")) | select(.plaintext == "null")] | length' "$raw")
+    if [ "$n" != 0 ] && [ "$ALLOW_NULL_SECRETS" = 0 ]; then
+      fail_stack "$tgt" failed-decrypt "$n secret(s) exported as null; they did not decrypt (pass --allow-null-secrets if null is the real value)"
+      phase1_failed=1
+      continue
+    fi
+    # On import the CLI re-encrypts plaintext secrets with the manager named in the checkpoint
+    # (with none it installs a panicking crypter). Name statedb's secret service for the target.
+    jq --arg owner "$TARGET_ORG" --arg project "$proj" --arg stack "$stack" --arg url "$STATEDB_URL" \
+      '.deployment.secrets_providers = {type: "service", state: {owner: $owner, project: $project, stack: $stack, url: $url}}' \
+      "$raw" >"$rewritten" || {
+      fail_stack "$tgt" failed-export "cannot rewrite the secrets provider"
+      phase1_failed=1
+      continue
+    }
+    pending+=("$stack")
+  done
+
+  if [ "$phase1_failed" = 1 ] && [ "${#pending[@]}" -gt 0 ]; then
+    warn "$proj: some exports failed; importing the ${#pending[@]} that passed"
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    [ "${#pending[@]}" -gt 0 ] && say "  dry run: ${#pending[@]} stack(s) exported and validated"
+    return
+  fi
+
+  # Phase 2: import into statedb.
+  for stack in ${pending[@]+"${pending[@]}"}; do
+    tgt=$TARGET_ORG/$proj/$stack
+    raw=$pdir/$stack.raw.json
+    cfg=$pdir/$stack.config.json
+    rewritten=$pdir/$stack.statedb.json
+    say "  import $tgt"
+    if ! sdb -C "$dir" stack init "$tgt" >/dev/null 2>"$pdir/init.err"; then
+      if ! sdb -C "$dir" stack select "$tgt" >/dev/null 2>>"$pdir/init.err"; then
+        fail_stack "$tgt" failed-import "cannot create the stack: $(head -n 1 "$pdir/init.err")"
+        continue
+      fi
+    fi
+    if ! sdb -C "$dir" stack import --stack "$tgt" --file "$rewritten" >/dev/null 2>"$pdir/import.err"; then
+      fail_stack "$tgt" failed-import "import failed: $(head -n 2 "$pdir/import.err" | tr '\n' ' ')"
+      continue
+    fi
+    if ! port_config_secrets "$dir" "$tgt" "$stack" "$cfg"; then
+      fail_stack "$tgt" failed-config-write "imported, but config secrets failed"
+      continue
+    fi
+    if [ "$VERIFY" = 1 ]; then
+      VERIFY_ERR=
+      if ! verify_stack "$dir" "$tgt" "$raw" "$cfg" "$pdir"; then
+        fail_stack "$tgt" failed-verify "verification failed: $VERIFY_ERR"
+        continue
+      fi
+    fi
+    ledger "$tgt" "done"
+    OK=$((OK + 1))
+    say "  ok     $tgt"
+    clean_stray_salt "$dir" "$stack"
+    if [ -n "$BACKUP_URL" ]; then
+      if backup_stack_passphrase "$dir" "$proj" "$stack" "$tgt" "$pdir"; then
+        BACKUP_OK=$((BACKUP_OK + 1))
+      else
+        BACKUP_FAILURES+=("$tgt: $(grep -m 1 . "$pdir/backup.err" 2>/dev/null || echo "backup failed")")
+        warn "$tgt: backup failed"
+      fi
+      clean_stray_salt "$dir" "$stack"
+    fi
+  done
+
+  if [ "$KEEP" = 0 ]; then
+    shred_tree "$pdir"
+  fi
+}
+
+idx=0
+while IFS= read -r dir; do
+  idx=$((idx + 1))
+  migrate_project "$dir" "$idx"
+done <"$PROJECT_LIST"
+
+# --- report --------------------------------------------------------------------------------
+
+say ""
+say "== Summary"
+if [ "$DRY_RUN" = 1 ]; then
+  say "Dry run: nothing was written to statedb or to any Pulumi.<stack>.yaml."
+  [ "$EXPLICIT_KEEP" = 1 ] || say "The exports are deleted on exit; pass --keep to inspect them."
+fi
+say "imported $OK, skipped $SKIPPED, failed ${#FAILURES[@]}  (ledger: $LEDGER)"
+if [ "${#FAILURES[@]}" -gt 0 ]; then
+  say ""
+  say "Failures:"
+  for f in "${FAILURES[@]}"; do say "  - $f"; done
+  say "Re-running retries only these; stacks marked done are skipped."
+fi
+if [ -n "$BACKUP_URL" ] && [ "$DRY_RUN" = 0 ]; then
+  say ""
+  say "Backup: $BACKUP_OK stack(s) written to $BACKUP_URL, ${#BACKUP_FAILURES[@]} failed."
+  for f in ${BACKUP_FAILURES[@]+"${BACKUP_FAILURES[@]}"}; do say "  - $f"; done
+  if [ -n "${BACKUP_SECRET_NAME:-}" ]; then
+    say "To read it:"
+    say "  export PULUMI_CONFIG_PASSPHRASE=\$(aws secretsmanager get-secret-value --secret-id $BACKUP_SECRET_NAME --query SecretString --output text)"
+  else
+    say "To read it, set PULUMI_CONFIG_PASSPHRASE to the passphrase from $ORIGIN_PASSPHRASE, then:"
+  fi
+  say "  PULUMI_HOME=\$(mktemp -d) pulumi login $BACKUP_URL"
+  say "The backup holds checkpoints only; Pulumi.<stack>.yaml config stays in your repository."
+fi
+if [ "$DRY_RUN" = 0 ] && [ "$OK" -gt 0 ]; then
+  say ""
+  if [ "$VERIFY" = 1 ]; then
+    say "Verification: every stack imported in this run was re-exported from statedb and matched"
+    say "Pulumi Cloud's resources, decrypted secrets, and config."
+  else
+    say "Verification was skipped (--no-verify); nothing has been checked."
+  fi
+  for n in ${VERIFY_NOTES[@]+"${VERIFY_NOTES[@]}"}; do say "  note: $n"; done
+  say "Run 'pulumi preview' with provider credentials on each stack; it is the final word."
+  say ""
+  say "To work with the migrated stacks:"
+  say "  export PULUMI_HOME=$STATEDB_HOME"
+  say "  pulumi -C <project-dir> stack select $TARGET_ORG/<project>/<stack>"
+fi
+
+if [ "${#FAILURES[@]}" -gt 0 ] || [ "${#BACKUP_FAILURES[@]}" -gt 0 ]; then
+  exit 1
+fi
+exit 0

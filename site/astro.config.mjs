@@ -56,6 +56,7 @@ export default defineConfig({
           items: [
             { label: "Quickstart", slug: "docs/quickstart" },
             { label: "Migrate stacks", slug: "docs/migration" },
+            { label: "Migrate from Pulumi Cloud", slug: "docs/migrate-from-pulumi-cloud" },
           ],
         },
         {

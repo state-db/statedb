@@ -6,6 +6,13 @@ body.
 
 ## Unreleased
 
+### Added
+
+- `tools/pulumi/migrate/pulumi-cloud-to-statedb` moves a repository's stacks from Pulumi Cloud to
+  statedb, re-encrypting checkpoint and `Pulumi.<stack>.yaml` secrets with statedb's keys. It reads
+  Pulumi Cloud only, verifies each stack by round trip, resumes from a ledger, and can write a
+  passphrase-encrypted backup to S3 or another DIY backend.
+
 ## 0.2.0 — 2026-11-29
 
 ### Changed
