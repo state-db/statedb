@@ -53,6 +53,29 @@ const tabs = [
     ],
   },
   {
+    id: "cloud",
+    label: "From Pulumi Cloud",
+    note: "Run from the repository that holds your Pulumi projects. The script only reads from Pulumi Cloud, re-encrypts state and Pulumi.<stack>.yaml secrets with statedb's keys, verifies each stack by round trip, and records progress so a re-run resumes. Commit the updated YAML files, then run pulumi preview on each stack.",
+    groups: [
+      {
+        heading: "1. Log in to both backends once",
+        cmds: [
+          "pulumi login",
+          "PULUMI_HOME=~/.pulumi-statedb pulumi login https://statedb.acme.internal/pulumi",
+        ],
+      },
+      {
+        heading: "2. Get the script, dry-run, then migrate",
+        cmds: [
+          "curl -fsSLO https://raw.githubusercontent.com/state-db/statedb/main/tools/pulumi/migrate/pulumi-cloud-to-statedb",
+          "chmod +x pulumi-cloud-to-statedb",
+          "./pulumi-cloud-to-statedb --dry-run",
+          "./pulumi-cloud-to-statedb",
+        ],
+      },
+    ],
+  },
+  {
     id: "export",
     label: "Move out",
     note: "Standard Pulumi checkpoint JSON. If the stack uses statedb's service secrets provider, run pulumi stack change-secrets-provider before exporting, then confirm both preview and secret decryption on the destination.",

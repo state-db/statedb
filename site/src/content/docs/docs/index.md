@@ -70,7 +70,9 @@ any healthy replica.
   monitoring.
 - [Architecture](/docs/architecture/) explains how an update is stored and
   links to the detailed design.
-- [Migrate stacks](/docs/migration/) moves existing stacks in or out.
+- [Migrate stacks](/docs/migration/) moves existing stacks in or out, and
+  [Migrate from Pulumi Cloud](/docs/migrate-from-pulumi-cloud/) moves a whole
+  repository's stacks with their secrets.
 
 :::note
 Pulumi is a trademark of Pulumi Corporation. statedb is an independent project.

@@ -213,11 +213,12 @@ run_isolated_task() {
   quick)
     [[ $# -eq 0 ]] || fail "internal quick task takes no arguments"
     web_install_once
-    step "quick: spotless, go, release tooling"
+    step "quick: spotless, go, release tooling, migration script"
     run_parallel \
       "spotless::$MVNW -T 2 -f modules/pom.xml spotless:check" \
       "go_verify::for m in tools/pulumi/api-extract tools/pulumi/verify tools/pulumi/recorder workbench/pulumi/providers/statedbsim; do (cd \"\$m\" && go test ./... && go build ./...); done" \
-      "release_tooling_verify::./bin/verify-release-tooling"
+      "release_tooling_verify::./bin/verify-release-tooling" \
+      "migrate_script_verify::tools/pulumi/migrate/test/migrate.test.sh"
     step "quick: web lint, typecheck, test"
     run_parallel \
       "web_verify: lint::cd modules/web && bun run lint" \
@@ -238,7 +239,7 @@ run_isolated_task() {
       "web_verify: typecheck::cd modules/web && bun run typecheck"
     step "check: web tests"
     (cd modules/web && WEB_TEST_WORKERS=4 bun run test)
-    step "check: notices, schema, go, release tooling"
+    step "check: notices, schema, go, release tooling, migration script"
     run_parallel \
       "notices-check::./bin/generate-third-party-notices --check" \
       "schema-check: postgres 17::./bin/generate-db-schema --check" \
@@ -247,7 +248,8 @@ run_isolated_task() {
       "schema-check: postgres 18::STATEDB_SCHEMA_PG_IMAGE=postgres:18-alpine ./bin/generate-db-schema --check" \
       "verify-db-schema-generator::./bin/verify-db-schema-generator" \
       "go_verify::for m in tools/pulumi/api-extract tools/pulumi/verify tools/pulumi/recorder workbench/pulumi/providers/statedbsim; do (cd \"\$m\" && go test ./... && go build ./...); done" \
-      "release_tooling_verify::./bin/verify-release-tooling"
+      "release_tooling_verify::./bin/verify-release-tooling" \
+      "migrate_script_verify::tools/pulumi/migrate/test/migrate.test.sh"
     ;;
   notices)
     [[ $# -eq 0 ]] || fail "internal notices task takes no arguments"
