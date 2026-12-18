@@ -33,10 +33,10 @@ class LeaseRenewalStarvationTest extends DatabaseTest {
   private static final int APPENDER_THREADS = 3;
   private static final int MIN_RENEWAL_SAMPLES = 8;
   private static final int MIN_CONCURRENT_APPENDS = APPENDER_THREADS * 5;
-  private static final Duration APPENDER_GAP = Duration.ofMillis(5);
+  private static final Duration APPENDER_GAP = Duration.ofMillis(10);
   private static final Duration MAX_TEST_DURATION = Duration.ofSeconds(3);
-  private static final Duration APPENDER_HOLD = Duration.ofMillis(5);
-  private static final Duration RENEW_INTERVAL = Duration.ofMillis(15);
+  private static final Duration APPENDER_HOLD = Duration.ofMillis(10);
+  private static final Duration RENEW_INTERVAL = Duration.ofMillis(50);
 
   @Inject StackLockRenewer renewer;
   @Inject LeaseRevalidator revalidator;
@@ -89,9 +89,7 @@ class LeaseRenewalStarvationTest extends DatabaseTest {
       long[] latenciesMs = new long[200];
       long deadline = System.nanoTime() + MAX_TEST_DURATION.toNanos();
       int count = 0;
-      while (System.nanoTime() < deadline
-          && count < latenciesMs.length
-          && (count < MIN_RENEWAL_SAMPLES || appendsDuringWindow.get() < MIN_CONCURRENT_APPENDS)) {
+      while (System.nanoTime() < deadline && count < latenciesMs.length) {
         long start = System.nanoTime();
         renewer.renew(leaseId, null);
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;

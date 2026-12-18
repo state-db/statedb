@@ -6,7 +6,6 @@ import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.SiteEntityLoader;
 import app.statedb.persistence.identity.OidcProvider;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import jakarta.inject.Inject;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.BadRequestException;
@@ -27,8 +26,10 @@ import java.net.URISyntaxException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /** Runtime OIDC provider management for platform administrators. */
 @Path("/api/admin/providers")
@@ -42,7 +43,8 @@ public class OidcProvidersResource {
   private static final String NAME_CONSTRAINT = "oidc_providers_name_key";
   private static final String CONNECTION_CONSTRAINT = "oidc_providers_issuer_url_client_id_key";
 
-  @Inject BootstrapOidcProviderName bootstrapName;
+  @ConfigProperty(name = "statedb.oidc.bootstrap.name")
+  Optional<String> bootstrapName;
 
   @GET
   public List<ProviderDto> list() {
@@ -234,7 +236,11 @@ public class OidcProvidersResource {
   }
 
   private boolean isBootstrapName(String name) {
-    return bootstrapName.matches(name);
+    return bootstrapName
+        .map(String::trim)
+        .filter(s -> !s.isEmpty())
+        .map(name::equals)
+        .orElse(false);
   }
 
   private static boolean blank(String value) {

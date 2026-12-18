@@ -29,6 +29,7 @@ class ContractReplayTest extends DatabaseTest {
 
   enum Scenario {
     LOGIN(FixtureReplay::seedIdentity, "01-login"),
+    STACK_RM(FixtureReplay::seedIdentityWithStack, "10-stack-rm"),
     // The second recorded CLI session: output/history/tags/select/graph, the 501 surfaces
     // (schedule, webhook), destroy, secrets-provider change, rename, and teardown.
     METADATA_SESSION(

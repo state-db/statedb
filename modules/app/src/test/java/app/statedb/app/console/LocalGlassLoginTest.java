@@ -30,9 +30,7 @@ import org.junit.jupiter.api.Test;
 /**
  * Break-glass login end to end: the form POST to {@code /api/auth/local} mints an encrypted session
  * cookie that resolves to the bootstrap admin, and the gate closes — for new logins and existing
- * cookies alike — the moment an enabled OIDC provider exists. RestAssured connects over loopback,
- * so the origin check passes here; the non-loopback rejection is unit-tested in {@link
- * LocalGlassTest}.
+ * cookies alike — the moment an enabled OIDC provider exists.
  */
 @QuarkusTest
 class LocalGlassLoginTest extends DatabaseTest {

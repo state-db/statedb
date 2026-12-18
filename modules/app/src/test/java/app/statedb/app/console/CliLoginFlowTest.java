@@ -526,12 +526,16 @@ class CliLoginFlowTest extends DatabaseTest {
   }
 
   @Test
-  void choosingProviderWithoutDefaultReturnsToCliApproval() {
+  void choosingProviderWithMissingDefaultReturnsToCliApproval() {
+    requiringNew().run(() -> OidcProvider.deleteAll());
+    assertProviderChoiceReturnsToCliApproval();
+  }
+
+  static void assertProviderChoiceReturnsToCliApproval() {
     List<String> providers = List.of("cli-idp-a", "cli-idp-b");
     requiringNew()
         .run(
             () -> {
-              OidcProvider.deleteAll();
               for (String name : providers) {
                 OidcProvider p = new OidcProvider();
                 p.name = name;

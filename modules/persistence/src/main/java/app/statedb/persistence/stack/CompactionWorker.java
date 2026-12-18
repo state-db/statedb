@@ -43,10 +43,6 @@ public class CompactionWorker {
   }
 
   public int drainOnce() {
-    return drainOnceWithPolicy(snapshotPruner.configuredPolicy());
-  }
-
-  public int drainOnceWithPolicy(SnapshotPruner.Policy pruningPolicy) {
     int processed = 0;
     Set<UUID> processedJobs = new HashSet<>();
     while (processed < perTickCap) {
@@ -55,7 +51,7 @@ public class CompactionWorker {
         return processed;
       }
       processedJobs.add(job.id());
-      process(job, pruningPolicy);
+      process(job);
       processed++;
     }
     return processed;
@@ -142,15 +138,15 @@ public class CompactionWorker {
             });
   }
 
-  private void process(ClaimedJob job, SnapshotPruner.Policy pruningPolicy) {
+  private void process(ClaimedJob job) {
     try {
-      QuarkusTransaction.requiringNew().run(() -> compact(job, pruningPolicy));
+      QuarkusTransaction.requiringNew().run(() -> compact(job));
     } catch (RuntimeException e) {
       recordFailure(job, e);
     }
   }
 
-  private void compact(ClaimedJob job, SnapshotPruner.Policy pruningPolicy) {
+  private void compact(ClaimedJob job) {
     CompactionJob compactionJob = em.find(CompactionJob.class, job.id());
     if (compactionJob == null) {
       return;
@@ -190,7 +186,7 @@ public class CompactionWorker {
     // `snapshots`, so Hibernate's space-based auto-flush would leave this update pending and the
     // delete would trip fk_stack_state_base_snapshot against the previous base.
     em.flush();
-    snapshotPruner.prune(job.stackId(), snapshot.id, pruningPolicy);
+    snapshotPruner.prune(job.stackId(), snapshot.id);
 
     compactionJob.status = CompactionJob.Status.COMPLETED;
     compactionJob.completedAt = Instant.now();

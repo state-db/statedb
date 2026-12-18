@@ -52,19 +52,6 @@ public class LocalGlass {
   @ConfigProperty(name = "statedb.local-glass.allow-remote", defaultValue = "false")
   boolean allowRemote;
 
-  public static LocalGlass forConfig(Optional<String> passwordHash, boolean allowRemote) {
-    return forConfig(null, passwordHash, allowRemote);
-  }
-
-  public static LocalGlass forConfig(
-      BootstrapProvisioner provisioner, Optional<String> passwordHash, boolean allowRemote) {
-    LocalGlass glass = new LocalGlass();
-    glass.provisioner = provisioner;
-    glass.passwordHash = passwordHash;
-    glass.allowRemote = allowRemote;
-    return glass;
-  }
-
   public boolean passwordConfigured() {
     return passwordHash.filter(hash -> !hash.isBlank()).isPresent();
   }

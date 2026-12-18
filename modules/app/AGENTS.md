@@ -23,12 +23,9 @@
 
 ## Test speed and structure
 
-- Keep `modules/app` on the single default Quarkus test boot. Do not add
-  `@TestProfile` subclasses just to vary a configuration property: override
-  `@ApplicationScoped` beans per test class with
-  `QuarkusMock.installMockForType(...)` (extracting a small `@ApplicationScoped`
-  config bean such as `BootstrapOidcProviderName` when needed), or pass policies
-  and configuration directly in pure JUnit tests.
+- Use the default Quarkus boot for most tests. Share `ManagedInstallerProfile`
+  and `NoDefaultProviderProfile` for tests that exercise configuration binding.
+  Keep real datasource, authentication and pruning settings on those boots.
 - Add cases to existing domain suites instead of creating 1–2 test
   `@QuarkusTest` files. Prefer a single test using `assertAll` over
   `@ParameterizedTest` matrices that repeat `TestDb.reset()` across static

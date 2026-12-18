@@ -67,7 +67,7 @@ summarize_test_failures() {
         if ((getline msg) > 0) print "      " substr(msg, 1, 300)
       }
     ' "$report"
-  done < <(find modules -type f -path '*/target/*-reports/*.txt' -print0 2>/dev/null | sort -z)
+  done < <(find modules -type f -path '*/target/*-reports*/*.txt' -print0 2>/dev/null | sort -z)
   $found || echo "  no failing test reports; the cause is in the Maven [ERROR] lines above"
 }
 
@@ -95,7 +95,7 @@ report_step_failure() {
   echo >&2
   echo "dev: FAILED at $current_step (exit $status)" >&2
   case $current_step in
-  java_verify|protocol|spotless) summarize_test_failures >&2 ;;
+  java_verify|native-contract|protocol|spotless) summarize_test_failures >&2 ;;
   esac
 }
 

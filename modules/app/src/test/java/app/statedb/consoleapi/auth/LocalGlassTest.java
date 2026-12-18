@@ -1,9 +1,8 @@
-package app.statedb.app.console;
+package app.statedb.consoleapi.auth;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import app.statedb.consoleapi.auth.LocalGlass;
 import io.vertx.core.net.SocketAddress;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -14,6 +13,12 @@ class LocalGlassTest {
   /** As produced by the bootstrap Lambda in {@code deploy/aws/cloudformation.yaml}. */
   private static final String PBKDF2_HASH =
       "$pbkdf2-sha256$600000$c3RhdGVkYi1maXh0dXJlMA==$p/OYbkEBUe4q5qlL9mh8CCCbJJ95ZRGFIiAJlE7qQFo=";
+
+  private static LocalGlass withHash(Optional<String> hash) {
+    LocalGlass glass = new LocalGlass();
+    glass.passwordHash = hash;
+    return glass;
+  }
 
   @Test
   void loopbackOriginPolicy() {
@@ -28,12 +33,12 @@ class LocalGlassTest {
 
   @Test
   void unconfiguredBreakGlassIsInactiveAndRejectsPasswords() {
-    LocalGlass unconfigured = LocalGlass.forConfig(Optional.empty(), false);
+    LocalGlass unconfigured = withHash(Optional.empty());
     assertFalse(unconfigured.passwordConfigured());
     assertFalse(unconfigured.active());
     assertFalse(unconfigured.verify("anything".toCharArray()));
 
-    LocalGlass blank = LocalGlass.forConfig(Optional.of("   "), false);
+    LocalGlass blank = withHash(Optional.of("   "));
     assertFalse(blank.passwordConfigured());
     assertFalse(blank.active());
     assertFalse(blank.verify("anything".toCharArray()));
@@ -41,7 +46,7 @@ class LocalGlassTest {
 
   @Test
   void pbkdf2HashVerifiesManagedInstallerPassword() {
-    LocalGlass glass = LocalGlass.forConfig(Optional.of(PBKDF2_HASH), false);
+    LocalGlass glass = withHash(Optional.of(PBKDF2_HASH));
     assertTrue(glass.passwordConfigured());
     assertTrue(glass.verify("glass-recovery-pw".toCharArray()));
     assertFalse(glass.verify("glass-recovery-pX".toCharArray()));

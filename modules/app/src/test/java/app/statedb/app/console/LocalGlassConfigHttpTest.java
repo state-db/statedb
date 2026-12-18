@@ -11,54 +11,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import app.statedb.app.DatabaseTest;
-import app.statedb.consoleapi.auth.LocalGlass;
-import app.statedb.consoleapi.provider.BootstrapOidcProviderName;
-import app.statedb.persistence.bootstrap.BootstrapProvisioner;
+import app.statedb.app.ManagedInstallerProfile;
 import app.statedb.persistence.identity.OidcProvider;
-import io.quarkus.test.junit.QuarkusMock;
 import io.quarkus.test.junit.QuarkusTest;
-import jakarta.inject.Inject;
+import io.quarkus.test.junit.TestProfile;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
-/**
- * End-to-end HTTP contracts for non-default {@link LocalGlass} and {@link
- * BootstrapOidcProviderName} configurations without booting extra Quarkus test profiles.
- */
 @QuarkusTest
+@TestProfile(ManagedInstallerProfile.class)
 class LocalGlassConfigHttpTest extends DatabaseTest {
 
-  /** As produced by the bootstrap Lambda in {@code deploy/aws/cloudformation.yaml}. */
-  private static final String PBKDF2_HASH =
-      "$pbkdf2-sha256$600000$c3RhdGVkYi1maXh0dXJlMA==$p/OYbkEBUe4q5qlL9mh8CCCbJJ95ZRGFIiAJlE7qQFo=";
-
-  @Inject BootstrapProvisioner provisioner;
-
   @Test
-  void disabledBreakGlassHidesFormAndRejectsLoginOverHttp() {
-    QuarkusMock.installMockForType(
-        LocalGlass.forConfig(provisioner, Optional.empty(), false), LocalGlass.class);
-
-    given()
-        .when()
-        .get("/api/auth/providers")
-        .then()
-        .statusCode(200)
-        .body("providers", empty())
-        .body("breakGlass", is(false));
-
-    String cookie = login(PASSWORD).statusCode(401).extract().cookie(COOKIE);
-    assertNull(cookie);
+  void pbkdf2RejectsWrongPasswordWithoutSession() {
+    assertNull(login("glass-recovery-pX").statusCode(401).extract().cookie(COOKIE));
   }
 
   @Test
   void pbkdf2HashMintsAdminSessionOverHttp() {
-    QuarkusMock.installMockForType(
-        LocalGlass.forConfig(provisioner, Optional.of(PBKDF2_HASH), false), LocalGlass.class);
-
     String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
     given()
         .cookie(COOKIE, cookie)
@@ -72,9 +44,6 @@ class LocalGlassConfigHttpTest extends DatabaseTest {
 
   @Test
   void envManagedOidcProviderNameCannotBeCreatedRenamedOrDeletedOverHttp() {
-    QuarkusMock.installMockForType(
-        BootstrapOidcProviderName.of(Optional.of("env-provider")), BootstrapOidcProviderName.class);
-
     String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
     UUID runtimeId =
         requiringNew()

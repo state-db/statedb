@@ -57,9 +57,12 @@ public class PolicySetCache {
 
   @Inject PolicyStore policyStore;
 
-  @Inject GrantLinkFinder grantLinkFinder;
+  private Supplier<List<GrantLink>> grants;
 
-  private Supplier<List<GrantLink>> standaloneGrants;
+  @Inject
+  void configureGrants(GrantLinkFinder finder) {
+    grants = () -> QuarkusTransaction.requiringNew().call(finder::all);
+  }
 
   private final Object reloadLock = new Object();
 
@@ -101,7 +104,7 @@ public class PolicySetCache {
       PolicyStore policyStore, Supplier<List<GrantLink>> grants) {
     PolicySetCache cache = new PolicySetCache();
     cache.policyStore = policyStore;
-    cache.standaloneGrants = grants;
+    cache.grants = grants;
     cache.load();
     return cache;
   }
@@ -115,21 +118,13 @@ public class PolicySetCache {
   }
 
   private PolicySet build(Schema schema) throws Exception {
-    List<TemplateLink> links =
-        standaloneGrants != null
-            ? toLinks(standaloneGrants.get())
-            : QuarkusTransaction.requiringNew().call(this::loadLinks);
-    return buildWithLinks(schema, links);
-  }
-
-  private PolicySet buildWithLinks(Schema schema, List<TemplateLink> links) throws Exception {
     Set<Policy> statics = PolicySet.parsePolicies(policyStore.policies()).policies;
     Set<Policy> templates = new HashSet<>();
     for (Map.Entry<String, String> t : policyStore.templates().entrySet()) {
       templates.add(new Policy(t.getValue(), t.getKey()));
     }
 
-    PolicySet assembled = new PolicySet(statics, templates, links);
+    PolicySet assembled = new PolicySet(statics, templates, toLinks(grants.get()));
     ValidationResponse response =
         new BasicAuthorizationEngine().validate(new ValidationRequest(schema, assembled));
     if (!response.validationPassed()) {
@@ -141,10 +136,6 @@ public class PolicySetCache {
 
   // One TemplateLink per policy_grants row: ?principal is always the user; ?resource is the stack
   // (org/project/stack) for a per-stack share, else the org for a managed (per-org) grant.
-  private List<TemplateLink> loadLinks() {
-    return toLinks(grantLinkFinder.all());
-  }
-
   private static List<TemplateLink> toLinks(List<GrantLink> grants) {
     List<TemplateLink> links = new ArrayList<>();
     for (GrantLink g : grants) {
