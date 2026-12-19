@@ -26,15 +26,14 @@ final class JournalReplayer {
   private final ObjectMapper mapper;
   private final Map<Long, Boolean> toRemove = new HashMap<>();
   private final Map<Long, Boolean> toDeleteInSnapshot = new HashMap<>();
-  private final Map<Long, JsonNode> toReplaceInSnapshot = new HashMap<>();
+  private final Map<Long, ObjectNode> toReplaceInSnapshot = new HashMap<>();
   private final Map<Long, Boolean> markAsDeletion = new HashMap<>();
   private final Map<Long, Boolean> markAsPendingReplacement = new HashMap<>();
-  private final Map<Long, Long> operationIDToIndex = new HashMap<>();
-  private final Map<Long, JsonNode> incompleteOps = new HashMap<>();
+  private final Map<Long, Integer> operationIDToIndex = new HashMap<>();
+  private final Map<Long, ObjectNode> incompleteOps = new HashMap<>();
   private boolean hasRefresh = false;
-  private long index = 0L;
   private ObjectNode base;
-  private final List<JsonNode> newResources = new ArrayList<>();
+  private final List<ObjectNode> newResources = new ArrayList<>();
 
   JournalReplayer(ObjectMapper mapper, ObjectNode base) {
     this.mapper = mapper;
@@ -46,15 +45,21 @@ final class JournalReplayer {
   }
 
   void add(StackAssembler.EntryRow entry) {
+    if (!hasValidPayload(entry)) {
+      LOG.warnf(
+          "stack=%s update=%s seq=%d kind=%d: ignoring entry with malformed payload",
+          entry.stackId(), entry.updateId(), entry.sequenceId(), entry.kind());
+      return;
+    }
     switch (entry.kind()) {
-      case 0 -> incompleteOps.put(entry.operationId(), nullable(entry.payload().get("operation")));
+      case 0 ->
+          incompleteOps.put(entry.operationId(), nullableObject(entry.payload().get("operation")));
       case 1 -> {
         incompleteOps.remove(entry.operationId());
-        JsonNode state = entry.payload().get("state");
-        if (state != null && !state.isNull()) {
-          newResources.add(state.deepCopy());
-          operationIDToIndex.put(entry.operationId(), index);
-          index++;
+        ObjectNode state = nullableObject(entry.payload().get("state"));
+        if (state != null) {
+          operationIDToIndex.put(entry.operationId(), newResources.size());
+          newResources.add(state);
         }
         if (entry.removeOld() != null) toDeleteInSnapshot.put(entry.removeOld(), true);
         if (entry.removeNew() != null) toRemove.put(entry.removeNew(), true);
@@ -72,31 +77,31 @@ final class JournalReplayer {
       case 3 -> {
         incompleteOps.remove(entry.operationId());
         hasRefresh = true;
-        JsonNode state = entry.payload().get("state");
+        ObjectNode state = nullableObject(entry.payload().get("state"));
         if (entry.removeOld() != null) {
-          if (state == null || state.isNull()) {
+          if (state == null) {
             toDeleteInSnapshot.put(entry.removeOld(), true);
           } else {
-            toReplaceInSnapshot.put(entry.removeOld(), state.deepCopy());
+            toReplaceInSnapshot.put(entry.removeOld(), state);
           }
         }
         if (entry.removeNew() != null) {
-          if (state == null || state.isNull()) {
+          if (state == null) {
             toRemove.put(entry.removeNew(), true);
           } else {
             int idx = lookupNewIndex(entry.removeNew(), "RefreshSuccess removeNew");
-            if (idx >= 0) newResources.set(idx, state.deepCopy());
+            if (idx >= 0) newResources.set(idx, state);
           }
         }
       }
       case 4 -> {
-        JsonNode state = entry.payload().get("state");
-        if (state != null && !state.isNull() && entry.removeOld() != null) {
-          toReplaceInSnapshot.put(entry.removeOld(), state.deepCopy());
+        ObjectNode state = nullableObject(entry.payload().get("state"));
+        if (state != null && entry.removeOld() != null) {
+          toReplaceInSnapshot.put(entry.removeOld(), state);
         }
-        if (state != null && !state.isNull() && entry.removeNew() != null) {
+        if (state != null && entry.removeNew() != null) {
           int idx = lookupNewIndex(entry.removeNew(), "Outputs removeNew");
-          if (idx >= 0) newResources.set(idx, state.deepCopy());
+          if (idx >= 0) newResources.set(idx, state);
         }
       }
       case 5 ->
@@ -139,16 +144,18 @@ final class JournalReplayer {
 
   AssembledDeployment generateDeployment() {
     Set<String> features = new HashSet<>();
-    Set<Long> removeIndices = new HashSet<>();
+    Set<Integer> removeIndices = new HashSet<>();
     for (Long opId : toRemove.keySet()) {
-      Long resourceIndex = operationIDToIndex.get(opId);
-      if (resourceIndex != null) removeIndices.add(resourceIndex);
+      Integer resourceIndex = operationIDToIndex.get(opId);
+      if (resourceIndex != null && resourceIndex >= 0 && resourceIndex < newResources.size()) {
+        removeIndices.add(resourceIndex);
+      }
     }
 
     ArrayNode resources = mapper.createArrayNode();
     for (int i = 0; i < newResources.size(); i++) {
-      if (!removeIndices.contains((long) i)) {
-        JsonNode res = newResources.get(i).deepCopy();
+      if (!removeIndices.contains(i)) {
+        ObjectNode res = newResources.get(i).deepCopy();
         resources.add(res);
         applyFeatures(res, features);
       }
@@ -164,9 +171,9 @@ final class JournalReplayer {
         res.put("pendingReplacement", true);
       }
 
-      JsonNode replacement = toReplaceInSnapshot.get(baseIndex);
+      ObjectNode replacement = toReplaceInSnapshot.get(baseIndex);
       if (replacement != null) {
-        JsonNode copy = replacement.deepCopy();
+        ObjectNode copy = replacement.deepCopy();
         resources.add(copy);
         applyFeatures(copy, features);
       } else {
@@ -177,20 +184,20 @@ final class JournalReplayer {
     }
 
     ArrayNode operations = mapper.createArrayNode();
-    for (JsonNode op : incompleteOps.values()) {
-      if (op != null && !op.isNull()) {
+    for (ObjectNode op : incompleteOps.values()) {
+      if (op != null) {
         operations.add(op.deepCopy());
         JsonNode resource = op.get("resource");
-        if (resource != null) applyFeatures(resource, features);
+        if (resource != null && resource.isObject()) applyFeatures(resource, features);
       }
     }
     JsonNode basePending = base.get("pending_operations");
     if (basePending != null && basePending.isArray()) {
       for (JsonNode op : basePending) {
-        if ("creating".equals(text(op.get("type")))) {
+        if (op != null && op.isObject() && "creating".equals(text(op.get("type")))) {
           operations.add(op.deepCopy());
           JsonNode resource = op.get("resource");
-          if (resource != null) applyFeatures(resource, features);
+          if (resource != null && resource.isObject()) applyFeatures(resource, features);
         }
       }
     }
@@ -245,12 +252,38 @@ final class JournalReplayer {
   // of a stack whose journal Pulumi already accepted. StackAssembler logs the
   // out-of-order RebuiltBaseState case at a higher level.
   private int lookupNewIndex(Long operationId, String context) {
-    Long i = operationIDToIndex.get(operationId);
-    if (i == null) {
-      LOG.warnf("%s: unknown resource operation ID %s; skipping", context, operationId);
+    Integer i = operationIDToIndex.get(operationId);
+    if (i == null || i < 0 || i >= newResources.size()) {
+      LOG.warnf(
+          "%s: unknown or out-of-range resource operation ID %s (index=%s, size=%d); skipping",
+          context, operationId, i, newResources.size());
       return -1;
     }
-    return Math.toIntExact(i);
+    return i;
+  }
+
+  private static boolean hasValidPayload(StackAssembler.EntryRow entry) {
+    JsonNode payload = entry.payload();
+    if (payload == null || !payload.isObject()) return false;
+    return switch (entry.kind()) {
+      case 0 -> isOptionalObject(payload.get("operation"));
+      case 1, 3, 4 -> isOptionalObject(payload.get("state"));
+      case 5 -> isObject(payload.get("newSnapshot"));
+      case 6 -> isOptionalObject(payload.get("secretsProvider"));
+      default -> true;
+    };
+  }
+
+  private static boolean isObject(JsonNode node) {
+    return node != null && node.isObject();
+  }
+
+  private static boolean isOptionalObject(JsonNode node) {
+    return node == null || node.isNull() || node.isObject();
+  }
+
+  private static ObjectNode nullableObject(JsonNode node) {
+    return node == null || node.isNull() ? null : (ObjectNode) node.deepCopy();
   }
 
   private ObjectNode objectCopy(JsonNode node) {
@@ -467,10 +500,6 @@ final class JournalReplayer {
     JsonNode replaceWith = resource.get("replaceWith");
     if (replaceWith != null && replaceWith.isArray() && !replaceWith.isEmpty())
       features.add("replace-with");
-  }
-
-  private static JsonNode nullable(JsonNode node) {
-    return node == null || node.isNull() ? null : node.deepCopy();
   }
 
   private static String text(JsonNode node) {

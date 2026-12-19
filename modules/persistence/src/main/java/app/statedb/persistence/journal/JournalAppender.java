@@ -48,10 +48,6 @@ import java.util.UUID;
 @ApplicationScoped
 public class JournalAppender {
 
-  // Kinds 0..7 per design/db-schema.md §Journal entry kinds (pinned to Pulumi v3.242.0).
-  private static final short MIN_KIND = 0;
-  private static final short MAX_KIND = 7;
-
   // Pulumi starts at 1 for each update. Bound how far one update can advance the stack counter.
   public static final long MAX_WIRE_SEQUENCE_ID = 100_000_000L;
 
@@ -193,29 +189,12 @@ public class JournalAppender {
     long maxWireInBatch = 0L;
     for (JsonNode raw : rawEntries) {
       JournalEntryView v;
-      short kind;
       long seq;
       try {
-        v = new JournalEntryView(raw);
-        kind = v.kind();
+        v = JournalEntryView.parseValidated(raw);
         seq = v.sequenceId();
-        v.operationId();
-        v.version();
-        v.removeOld();
-        v.removeNew();
-        v.deleteOld();
-        v.deleteNew();
-        v.pendingReplacementOld();
-        v.pendingReplacementNew();
       } catch (IllegalArgumentException e) {
         throw new RequestValidationException(e.getMessage(), e);
-      }
-      if (kind < MIN_KIND || kind > MAX_KIND) {
-        throw new RequestValidationException(
-            "unknown journal entry kind " + kind + " (supported: 0..7)");
-      }
-      if (seq <= 0) {
-        throw new RequestValidationException("sequenceID must be positive, got " + seq);
       }
       if (seq > MAX_WIRE_SEQUENCE_ID) {
         throw new RequestValidationException(
