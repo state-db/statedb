@@ -11,6 +11,7 @@ import app.statedb.persistence.journal.JournalEntry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -170,6 +171,28 @@ class JournalEntriesContractTest extends DatabaseTest {
         .patch(journalPath(updateId))
         .then()
         .statusCode(400);
+  }
+
+  @Test
+  void fractionalSequenceIdReturns400() {
+    String updateId = startUpdate();
+    String token = acquireLock(updateId);
+    String body =
+        """
+        {"entries":[{"kind":1,"operationID":1,"sequenceID":1.5,"version":1}]}
+        """;
+
+    given()
+        .header("Authorization", "update-token " + token)
+        .header("Content-Encoding", "gzip")
+        .contentType("application/json")
+        .body(gzip(body.getBytes(StandardCharsets.UTF_8)))
+        .when()
+        .patch(journalPath(updateId))
+        .then()
+        .statusCode(400)
+        .contentType(JSON)
+        .body("code", equalTo(400));
   }
 
   @Test

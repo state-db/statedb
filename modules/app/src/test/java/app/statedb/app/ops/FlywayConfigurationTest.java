@@ -69,8 +69,8 @@ class FlywayConfigurationTest {
     assertEquals(0, configuration.getIgnoreMigrationPatterns().length);
     assertEquals(
         "SET lock_timeout = '10s'; SET statement_timeout = '2min'", configuration.getInitSql());
-    assertEquals("003", flyway.info().current().getVersion().getVersion());
-    assertEquals("add vcs report delivery", flyway.info().current().getDescription());
+    assertEquals("004", flyway.info().current().getVersion().getVersion());
+    assertEquals("add journal sequence checks", flyway.info().current().getDescription());
 
     Config config = ConfigProvider.getConfig();
     assertTrue(config.getValue("quarkus.datasource.active", Boolean.class));

@@ -29,6 +29,13 @@ public final class JournalEntryView {
   private final JsonNode raw;
 
   public JournalEntryView(JsonNode raw) {
+    if (raw == null || raw.isNull()) {
+      throw new IllegalArgumentException("journal entry is null");
+    }
+    if (!raw.isObject()) {
+      throw new IllegalArgumentException(
+          "journal entry must be a JSON object, got " + raw.getNodeType());
+    }
     this.raw = raw;
   }
 
@@ -37,7 +44,11 @@ public final class JournalEntryView {
     if (n == null || n.isNull()) {
       throw new IllegalArgumentException("journal entry missing required field 'sequenceID'");
     }
-    return n.asLong();
+    if (!n.isIntegralNumber() || !n.canConvertToLong()) {
+      throw new IllegalArgumentException(
+          "journal entry field 'sequenceID' must be a 64-bit integer");
+    }
+    return n.longValue();
   }
 
   public short kind() {
@@ -45,17 +56,29 @@ public final class JournalEntryView {
     if (n == null || n.isNull()) {
       throw new IllegalArgumentException("journal entry missing required field 'kind'");
     }
-    return (short) n.asInt();
+    if (!n.isIntegralNumber() || !n.canConvertToInt()) {
+      throw new IllegalArgumentException("journal entry field 'kind' must be an integer");
+    }
+    int value = n.intValue();
+    if (value < Short.MIN_VALUE || value > Short.MAX_VALUE) {
+      throw new IllegalArgumentException("journal entry field 'kind' out of range: " + value);
+    }
+    return (short) value;
   }
 
   public Long operationId() {
-    JsonNode n = raw.get("operationID");
-    return (n == null || n.isNull()) ? null : n.asLong();
+    return longOrNull("operationID");
   }
 
   public int version() {
     JsonNode n = raw.get("version");
-    return (n == null || n.isNull()) ? 1 : n.asInt();
+    if (n == null || n.isNull()) {
+      return 1;
+    }
+    if (!n.isIntegralNumber() || !n.canConvertToInt()) {
+      throw new IllegalArgumentException("journal entry field 'version' must be a 32-bit integer");
+    }
+    return n.intValue();
   }
 
   public boolean isRefresh() {
@@ -121,6 +144,13 @@ public final class JournalEntryView {
 
   private Long longOrNull(String field) {
     JsonNode n = raw.get(field);
-    return (n == null || n.isNull()) ? null : n.asLong();
+    if (n == null || n.isNull()) {
+      return null;
+    }
+    if (!n.isIntegralNumber() || !n.canConvertToLong()) {
+      throw new IllegalArgumentException(
+          "journal entry field '" + field + "' must be a 64-bit integer");
+    }
+    return n.longValue();
   }
 }
