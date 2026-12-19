@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   compareVersions,
+  ghcrTagDigest,
   indexAnnotationArgs,
   parseOptions,
   ReleaseError,
@@ -66,5 +67,51 @@ describe("release policy", () => {
       "--if-none-match",
       "*",
     ]);
+  });
+  test("resolves GHCR release tag digests via HTTP status and fails closed on errors", async () => {
+    const digest = `sha256:${"a".repeat(64)}`;
+    const stubFetch = (manifestResponse: Response, tokenResponse?: Response) => {
+      const requests: Array<{ url: string; init?: RequestInit }> = [];
+      const fetchImpl = async (url: string, init?: RequestInit) => {
+        requests.push({ url, init });
+        if (url.startsWith("https://ghcr.io/token?")) {
+          return tokenResponse ?? Response.json({ token: "pull-token" });
+        }
+        return manifestResponse;
+      };
+      return { requests, fetchImpl };
+    };
+
+    const hit = stubFetch(new Response(null, { status: 200, headers: { "docker-content-digest": digest } }));
+    expect(await ghcrTagDigest("ghcr.io/state-db/statedb", "1.2.3", hit.fetchImpl)).toBe(digest);
+    expect(hit.requests[0].url).toBe(
+      "https://ghcr.io/token?service=ghcr.io&scope=repository%3Astate-db%2Fstatedb%3Apull",
+    );
+    expect(hit.requests[1].url).toBe("https://ghcr.io/v2/state-db/statedb/manifests/1.2.3");
+    expect(hit.requests[1].init?.method).toBe("HEAD");
+
+    const absent = stubFetch(new Response(null, { status: 404 }));
+    expect(await ghcrTagDigest("ghcr.io/state-db/statedb", "1.2.3", absent.fetchImpl)).toBeUndefined();
+
+    for (const status of [401, 403, 429, 500, 503]) {
+      const failed = stubFetch(new Response(null, { status }));
+      await expect(ghcrTagDigest("ghcr.io/state-db/statedb", "1.2.3", failed.fetchImpl)).rejects.toThrow(
+        ReleaseError,
+      );
+    }
+
+    const badToken = stubFetch(new Response(null, { status: 404 }), new Response(null, { status: 502 }));
+    await expect(ghcrTagDigest("ghcr.io/state-db/statedb", "1.2.3", badToken.fetchImpl)).rejects.toThrow(
+      ReleaseError,
+    );
+
+    const missingDigest = stubFetch(new Response(null, { status: 200 }));
+    await expect(
+      ghcrTagDigest("ghcr.io/state-db/statedb", "1.2.3", missingDigest.fetchImpl),
+    ).rejects.toThrow(ReleaseError);
+
+    await expect(ghcrTagDigest("docker.io/state-db/statedb", "1.2.3", hit.fetchImpl)).rejects.toThrow(
+      ReleaseError,
+    );
   });
 });
