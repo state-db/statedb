@@ -157,15 +157,58 @@ function changelogNotes(): string {
     .join("\n")
     .trim();
 }
-function imageDigest(reference: string, allowMissing = false): string | undefined {
+const MANIFEST_ACCEPT = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+].join(", ");
+
+export async function ghcrTagDigest(
+  registry: string,
+  tag: string,
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response> = fetch,
+): Promise<string | undefined> {
+  if (!registry.startsWith("ghcr.io/")) {
+    throw new ReleaseError(`expected a ghcr.io registry, got ${registry}`);
+  }
+  const repo = registry.slice("ghcr.io/".length);
+  const tokenUrl = `https://ghcr.io/token?service=ghcr.io&scope=${encodeURIComponent(`repository:${repo}:pull`)}`;
+  const tokenResponse = await fetchImpl(tokenUrl);
+  if (!tokenResponse.ok) {
+    throw new ReleaseError(`ghcr.io token request failed with HTTP ${tokenResponse.status}`);
+  }
+  const { token } = (await tokenResponse.json()) as { token?: unknown };
+  if (typeof token !== "string" || !token) {
+    throw new ReleaseError("ghcr.io token response did not include a token");
+  }
+  const manifestResponse = await fetchImpl(
+    `https://ghcr.io/v2/${repo}/manifests/${encodeURIComponent(tag)}`,
+    {
+      method: "HEAD",
+      headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
+    },
+  );
+  if (manifestResponse.status === 404) {
+    return undefined;
+  }
+  if (!manifestResponse.ok) {
+    throw new ReleaseError(
+      `ghcr.io manifest lookup for ${registry}:${tag} failed with HTTP ${manifestResponse.status}`,
+    );
+  }
+  const digest = manifestResponse.headers.get("docker-content-digest")?.trim() ?? "";
+  if (!DIGEST.test(digest)) {
+    throw new ReleaseError(`invalid digest for ${registry}:${tag}: ${digest}`);
+  }
+  return digest;
+}
+function imageDigest(reference: string): string {
   const result = command(
     "docker",
     ["buildx", "imagetools", "inspect", reference, "--format", "{{json .Manifest.Digest}}"],
-    { capture: true, allowFailure: allowMissing },
+    { capture: true },
   );
-  if (allowMissing && result.status !== 0) {
-    return undefined;
-  }
   const digest = result.stdout.replaceAll('"', "");
   if (!DIGEST.test(digest)) {
     throw new ReleaseError(`invalid digest for ${reference}: ${digest}`);
@@ -197,7 +240,7 @@ function filesIn(directory: string) {
     .map((entry) => resolve(directory, entry.name));
 }
 
-export function release(options: Options) {
+export async function release(options: Options) {
   const dryRun = options.mode !== "release";
   const rehearse = options.mode === "rehearse";
   let localTagCreated = false;
@@ -437,14 +480,15 @@ export function release(options: Options) {
       ...indexAnnotationArgs(version, commitFull),
       ...candidateReferences,
     ]);
-    command("docker", ["pull", candidateManifest]);
-    gate(candidateManifest, commit, version, previous);
+    const digest = imageDigest(candidateManifest);
+    const immutableCandidate = `${CANDIDATES}@${digest}`;
+    command("docker", ["pull", immutableCandidate]);
+    gate(immutableCandidate, commit, version, previous);
 
     step("Publishing the release");
     ensureSourceUnchanged(commitFull);
-    const digest = imageDigest(candidateManifest)!;
     const versionReference = `${REGISTRY}:${version}`;
-    const existingDigest = imageDigest(versionReference, true);
+    const existingDigest = await ghcrTagDigest(REGISTRY, version);
     if (existingDigest && existingDigest !== digest) {
       throw new ReleaseError(
         `${versionReference} already points at a different digest, ${existingDigest}`,
@@ -469,7 +513,7 @@ export function release(options: Options) {
         "create",
         "-t",
         versionReference,
-        candidateManifest,
+        immutableCandidate,
       ]);
     }
     completedPhase = "immutable image publication";
@@ -564,7 +608,7 @@ if (import.meta.main) {
   const usage = "usage: release [--version X.Y.Z] [--dry-run | --rehearse]";
   try {
     const options = parseOptions(process.argv.slice(2));
-    const result = release(options);
+    const result = await release(options);
     if (result.published) {
       console.log(`\n\x1b[32mreleased ${result.version}\x1b[0m`);
       note(`next release will be ${result.nextVersion}`);
