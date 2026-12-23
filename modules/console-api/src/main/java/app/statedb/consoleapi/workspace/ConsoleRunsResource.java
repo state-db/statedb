@@ -9,12 +9,14 @@ import app.statedb.persistence.events.UpdateEventReader;
 import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.report.RunChangeDeriver;
 import app.statedb.persistence.report.RunChanges;
+import app.statedb.persistence.stack.StackDeleter;
 import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.update.ConsoleUpdateHistoryFinder;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.Path;
@@ -22,12 +24,16 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Read-only run detail and event-log endpoints used by console permalinks. */
+/**
+ * Run details, event logs and the stack delete. The DELETE is here because a class rooted at {@code
+ * /api} is never reached for this path.
+ */
 @Path("/api/pulumi/stacks/{org}/{project}/{stack}")
 @SessionPrincipal
 @Produces(MediaType.APPLICATION_JSON)
@@ -40,6 +46,14 @@ public class ConsoleRunsResource {
   @Inject ConsoleUpdateHistoryFinder finder;
   @Inject UpdateEventReader eventReader;
   @Inject RunChangeDeriver changeDeriver;
+  @Inject StackDeleter deleter;
+
+  @DELETE
+  @Authorize(action = "stack:Delete", loader = StackEntityLoader.class)
+  public Response delete() {
+    deleter.delete(authorized.subject(StackRef.class), false);
+    return Response.noContent().build();
+  }
 
   @GET
   @Path("/updates/{version}")
