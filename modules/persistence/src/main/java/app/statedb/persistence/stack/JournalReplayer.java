@@ -21,9 +21,8 @@ final class JournalReplayer {
 
   private static final Logger LOG = Logger.getLogger(JournalReplayer.class);
 
-  private static final String PULUMI_VERSION = "v3.242.0";
-
   private final ObjectMapper mapper;
+  private final String pulumiVersion;
   private final Map<Long, Boolean> toRemove = new HashMap<>();
   private final Map<Long, Boolean> toDeleteInSnapshot = new HashMap<>();
   private final Map<Long, JsonNode> toReplaceInSnapshot = new HashMap<>();
@@ -36,8 +35,10 @@ final class JournalReplayer {
   private ObjectNode base;
   private final List<JsonNode> newResources = new ArrayList<>();
 
-  JournalReplayer(ObjectMapper mapper, ObjectNode base) {
+  /** {@code pulumiVersion} is the CLI version the manifest reports; empty when none is known. */
+  JournalReplayer(ObjectMapper mapper, ObjectNode base, String pulumiVersion) {
     this.mapper = mapper;
+    this.pulumiVersion = pulumiVersion;
     this.base = mutableDeployment(base);
   }
 
@@ -273,8 +274,9 @@ final class JournalReplayer {
   private ObjectNode manifest() {
     ObjectNode manifest = mapper.createObjectNode();
     manifest.put("time", Instant.now().toString());
-    manifest.put("magic", sha256Hex(PULUMI_VERSION));
-    manifest.put("version", PULUMI_VERSION);
+    // Pulumi derives the magic from the version and accepts an empty version only with it empty.
+    manifest.put("magic", pulumiVersion.isEmpty() ? "" : sha256Hex(pulumiVersion));
+    manifest.put("version", pulumiVersion);
     return manifest;
   }
 

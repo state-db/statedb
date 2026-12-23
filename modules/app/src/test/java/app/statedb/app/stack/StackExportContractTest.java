@@ -52,7 +52,8 @@ class StackExportContractTest extends DatabaseTest {
         .body("version", equalTo(3))
         .body("features", nullValue())
         .body("deployment.resources", hasSize(0))
-        .body("deployment.manifest.version", equalTo("v3.242.0"));
+        .body("deployment.manifest.version", equalTo(""))
+        .body("deployment.manifest.magic", equalTo(""));
   }
 
   @Test
@@ -93,7 +94,8 @@ class StackExportContractTest extends DatabaseTest {
         .then()
         .statusCode(200)
         .body("deployment.resources", hasSize(1))
-        .body("deployment.resources[0].urn", equalTo(urn("a")));
+        .body("deployment.resources[0].urn", equalTo(urn("a")))
+        .body("deployment.manifest.version", equalTo("v3.250.1"));
 
     given()
         .header("Authorization", "token " + RAW_TOKEN)
@@ -101,7 +103,16 @@ class StackExportContractTest extends DatabaseTest {
         .get(path(ORG, PROJECT, STACK) + "/2")
         .then()
         .statusCode(200)
-        .body("deployment.resources", hasSize(2));
+        .body("deployment.resources", hasSize(2))
+        .body("deployment.manifest.version", equalTo("v3.250.2"));
+
+    given()
+        .header("Authorization", "token " + RAW_TOKEN)
+        .when()
+        .get(path(ORG, PROJECT, STACK))
+        .then()
+        .statusCode(200)
+        .body("deployment.manifest.version", equalTo("v3.250.2"));
   }
 
   @Test
@@ -206,6 +217,7 @@ class StackExportContractTest extends DatabaseTest {
     update.version = version;
     update.kind = StackUpdate.Kind.UPDATE;
     update.status = status;
+    update.pulumiVersion = "v3.250." + version;
     update.startJournalSeq = startSeq;
     update.endJournalSeq = endSeq;
     update.startedAt = Instant.now();

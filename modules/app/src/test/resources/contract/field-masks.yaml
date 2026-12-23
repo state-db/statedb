@@ -18,3 +18,8 @@ fieldNames:
   # Documented difference: state-db prunes resource stackTrace arrays from stored state (see
   # CompactionWorkerTest#compactionPrunesStackTraceFromSnapshot); recorded CLI payloads carry them.
   - stackTrace
+
+paths:
+  # The recorder stub reports a fixed CLI version; state-db reports the CLI that wrote the state.
+  - /deployment/manifest/version
+  - /deployment/manifest/magic

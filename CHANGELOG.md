@@ -14,6 +14,9 @@ body.
   found`, and `pulumi stack rm` on a stack with resources prints the CLI's advice to run `pulumi
   destroy` or pass `--force`.
 
+- The stack page and `pulumi stack export` show the Pulumi version of the CLI that last wrote the
+  state instead of always `v3.242.0`. A stack no update or import has written shows no version.
+
 ## 0.2.0 — 2026-11-29
 
 ### Changed

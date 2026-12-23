@@ -33,7 +33,7 @@ public class StackAssembler {
 
   @Transactional
   public AssembledDeployment assemble(UUID stackId) {
-    return replay(stackId, loadBaseSnapshotOrEmpty(stackId), null);
+    return replay(stackId, loadBaseSnapshotOrEmpty(stackId), null, null);
   }
 
   /**
@@ -51,14 +51,19 @@ public class StackAssembler {
   @Transactional
   public AssembledDeployment assembleAt(UUID stackId, long endJournalSeq, int version) {
     return replay(
-        stackId, loadNearestSnapshotOrEmpty(stackId, endJournalSeq, version), endJournalSeq);
+        stackId,
+        loadNearestSnapshotOrEmpty(stackId, endJournalSeq, version),
+        endJournalSeq,
+        version);
   }
 
-  private AssembledDeployment replay(UUID stackId, BaseSnapshot baseSnapshot, Long endSeq) {
+  private AssembledDeployment replay(
+      UUID stackId, BaseSnapshot baseSnapshot, Long endSeq, Integer throughVersion) {
     ObjectNode currentBase = baseSnapshot.checkpoint();
     long baseSeq = baseSnapshot.compactedFromJournalSeq();
     UUID priorUpdateId = null;
-    JournalReplayer replayer = new JournalReplayer(mapper, currentBase);
+    String pulumiVersion = manifestVersion(stackId, throughVersion);
+    JournalReplayer replayer = new JournalReplayer(mapper, currentBase, pulumiVersion);
 
     try (Stream<EntryRow> entries = streamEntries(stackId, baseSeq, endSeq)) {
       Iterator<EntryRow> iterator = entries.iterator();
@@ -72,7 +77,7 @@ public class StackAssembler {
           // whatever base it is handed; copying here as well would rebuild it a third time on
           // every update boundary, which is the dominant cost of a long replay.
           currentBase = (ObjectNode) replayer.generateDeployment().deployment();
-          replayer = new JournalReplayer(mapper, currentBase);
+          replayer = new JournalReplayer(mapper, currentBase, pulumiVersion);
         }
 
         boolean hadNewResourcesBeforeRebuild = entry.kind() == 7 && replayer.hasNewResources();
@@ -89,6 +94,46 @@ public class StackAssembler {
     }
 
     return replayer.generateDeployment();
+  }
+
+  // Dry runs, renames and updates that lost the lease wrote nothing; compaction restamps manifests.
+  private String manifestVersion(UUID stackId, Integer throughVersion) {
+    // A scalar projection: hydrating the update would load its config, metadata and options.
+    var query =
+        em.createQuery(
+            "select u.kind, u.pulumiVersion, u.baseSnapshotVersion from StackUpdate u"
+                + " where u.stackId = :stackId and u.dryRun = false and u.kind <> :rename"
+                + (throughVersion != null ? " and u.version <= :version" : "")
+                + " and (u.kind = :import or (u.pulumiVersion is not null"
+                + " and (u.status = :succeeded or exists (select 1 from JournalEntry j"
+                + " where j.updateId = u.id))))"
+                + " order by u.version desc",
+            Object[].class);
+    query.setParameter("stackId", stackId);
+    query.setParameter("rename", StackUpdate.Kind.RENAME);
+    query.setParameter("import", StackUpdate.Kind.IMPORT);
+    query.setParameter("succeeded", StackUpdate.Status.SUCCEEDED);
+    if (throughVersion != null) {
+      query.setParameter("version", throughVersion);
+    }
+    // Blank is judged here because SQL trim strips spaces only.
+    Object[] writer =
+        query
+            .getResultStream()
+            .filter(row -> row[0] == StackUpdate.Kind.IMPORT || !((String) row[1]).isBlank())
+            .findFirst()
+            .orElse(null);
+    if (writer == null) {
+      return "";
+    }
+    if (writer[0] != StackUpdate.Kind.IMPORT) {
+      return (String) writer[1];
+    }
+    Snapshot installed =
+        Snapshot.<Snapshot>find("stackId = ?1 and version = ?2", stackId, writer[2]).firstResult();
+    return installed == null
+        ? ""
+        : installed.checkpoint.path("manifest").path("version").asText("");
   }
 
   /**
