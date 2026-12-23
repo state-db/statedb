@@ -182,7 +182,7 @@ public class UpdateResource {
   private static Response updateNotFound(String updateID) {
     return Response.status(Response.Status.NOT_FOUND)
         .type(MediaType.APPLICATION_JSON)
-        .entity(Map.of("message", "update not found", "detail", updateID))
+        .entity(Map.of("code", 404, "message", "update not found", "detail", updateID))
         .build();
   }
 

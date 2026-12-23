@@ -1851,6 +1851,7 @@ _Replay request body preserved in `body_b64` (262 bytes)._
 
 ```json
 {
+  "code": 404,
   "detail": "GET api/stacks/testorg/recorder-test/dev/hooks",
   "message": "unhandled stacks path"
 }
@@ -1902,6 +1903,7 @@ _Replay request body preserved in `body_b64` (208 gzip bytes)._
 
 ```json
 {
+  "code": 404,
   "detail": "GET api/stacks/testorg/recorder-test/dev/update",
   "message": "unhandled stacks path"
 }

@@ -10,11 +10,14 @@ import java.util.Map;
 @Provider
 public class StackNotEmptyExceptionMapper implements ExceptionMapper<StackNotEmptyException> {
 
+  // The CLI offers --force only for a 400 with exactly this message (isStackHasResourcesError).
+  static final String STACK_HAS_RESOURCES = "Bad Request: Stack still contains resources.";
+
   @Override
   public Response toResponse(StackNotEmptyException e) {
-    return Response.status(Response.Status.CONFLICT)
+    return Response.status(Response.Status.BAD_REQUEST)
         .type(MediaType.APPLICATION_JSON)
-        .entity(Map.of("message", e.getMessage(), "detail", e.qualifiedName()))
+        .entity(Map.of("code", 400, "message", STACK_HAS_RESOURCES, "detail", e.qualifiedName()))
         .build();
   }
 }

@@ -10,10 +10,7 @@ import jakarta.ws.rs.core.Response;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-/**
- * Pins the wire shape of the three stack-error envelopes. All three return {@code {message,
- * detail}} so the Pulumi CLI sees one consistent JSON shape regardless of which mapper fires.
- */
+/** Pins the stack-error body {@code {code, message, detail}}; the CLI reads status from code. */
 class StackExceptionMappersTest {
 
   private static final String ORG = "acme";
@@ -38,16 +35,19 @@ class StackExceptionMappersTest {
   }
 
   @Test
-  void notEmptyMapperReturns409WithMessageAndDetail() {
+  void notEmptyMapperReturnsTheBadRequestTheCliRecognizes() {
     Response response =
         new StackNotEmptyExceptionMapper()
             .toResponse(new StackNotEmptyException(ORG, PROJECT, STACK));
-    assertEnvelope(response, Response.Status.CONFLICT, "stack is not empty");
+    assertEnvelope(
+        response, Response.Status.BAD_REQUEST, "Bad Request: Stack still contains resources.");
   }
 
   private static void assertEnvelope(Response response, Response.Status status, String message) {
     assertEquals(status.getStatusCode(), response.getStatus());
     assertEquals(MediaType.APPLICATION_JSON_TYPE, response.getMediaType());
-    assertEquals(Map.of("message", message, "detail", QUALIFIED), response.getEntity());
+    assertEquals(
+        Map.of("code", status.getStatusCode(), "message", message, "detail", QUALIFIED),
+        response.getEntity());
   }
 }

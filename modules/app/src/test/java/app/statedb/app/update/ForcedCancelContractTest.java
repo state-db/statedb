@@ -157,6 +157,7 @@ class ForcedCancelContractTest extends DatabaseTest {
             .statusCode(404)
             .extract();
 
+    assertEquals(404, (int) response.path("code"));
     assertEquals("update not found", response.path("message"));
     assertEquals(unknownUpdateId, response.path("detail"));
   }

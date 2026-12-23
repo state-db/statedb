@@ -3,6 +3,7 @@ package app.statedb.app.stack;
 import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.anEmptyMap;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import app.statedb.app.DatabaseTest;
@@ -58,7 +59,7 @@ class StackDeleteContractTest extends DatabaseTest {
   }
 
   @Test
-  void nonEmptyStackReturns409WithoutForce() {
+  void nonEmptyStackReturnsTheBadRequestTheCliRecognizesWithoutForce() {
     StackRef ref = db.seedStack(ORG_NAME, PROJECT, "busy", fixtureTags());
     setBaseSnapshot(
         ref.stackId(),
@@ -73,7 +74,9 @@ class StackDeleteContractTest extends DatabaseTest {
         .when()
         .delete("/pulumi/api/stacks/" + ORG_NAME + "/" + PROJECT + "/busy?force=false")
         .then()
-        .statusCode(409);
+        .statusCode(400)
+        .body("code", equalTo(400))
+        .body("message", equalTo("Bad Request: Stack still contains resources."));
 
     assertStackRows(1L, ref);
   }

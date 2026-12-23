@@ -10,6 +10,10 @@ body.
 
 - Deleting a stack from the console works. The request returned 404 for every stack.
 
+- `pulumi stack select --create` creates a missing stack instead of failing with `[0] stack not
+  found`, and `pulumi stack rm` on a stack with resources prints the CLI's advice to run `pulumi
+  destroy` or pass `--force`.
+
 ## 0.2.0 — 2026-11-29
 
 ### Changed
