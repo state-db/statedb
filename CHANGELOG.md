@@ -6,6 +6,10 @@ body.
 
 ## Unreleased
 
+### Fixed
+
+- Deleting a stack from the console works. The request returned 404 for every stack.
+
 ## 0.2.0 — 2026-11-29
 
 ### Changed
