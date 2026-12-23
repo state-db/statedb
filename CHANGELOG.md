@@ -20,6 +20,9 @@ body.
 - The stack page and `pulumi stack export` show the Pulumi version of the CLI that last wrote the
   state instead of always `v3.242.0`. A stack no update or import has written shows no version.
 
+- The stack Activity tab and recent updates on the console home page count each replacement once,
+  matching the run page, instead of showing "No changes" for a run that only replaced resources.
+
 ## 0.2.0 — 2026-11-29
 
 ### Changed

@@ -1,5 +1,6 @@
 import type { TreeItemData } from "@ui-sdk/react/tree";
 
+import { changeTotals } from "@/lib/change-counts";
 import { isPulumiSecret } from "@/lib/pulumi-secrets";
 import type { PulumiResource, PulumiValue, WorkspaceLastUpdate } from "@/lib/api";
 
@@ -457,11 +458,12 @@ export function buildPropertyRows(
 }
 
 export function calculateChangeSummary(changes: Record<string, number>) {
+  const totals = changeTotals(changes);
   return {
-    added: (changes.create ?? 0) + (changes["create-replacement"] ?? 0),
-    // Replacements already emit create-replacement and delete-replaced; skip the replace marker.
-    changed: changes.update ?? 0,
-    deleted: (changes.delete ?? 0) + (changes["delete-replaced"] ?? 0),
+    added: totals.create,
+    changed: totals.update,
+    replaced: totals.replace,
+    deleted: totals.delete,
   };
 }
 

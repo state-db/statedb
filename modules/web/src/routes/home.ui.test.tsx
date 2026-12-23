@@ -184,6 +184,21 @@ describe("Home page", () => {
     await screen.findByText("No stacks or projects match");
   });
 
+  test("shows a replacement in a recent update once", async () => {
+    const [first] = RECENT.recent;
+    mockApi({
+      recent: {
+        running: [],
+        recent: [{ ...first, summary: { resourceChanges: { replace: 2, same: 3 } } }],
+      },
+    });
+    renderExplorer();
+    const link = await screen.findByRole("link", { name: /Open update v3 of acme\/network\/prod/ });
+
+    expect(link.closest("li")?.textContent).toContain("±2 replaced");
+    expect(link.closest("li")?.textContent).not.toContain("No changes");
+  });
+
   test("switches to the table layout and remembers it", async () => {
     mockApi();
     renderExplorer();
