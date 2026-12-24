@@ -3,6 +3,8 @@ package app.statedb.persistence.stack;
 import app.statedb.persistence.TimestampedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -30,6 +32,11 @@ public class Stack extends TimestampedEntity {
 
   @Column(name = "workspace_id", nullable = false, unique = true)
   public UUID workspaceId;
+
+  // Repeats the workspace kind; composite FKs keep it equal to the project's and workspace's.
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false, columnDefinition = "text")
+  public Workspace.Kind kind = Workspace.Kind.pulumi;
 
   @Column(nullable = false)
   public int version = 0;

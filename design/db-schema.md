@@ -68,12 +68,20 @@ organization → project → stack
 organization → workspace → stack
 ```
 
-A project groups Pulumi stacks. A workspace is the tool-neutral inventory
-identity the console lists; each Pulumi stack has exactly one. The workspace kind
-constraint reserves `tofu`, but no OpenTofu implementation exists.
+A project groups stacks of one kind: `projects.kind` is `pulumi` or `tofu`.
+Project names are unique per organization across both kinds, because 0.2.0 names
+that key when it creates or renames a stack and has to keep working during a
+rolling upgrade. For the same reason `projects.kind` and
+`stacks.kind` default to `pulumi`. `-` is not a Pulumi project
+name, because the console uses it as the Terraform path segment. Each
+organization has at most one `is_default` Terraform project. A workspace is the tool-neutral inventory
+identity the console lists; each stack has exactly one. Its kind is `pulumi` or
+`tofu`.
 
-`stacks.org_id` exists so composite foreign keys can keep a stack's project and
-workspace in the same organization. Stack names are unique within a project.
+`stacks.org_id` and `stacks.kind` exist so composite foreign keys can keep a
+stack's project and workspace in the same organization and of the same kind.
+Terraform workspace names are unique per organization, because the CLI
+addresses a workspace by organization and name. Stack names are unique within a project.
 Organization, project, and stack names follow the grammar in `NameGrammar`, which
 the database repeats as check constraints. Deleting a stack deletes its workspace
 row and relies on cascades for every child table.

@@ -11,6 +11,7 @@ import app.statedb.persistence.stack.StackAssembler;
 import app.statedb.persistence.stack.StackListFinder;
 import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.stack.StackSummary;
+import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.stack.WorkspaceDirectoryFinder;
 import app.statedb.persistence.stack.WorkspaceListFinder;
 import app.statedb.persistence.stack.WorkspaceSummary;
@@ -61,15 +62,17 @@ public class WorkspacesResource {
   public WorkspaceListResponse list(
       @QueryParam("org") String org,
       @QueryParam("project") String project,
+      @QueryParam("kind") String kind,
       @QueryParam("search") String search,
       @QueryParam("status") String status,
       @QueryParam("page") Integer requestedPage) {
     UUID userId = currentPrincipal.get().userId();
 
-    if (project != null) {
+    // A project, or a kind alone, lists every match on one page.
+    if (project != null || kind != null) {
       List<WorkspaceSummary> summaries =
-          workspaceListFinder.findVisibleToUser(userId, org, project);
-      if (summaries.isEmpty()) {
+          workspaceListFinder.findVisibleToUser(userId, org, projectKind(kind), project);
+      if (project != null && summaries.isEmpty()) {
         throw new NotFoundException();
       }
       List<WorkspaceResponse> items =
@@ -183,6 +186,18 @@ public class WorkspacesResource {
         item.startedAt(),
         item.endedAt(),
         item.prNumber());
+  }
+
+  // A project belongs to one kind, so a project filter also names its kind; Pulumi is the default.
+  private static Workspace.Kind projectKind(String kind) {
+    if (kind == null || kind.isBlank()) {
+      return Workspace.Kind.pulumi;
+    }
+    try {
+      return Workspace.Kind.valueOf(kind);
+    } catch (IllegalArgumentException e) {
+      throw new BadRequestException("invalid kind");
+    }
   }
 
   private static String normalizeStatus(String status) {

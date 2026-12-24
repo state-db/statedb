@@ -20,6 +20,8 @@ public class StackCreator {
   @Inject ProjectUpserter projectUpserter;
 
   /**
+   * Creates a Pulumi stack, upserting its implicit project.
+   *
    * @throws StackAlreadyExistsException if {@code stackName} already exists under {@code (orgId,
    *     projectName)} — either because a prior call created it or because a concurrent caller raced
    *     this one to the same unique row.
@@ -58,6 +60,15 @@ public class StackCreator {
     state.persist();
 
     return new StackRef(
-        stack.id, workspace.id, orgId, orgName, projectName, stackName, 0, null, stack.visibility);
+        stack.id,
+        workspace.id,
+        orgId,
+        orgName,
+        projectName,
+        stackName,
+        0,
+        null,
+        stack.visibility,
+        Workspace.Kind.pulumi);
   }
 }

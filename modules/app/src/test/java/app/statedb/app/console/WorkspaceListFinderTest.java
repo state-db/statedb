@@ -125,12 +125,16 @@ class WorkspaceListFinderTest extends DatabaseTest {
 
     assertEquals(
         List.of("prod", "qa", "staging"),
-        finder.findVisibleToUser(user.id, "workspace-visible", "networking").stream()
+        finder
+            .findVisibleToUser(user.id, "workspace-visible", Workspace.Kind.pulumi, "networking")
+            .stream()
             .map(WorkspaceSummary::stackName)
             .toList());
     assertEquals(
-        List.of(), finder.findVisibleToUser(user.id, "workspace-visible", "missing-project"));
-    assertEquals(List.of(), finder.findVisibleToUser(user.id, "workspace-hidden", null));
+        List.of(),
+        finder.findVisibleToUser(
+            user.id, "workspace-visible", Workspace.Kind.pulumi, "missing-project"));
+    assertEquals(List.of(), finder.findVisibleToUser(user.id, "workspace-hidden", null, null));
   }
 
   @Test

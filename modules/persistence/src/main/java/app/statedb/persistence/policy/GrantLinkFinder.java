@@ -21,7 +21,7 @@ public class GrantLinkFinder {
   public List<GrantLink> all() {
     return em.createQuery(
             "select new app.statedb.persistence.policy.GrantLink("
-                + "g.id, g.templateId, g.principalUserId, o.name, so.name, sp.name, s.name) "
+                + "g.id, g.templateId, g.principalUserId, o.name, so.name, sp.name, s.name, s.kind) "
                 + "from PolicyGrant g "
                 + "join Organization o on o.id = g.orgId "
                 + "left join Stack s on s.id = g.resourceStackId "

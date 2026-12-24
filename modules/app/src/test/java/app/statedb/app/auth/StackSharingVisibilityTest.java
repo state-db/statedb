@@ -247,7 +247,9 @@ class StackSharingVisibilityTest extends DatabaseTest {
         requiringNew()
             .call(
                 () ->
-                    stackListFinder.findVisibleToUserInOrg(serviceUserId, acmeId, null).stream()
+                    stackListFinder
+                        .findVisibleToUserInOrg(serviceUserId, acmeId, null, null)
+                        .stream()
                         .map(StackSummary::stackName)
                         .collect(Collectors.toSet()));
     assertEquals(Set.of(INTERNAL_STACK, PRIVATE_STACK), listed);

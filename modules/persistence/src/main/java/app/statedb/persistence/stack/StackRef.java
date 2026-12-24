@@ -16,4 +16,11 @@ public record StackRef(
     String stackName,
     int version,
     UUID activeUpdateId,
-    String visibility) {}
+    String visibility,
+    Workspace.Kind kind) {
+
+  /** The project segment of the stack's console path and Cedar name. */
+  public String pathProject() {
+    return kind.pathProject(projectName);
+  }
+}

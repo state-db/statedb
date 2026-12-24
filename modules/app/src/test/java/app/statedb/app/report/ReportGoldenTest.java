@@ -20,6 +20,7 @@ import app.statedb.persistence.report.MarkdownReportRenderer;
 import app.statedb.persistence.report.RenderedReport;
 import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -127,7 +128,8 @@ class ReportGoldenTest extends DatabaseTest {
             "dev",
             0,
             null,
-            "internal");
+            "internal",
+            Workspace.Kind.pulumi);
     StackUpdate update = new StackUpdate();
     update.id = UUID.nameUUIDFromBytes(("update-" + corpus).getBytes(StandardCharsets.UTF_8));
     update.stackId = ref.stackId();

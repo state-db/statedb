@@ -49,8 +49,8 @@ public class StackEntityLoader implements EntityLoader<StackRef> {
 
   public static CedarResource stackResource(StackRef ref) {
     EntityUID orgUid = CedarEntities.org(ref.orgName());
-    EntityUID projectUid = CedarEntities.project(ref.orgName(), ref.projectName());
-    EntityUID stackUid = CedarEntities.stack(ref.orgName(), ref.projectName(), ref.stackName());
+    EntityUID projectUid = CedarEntities.project(ref.orgName(), ref.pathProject());
+    EntityUID stackUid = CedarEntities.stack(ref.orgName(), ref.pathProject(), ref.stackName());
 
     // Each resource carries its resource name as an `id` attribute so policies can pattern-match it
     // IAM-style (e.g. a Deny on `resource.id like "statedb:stack:*/prod"`). The Cedar entity id and
@@ -60,7 +60,7 @@ public class StackEntityLoader implements EntityLoader<StackRef> {
     Entity project =
         new Entity(
             projectUid,
-            idAttr(ResourceName.project(ref.orgName(), ref.projectName())),
+            idAttr(ResourceName.project(ref.orgName(), ref.pathProject())),
             Set.of(orgUid));
     Entity stack =
         new Entity(
@@ -68,7 +68,7 @@ public class StackEntityLoader implements EntityLoader<StackRef> {
             Map.of(
                 "id",
                 new PrimString(
-                    ResourceName.stack(ref.orgName(), ref.projectName(), ref.stackName())),
+                    ResourceName.stack(ref.orgName(), ref.pathProject(), ref.stackName())),
                 "visibility",
                 new PrimString(ref.visibility())),
             Set.of(projectUid));

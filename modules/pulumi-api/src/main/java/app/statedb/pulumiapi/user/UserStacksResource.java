@@ -4,6 +4,7 @@ import app.statedb.persistence.auth.AuthenticatedPrincipal;
 import app.statedb.persistence.authz.CurrentPrincipal;
 import app.statedb.persistence.stack.StackListFinder;
 import app.statedb.persistence.stack.StackSummary;
+import app.statedb.persistence.stack.Workspace;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.inject.Inject;
@@ -31,11 +32,12 @@ public class UserStacksResource {
     String projectFilter = (project == null || project.isBlank()) ? null : project;
     // Single-org credentials see only their scoped org; all-current-memberships credentials span
     // every org the actor belongs to.
+    Workspace.Kind pulumi = Workspace.Kind.pulumi;
     List<StackSummary> rows =
         p.credentialScope()
             .singleOrgId()
-            .map(orgId -> finder.findVisibleToUserInOrg(p.userId(), orgId, projectFilter))
-            .orElseGet(() -> finder.findVisibleToUser(p.userId(), projectFilter));
+            .map(orgId -> finder.findVisibleToUserInOrg(p.userId(), orgId, pulumi, projectFilter))
+            .orElseGet(() -> finder.findVisibleToUser(p.userId(), null, pulumi, projectFilter));
     List<StackSummaryDto> dtos =
         rows.stream()
             .filter(s -> p.reaches(s.projectName(), s.stackName()))

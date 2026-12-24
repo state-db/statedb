@@ -1,5 +1,6 @@
 package app.statedb.persistence.policy;
 
+import app.statedb.persistence.stack.Workspace;
 import java.util.UUID;
 
 /**
@@ -13,4 +14,5 @@ public record GrantLink(
     String orgName,
     String stackOrg,
     String stackProject,
-    String stackName) {}
+    String stackName,
+    Workspace.Kind stackKind) {}

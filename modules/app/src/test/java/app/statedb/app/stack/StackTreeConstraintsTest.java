@@ -4,20 +4,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import app.statedb.app.DatabaseTest;
+import app.statedb.persistence.RequestValidationException;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.stack.Project;
+import app.statedb.persistence.stack.ProjectUpserter;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.stack.Workspace;
 import io.quarkus.hibernate.orm.panache.Panache;
 import io.quarkus.test.TestTransaction;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /** Schema-contract tests for the stack-tree tables. */
 @QuarkusTest
 class StackTreeConstraintsTest extends DatabaseTest {
+
+  @Inject ProjectUpserter projectUpserter;
 
   @Test
   @TestTransaction
@@ -34,6 +39,117 @@ class StackTreeConstraintsTest extends DatabaseTest {
     dup.orgId = orgA.id;
     dup.name = "shared";
     assertThrows(Exception.class, dup::persistAndFlush);
+  }
+
+  @Test
+  @TestTransaction
+  void aPulumiStackCannotTakeATerraformProjectsName() {
+    Organization org = newOrg("acme-proj-kind");
+    org.persistAndFlush();
+    persistProject(org.id, "networking", Workspace.Kind.tofu);
+
+    assertThrows(
+        RequestValidationException.class, () -> projectUpserter.upsert(org.id, "networking"));
+  }
+
+  @Test
+  @TestTransaction
+  void theStatementsOfTheReleaseBeforeKindsStillCreateAStack() {
+    Organization org = newOrg("acme-no-kind");
+    org.persistAndFlush();
+    Workspace workspace = persistWorkspace(org.id);
+    var em = Panache.getEntityManager();
+    UUID projectId = UUID.randomUUID();
+    em.createNativeQuery(
+            "INSERT INTO projects (id, org_id, name) VALUES (?1, ?2, 'web') "
+                + "ON CONFLICT (org_id, name) DO NOTHING")
+        .setParameter(1, projectId)
+        .setParameter(2, org.id)
+        .executeUpdate();
+    int stacks =
+        em.createNativeQuery(
+                "INSERT INTO stacks (id, org_id, project_id, workspace_id, name, version) "
+                    + "VALUES (?1, ?2, ?3, ?4, 'dev', 0)")
+            .setParameter(1, UUID.randomUUID())
+            .setParameter(2, org.id)
+            .setParameter(3, projectId)
+            .setParameter(4, workspace.id)
+            .executeUpdate();
+
+    assertEquals(1, stacks);
+    assertEquals(projectId, projectUpserter.upsert(org.id, "web"));
+  }
+
+  @Test
+  @TestTransaction
+  void aStackLivesOnlyInAProjectOfItsKind() {
+    Organization org = newOrg("acme-kind-mismatch");
+    org.persistAndFlush();
+    Project terraform = persistProject(org.id, "net", Workspace.Kind.tofu);
+
+    Stack pulumiStack = new Stack();
+    pulumiStack.orgId = org.id;
+    pulumiStack.projectId = terraform.id;
+    pulumiStack.workspaceId = persistWorkspace(org.id).id;
+    pulumiStack.name = "dev";
+    assertThrows(Exception.class, pulumiStack::persistAndFlush);
+  }
+
+  @Test
+  @TestTransaction
+  void aWorkspaceKindMustMatchItsStack() {
+    Organization org = newOrg("acme-workspace-kind");
+    org.persistAndFlush();
+    Project terraform = persistProject(org.id, "net", Workspace.Kind.tofu);
+
+    Stack stack = new Stack();
+    stack.orgId = org.id;
+    stack.projectId = terraform.id;
+    stack.workspaceId = persistWorkspace(org.id).id;
+    stack.kind = Workspace.Kind.tofu;
+    stack.name = "dev";
+    assertThrows(Exception.class, stack::persistAndFlush);
+  }
+
+  @Test
+  @TestTransaction
+  void terraformWorkspaceNamesAreUniquePerOrg() {
+    Organization org = newOrg("acme-tofu-names");
+    org.persistAndFlush();
+    Project net = persistProject(org.id, "net", Workspace.Kind.tofu);
+    Project app = persistProject(org.id, "app", Workspace.Kind.tofu);
+    persistTofuStack(org.id, net.id, "prod");
+
+    assertThrows(Exception.class, () -> persistTofuStack(org.id, app.id, "prod"));
+  }
+
+  @Test
+  @TestTransaction
+  void dashIsNotAPulumiProjectName() {
+    Organization org = newOrg("acme-dash");
+    org.persistAndFlush();
+
+    assertThrows(Exception.class, () -> persistProject(org.id, "-", Workspace.Kind.pulumi));
+  }
+
+  @Test
+  @TestTransaction
+  void anOrgHasOneDefaultTerraformProject() {
+    Organization org = newOrg("acme-default");
+    org.persistAndFlush();
+    Project first = new Project();
+    first.orgId = org.id;
+    first.kind = Workspace.Kind.tofu;
+    first.name = "default";
+    first.isDefault = true;
+    first.persistAndFlush();
+
+    Project second = new Project();
+    second.orgId = org.id;
+    second.kind = Workspace.Kind.tofu;
+    second.name = "other";
+    second.isDefault = true;
+    assertThrows(Exception.class, second::persistAndFlush);
   }
 
   @Test
@@ -175,11 +291,31 @@ class StackTreeConstraintsTest extends DatabaseTest {
   }
 
   private static Project persistProject(UUID orgId, String name) {
+    return persistProject(orgId, name, Workspace.Kind.pulumi);
+  }
+
+  private static Project persistProject(UUID orgId, String name, Workspace.Kind kind) {
     Project p = new Project();
     p.orgId = orgId;
     p.name = name;
+    p.kind = kind;
     p.persistAndFlush();
     return p;
+  }
+
+  private static Stack persistTofuStack(UUID orgId, UUID projectId, String name) {
+    Workspace w = new Workspace();
+    w.orgId = orgId;
+    w.kind = Workspace.Kind.tofu;
+    w.persistAndFlush();
+    Stack s = new Stack();
+    s.orgId = orgId;
+    s.projectId = projectId;
+    s.workspaceId = w.id;
+    s.kind = Workspace.Kind.tofu;
+    s.name = name;
+    s.persistAndFlush();
+    return s;
   }
 
   private static Workspace persistWorkspace(UUID orgId) {
