@@ -8,6 +8,11 @@ body.
 
 ### Added
 
+- An audit log for organization owners and site administrators, under **Manage → Audit log**: who
+  force-unlocked, imported, renamed, or deleted a stack, changed tokens or members, signed in,
+  exported state, or decrypted secrets. Management events are kept for 365 days and state and secret
+  access for 90 by default.
+
 - Service tokens can be limited to a subset of an organization's stacks by name
   pattern: all except those matching patterns such as `prod` or `*-prod`, or only those, such as
   `payments/*`. Stacks outside a token's scope do not exist as far as the token can tell.

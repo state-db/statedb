@@ -41,6 +41,9 @@ public class TestDb {
   static final List<String> RESET_ROOT_TABLES =
       List.of("organizations", "users", "oidc_providers", "vcs_app_registrations");
 
+  /** Tables with no reset root that {@link #reset()} clears directly. */
+  static final List<String> RESET_DIRECT_TABLES = List.of("audit_events", "audit_data_access");
+
   @Inject EntityManager em;
   @Inject javax.sql.DataSource dataSource;
   @Inject ApiTokenHasher tokenHasher;
@@ -84,6 +87,11 @@ public class TestDb {
       stmt.execute("SET LOCAL lock_timeout = '5s'");
       hadGrants = stmt.executeUpdate("DELETE FROM policy_grants") > 0;
       for (String table : RESET_ROOT_TABLES) {
+        stmt.executeUpdate("DELETE FROM " + table);
+      }
+      // Audit tables have no foreign keys; the purge flag is the only delete path.
+      stmt.execute("SELECT set_config('statedb.audit_purge', 'on', true)");
+      for (String table : RESET_DIRECT_TABLES) {
         stmt.executeUpdate("DELETE FROM " + table);
       }
       conn.commit();

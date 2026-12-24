@@ -2,6 +2,9 @@ package app.statedb.persistence.stack;
 
 import app.statedb.persistence.NameGrammar;
 import app.statedb.persistence.PersistenceExceptions;
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
 import app.statedb.persistence.lock.StackLockedException;
 import app.statedb.persistence.policy.PolicySetCache;
 import app.statedb.persistence.update.StackUpdate;
@@ -53,6 +56,8 @@ public class StackRenamer {
   @Inject CheckpointRenamer checkpointRenamer;
 
   @Inject PolicySetCache policySetCache;
+
+  @Inject AuditLog audit;
 
   /**
    * @return the id of the recorded {@code rename} update, or {@code null} if the rename was a
@@ -109,6 +114,12 @@ public class StackRenamer {
       installedSnapshotVersion = rewriteCheckpoint(state, ref.stackId(), targetName, targetProject);
     }
 
+    audit.record(
+        AuditAction.STACK_RENAME,
+        audit.stack(ref.stackId()),
+        AuditDetail.of(
+            "from", ref.projectName() + "/" + ref.stackName(),
+            "to", targetProject + "/" + targetName));
     return recordRename(
         stack, state, installedSnapshotVersion, startedByUserId, startedByApiTokenId);
   }

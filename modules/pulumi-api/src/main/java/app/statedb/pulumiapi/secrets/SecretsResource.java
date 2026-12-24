@@ -1,6 +1,9 @@
 package app.statedb.pulumiapi.secrets;
 
 import app.statedb.persistence.RequestValidationException;
+import app.statedb.persistence.audit.AuditTarget;
+import app.statedb.persistence.audit.DataAccessAction;
+import app.statedb.persistence.audit.DataAccessLog;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.StackEntityLoader;
@@ -40,6 +43,8 @@ public class SecretsResource {
 
   @Inject ServiceSecretsAead secretsAead;
 
+  @Inject DataAccessLog dataAccess;
+
   @POST
   @Path("encrypt")
   @Authorize(action = "stack:EncryptSecrets", loader = StackEntityLoader.class)
@@ -69,6 +74,11 @@ public class SecretsResource {
       throw new RequestValidationException("ciphertext is required");
     }
     String plaintext = decryptOne(request.ciphertext(), aad);
+    dataAccess.record(
+        DataAccessAction.SECRETS_DECRYPT,
+        AuditTarget.stack(authorized.subject(StackRef.class)),
+        1,
+        null);
     return new DecryptResponse(plaintext);
   }
 
@@ -93,6 +103,11 @@ public class SecretsResource {
       }
       out.put(ct, decryptOne(ct, aad));
     }
+    dataAccess.record(
+        DataAccessAction.SECRETS_DECRYPT,
+        AuditTarget.stack(authorized.subject(StackRef.class)),
+        out.size(),
+        null);
     return new BatchDecryptResponse(out);
   }
 

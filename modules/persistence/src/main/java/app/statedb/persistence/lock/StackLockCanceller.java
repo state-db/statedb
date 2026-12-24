@@ -1,5 +1,8 @@
 package app.statedb.persistence.lock;
 
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackRowLocks;
 import app.statedb.persistence.update.StackUpdate;
@@ -23,6 +26,7 @@ import java.util.UUID;
 public class StackLockCanceller {
 
   @Inject ReportDeliveryWorker reportDeliveryWorker;
+  @Inject AuditLog audit;
 
   @Transactional
   public void gracefulCancel(UUID leaseId, UUID stackId, UUID updateId) {
@@ -45,6 +49,11 @@ public class StackLockCanceller {
     }
 
     StackLock.delete("stackId = ?1 and updateId = ?2", stackId, updateId);
+    audit.record(
+        AuditAction.UPDATE_CANCEL,
+        audit.stack(stackId),
+        AuditDetail.of(
+            "updateId", updateId, "kind", u.kind.wireValue(), "status", u.status.wireValue()));
     markCancelled(u, stackId, updateId);
     return true;
   }
@@ -60,6 +69,10 @@ public class StackLockCanceller {
 
     UUID updateId = lock.updateId;
     StackLock.delete("id = ?1 and stackId = ?2", lockId, stackId);
+    audit.record(
+        AuditAction.LOCK_FORCE_UNLOCK,
+        audit.stack(stackId),
+        AuditDetail.of("lockId", lockId, "lockedBy", lock.lockedBy, "updateId", updateId));
     markCancelled(stackId, updateId);
     return true;
   }

@@ -1,6 +1,10 @@
 package app.statedb.consoleapi.token;
 
 import app.statedb.consoleapi.auth.SessionPrincipal;
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.audit.AuditTarget;
 import app.statedb.persistence.auth.ApiToken;
 import app.statedb.persistence.auth.AuthenticatedPrincipal;
 import app.statedb.persistence.authz.CurrentPrincipal;
@@ -27,6 +31,8 @@ public class TokensResource {
 
   @Inject AdminAllowList adminAllowList;
 
+  @Inject AuditLog audit;
+
   @GET
   @Produces(MediaType.APPLICATION_JSON)
   public List<TokenDto> list() {
@@ -47,6 +53,10 @@ public class TokensResource {
             && !adminAllowList.isAdmin(caller.iss(), caller.sub()))) {
       throw new NotFoundException();
     }
+    audit.record(
+        AuditAction.TOKEN_REVOKE,
+        AuditTarget.token(token.orgId, token.id, token.description),
+        AuditDetail.of("kind", token.kind.name(), "expiresAt", token.expiresAt));
     token.delete();
     return Response.noContent().build();
   }

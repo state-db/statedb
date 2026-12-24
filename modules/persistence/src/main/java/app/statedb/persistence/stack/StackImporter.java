@@ -1,9 +1,13 @@
 package app.statedb.persistence.stack;
 
 import app.statedb.persistence.RequestValidationException;
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.util.UUID;
@@ -17,6 +21,8 @@ import java.util.UUID;
  */
 @ApplicationScoped
 public class StackImporter {
+
+  @Inject AuditLog audit;
 
   @Transactional
   public UUID importDeployment(
@@ -66,6 +72,11 @@ public class StackImporter {
     state.journalEntriesSinceCompaction = 0;
 
     stack.version++;
+    audit.record(
+        AuditAction.STATE_IMPORT,
+        audit.stack(stackId),
+        AuditDetail.of(
+            "updateId", update.id, "version", update.version, "resources", snapshot.resourceCount));
     return update.id;
   }
 }

@@ -1,7 +1,12 @@
 package app.statedb.persistence.identity;
 
 import app.statedb.persistence.RequestValidationException;
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.audit.AuditTarget;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 import jakarta.persistence.LockModeType;
 import jakarta.transaction.Transactional;
 import java.time.Instant;
@@ -9,6 +14,9 @@ import java.util.UUID;
 
 @ApplicationScoped
 public class OrgMembershipWriter {
+
+  @Inject AuditLog audit;
+
   @Transactional
   public MembershipResult add(UUID orgId, UUID userId, OrgMember.Role role) {
     lockOrg(orgId);
@@ -23,6 +31,7 @@ public class OrgMembershipWriter {
     member.userId = userId;
     member.role = role;
     member.persistAndFlush();
+    audit.record(AuditAction.MEMBER_ADD, target(orgId, user), AuditDetail.of("role", role.name()));
     return result(member, user);
   }
 
@@ -33,9 +42,16 @@ public class OrgMembershipWriter {
     OrgMember member = humanMember(orgId, userId);
     if (member.role == OrgMember.Role.owner && role != OrgMember.Role.owner)
       requireAnotherOwner(orgId);
+    User user = User.findById(userId);
+    if (member.role != role) {
+      audit.record(
+          AuditAction.MEMBER_ROLE_CHANGE,
+          target(orgId, user),
+          AuditDetail.of("from", member.role.name(), "to", role.name()));
+    }
     member.role = role;
     member.persistAndFlush();
-    return result(member, User.findById(userId));
+    return result(member, user);
   }
 
   @Transactional
@@ -44,6 +60,14 @@ public class OrgMembershipWriter {
     OrgMember member = humanMember(orgId, userId);
     if (member.role == OrgMember.Role.owner) requireAnotherOwner(orgId);
     member.delete();
+    audit.record(
+        AuditAction.MEMBER_REMOVE,
+        target(orgId, User.findById(userId)),
+        AuditDetail.of("role", member.role.name()));
+  }
+
+  private static AuditTarget target(UUID orgId, User user) {
+    return AuditTarget.member(orgId, user.id, user.email != null ? user.email : user.displayName);
   }
 
   private static OrgMember humanMember(UUID orgId, UUID userId) {

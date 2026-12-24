@@ -19,6 +19,7 @@ import { AdminProvidersPage } from "@/routes/admin-providers";
 import { AdminOrganizationsPage } from "@/routes/admin-orgs";
 import { AdminUsersPage } from "@/routes/admin-users";
 import { AdminOperationsPage } from "@/routes/admin-operations";
+import { AuditLogPage, canReadAuditLog } from "@/routes/audit-log";
 import {
   AdminServiceTokensPage,
   canManageServiceTokens,
@@ -365,6 +366,27 @@ const adminOperationsRoute = createRoute({
   component: AdminOperationsPage,
 });
 
+const auditRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "admin/audit",
+  validateSearch: (search: Record<string, unknown>): { org?: string; targetId?: string; target?: string } => ({
+    org: typeof search.org === "string" ? search.org : undefined,
+    targetId: typeof search.targetId === "string" ? search.targetId : undefined,
+    target: typeof search.target === "string" ? search.target : undefined,
+  }),
+  component: AuditRoute,
+});
+
+function AuditRoute() {
+  const { user, selectedOrg } = useShell();
+  const search = auditRoute.useSearch();
+  return canReadAuditLog(user, search.org) ? (
+    <AuditLogPage key={JSON.stringify(search)} user={user} selectedOrg={selectedOrg} search={search} />
+  ) : (
+    <Navigate to="/console" replace />
+  );
+}
+
 const routeTree = rootRoute.addChildren([
   rootIndexRedirectRoute,
   accountTokensRedirectRoute,
@@ -384,6 +406,7 @@ const routeTree = rootRoute.addChildren([
     integrationsRoute,
     adminOrgMembersRoute,
     adminTokensRoute,
+    auditRoute,
     adminRoute.addChildren([
       adminIndexRoute,
       adminProvidersRoute,

@@ -3,6 +3,9 @@ package app.statedb.consoleapi.org;
 import app.statedb.consoleapi.auth.SessionPrincipal;
 import app.statedb.persistence.NameGrammar;
 import app.statedb.persistence.RequestValidationException;
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.audit.AuditTarget;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.SiteEntityLoader;
 import app.statedb.persistence.identity.Organization;
@@ -41,6 +44,7 @@ public class AdminOrganizationsResource {
 
   @Inject OrganizationInventoryFinder organizationInventoryFinder;
   @Inject PolicySetCache policySetCache;
+  @Inject AuditLog audit;
 
   @GET
   public List<OrganizationDto> list() {
@@ -70,6 +74,7 @@ public class AdminOrganizationsResource {
     org.name = name;
     org.displayName = body.displayName.trim();
     org.persistAndFlush();
+    audit.record(AuditAction.ORG_CREATE, AuditTarget.org(org.id, org.name), null);
     return dto(org, 0, 0);
   }
 
@@ -85,6 +90,7 @@ public class AdminOrganizationsResource {
     }
     policySetCache.reloadAfterCommit();
     org.delete();
+    audit.record(AuditAction.ORG_DELETE, AuditTarget.org(org.id, org.name), null);
     return Response.ok().build();
   }
 

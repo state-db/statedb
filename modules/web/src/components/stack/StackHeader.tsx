@@ -2,7 +2,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { TabsIndicator, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
-import { ArrowUpRight, ChevronDown, Download, Layers, Lock, RefreshCw } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Download, Layers, Lock, RefreshCw, ScrollText } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
@@ -28,6 +28,7 @@ export function StackHeader({
   onSelectStack,
   onRefresh,
   isRefreshing,
+  canReadAudit = false,
 }: {
   detail: StackDetail;
   outputCount: number;
@@ -35,12 +36,14 @@ export function StackHeader({
   onSelectStack?: (name: string) => void;
   onRefresh?: () => Promise<unknown> | void;
   isRefreshing?: boolean;
+  canReadAudit?: boolean;
 }) {
   const titleId = useId();
   const [isDownloading, setIsDownloading] = useState(false);
   const { org, project, name, version, lastUpdate, lock } = detail;
   const running = lastUpdate?.status === "in-progress";
   const siblings = siblingStacks.filter((item) => item.stack !== name);
+  const auditTarget = `${project}/${name}`;
 
   async function downloadState() {
     setIsDownloading(true);
@@ -111,6 +114,17 @@ export function StackHeader({
             </div>
           </div>
 
+          <div className="flex items-center gap-1.5">
+          {canReadAudit && (
+            <Button
+              render={<Link to="/console/admin/audit" search={{ org, targetId: detail.id, target: auditTarget }} />}
+              aria-label={`View audit log for ${auditTarget}`}
+              className={sdkButtonClass("ghost", "sm")}
+            >
+              <ScrollText size={14} aria-hidden="true" />
+              Audit log
+            </Button>
+          )}
           <Toolbar aria-label="Stack actions" className="flex items-center gap-1.5">
             {onRefresh && (
               <ToolbarButton
@@ -131,6 +145,7 @@ export function StackHeader({
               Download state
             </ToolbarButton>
           </Toolbar>
+          </div>
         </div>
 
         <dl className="my-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border pt-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] sm:gap-6">

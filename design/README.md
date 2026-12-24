@@ -11,7 +11,7 @@ you want to understand:
 | Area | Reference |
 | --- | --- |
 | State storage | [Database model](db-schema.md), [Pulumi state lifecycle](pulumi-state-lifecycle.md) |
-| Access control | [Authentication and authorization](auth.md), [Stack visibility and grants](stack-sharing.md) |
+| Access control | [Authentication and authorization](auth.md), [Stack visibility and grants](stack-sharing.md), [Audit log](audit.md) |
 | Encryption | [Service secrets](secrets.md) |
 | Browser and reports | [Console](console-ux.md), [GitHub PR reports](pr-enrichment.md) |
 | Runtime | [Load and recovery](load-resilience.md), [Native image](native-image.md) |

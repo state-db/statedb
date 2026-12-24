@@ -1,6 +1,10 @@
 package app.statedb.persistence.identity;
 
 import app.statedb.persistence.RequestValidationException;
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.audit.AuditTarget;
 import app.statedb.persistence.auth.ApiToken;
 import app.statedb.persistence.auth.ApiToken.AccessProfile;
 import app.statedb.persistence.auth.ApiTokenHasher;
@@ -35,6 +39,7 @@ public class ServiceAccountCreator {
   static final Set<Integer> ALLOWED_TTLS = Set.of(30, 90, 365);
 
   @Inject ApiTokenHasher hasher;
+  @Inject AuditLog audit;
 
   /** The raw token to display once, plus the account it belongs to. */
   public record MintedServiceAccount(
@@ -114,6 +119,22 @@ public class ServiceAccountCreator {
     token.expiresAt = expiresAt;
     token.createdByUserId = createdByUserId;
     token.persistAndFlush();
+    audit.record(
+        AuditAction.TOKEN_CREATE,
+        AuditTarget.token(orgId, token.id, account.displayName),
+        AuditDetail.of(
+            "serviceAccountId",
+            account.id,
+            "accessProfile",
+            accessProfile.name(),
+            "stackScope",
+            stackScope.mode().name(),
+            "stackPatterns",
+            stackScope.stored(),
+            "expiresInDays",
+            expiresInDays,
+            "expiresAt",
+            expiresAt));
 
     return new MintedServiceAccount(
         account.id, account.displayName, rawToken, expiresAt, accessProfile, stackScope);

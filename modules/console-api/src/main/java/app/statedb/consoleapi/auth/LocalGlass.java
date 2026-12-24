@@ -9,6 +9,7 @@ import jakarta.inject.Inject;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.Optional;
+import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
@@ -84,8 +85,8 @@ public class LocalGlass {
    * Delegates to {@link BootstrapProvisioner#upsertBootstrapUser()} so concurrent logins (and
    * boot-time provisioning) converge on one atomic {@code ON CONFLICT} insert.
    */
-  public void ensureAdminUser() {
-    QuarkusTransaction.requiringNew().run(provisioner::upsertBootstrapUser);
+  public UUID ensureAdminUser() {
+    return QuarkusTransaction.requiringNew().call(provisioner::upsertBootstrapUser);
   }
 
   public static boolean isLoopback(SocketAddress remote) {

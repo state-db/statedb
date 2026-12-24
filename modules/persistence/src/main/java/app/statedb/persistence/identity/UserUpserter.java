@@ -5,6 +5,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
+import java.util.UUID;
 
 /**
  * Provisions/refreshes the console {@code users} row from Quarkus's OIDC authentication-completion
@@ -25,23 +26,27 @@ public class UserUpserter {
 
   @Inject EntityManager em;
 
+  /** Returns the user's id, new or existing. */
   @Transactional
-  public void upsertOnLogin(String iss, String sub, String email, String displayName) {
-    em.createNativeQuery(
-            """
-            INSERT INTO users (id, iss, sub, email, display_name, last_login_at)
-            VALUES (:id, :iss, :sub, :email, :display, now())
-            ON CONFLICT (iss, sub) DO UPDATE
-              SET email = EXCLUDED.email,
-                  display_name = EXCLUDED.display_name,
-                  last_login_at = now(),
-                  updated_at = now()
-            """)
-        .setParameter("id", PersistenceIds.newId())
-        .setParameter("iss", iss)
-        .setParameter("sub", sub)
-        .setParameter("email", email)
-        .setParameter("display", displayName)
-        .executeUpdate();
+  public UUID upsertOnLogin(String iss, String sub, String email, String displayName) {
+    Object id =
+        em.createNativeQuery(
+                """
+                INSERT INTO users (id, iss, sub, email, display_name, last_login_at)
+                VALUES (:id, :iss, :sub, :email, :display, now())
+                ON CONFLICT (iss, sub) DO UPDATE
+                  SET email = EXCLUDED.email,
+                      display_name = EXCLUDED.display_name,
+                      last_login_at = now(),
+                      updated_at = now()
+                RETURNING id
+                """)
+            .setParameter("id", PersistenceIds.newId())
+            .setParameter("iss", iss)
+            .setParameter("sub", sub)
+            .setParameter("email", email)
+            .setParameter("display", displayName)
+            .getSingleResult();
+    return (UUID) id;
   }
 }

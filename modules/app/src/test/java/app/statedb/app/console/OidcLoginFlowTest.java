@@ -1,5 +1,6 @@
 package app.statedb.app.console;
 
+import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.emptyOrNullString;
 import static org.hamcrest.Matchers.equalTo;
@@ -10,6 +11,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import app.statedb.app.DatabaseTest;
+import app.statedb.app.audit.AuditEvents;
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditEvent;
 import app.statedb.persistence.identity.User;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -137,6 +141,19 @@ class OidcLoginFlowTest extends DatabaseTest {
         User.count("iss = ?1 and sub = ?2", "https://server.example.com", "123456"),
         "callback completion provisions the user atomically");
 
+    AuditEvent signIn = AuditEvents.only(AuditAction.LOGIN);
+    User user =
+        requiringNew()
+            .call(
+                () ->
+                    User.<User>find("iss = ?1 and sub = ?2", "https://server.example.com", "123456")
+                        .firstResult());
+    assertEquals(user.id, signIn.actorUserId);
+    assertEquals("console_session", signIn.actorCredential);
+    assertEquals(AuditEvent.Outcome.succeeded, signIn.outcome);
+    assertEquals(PROVIDER, signIn.detail.get("provider").asText());
+    assertNotNull(signIn.clientIp, "sign-in records the client IP");
+
     // 4. /api/user works immediately with the callback's session, without following /flow. The mock
     // id token carries no email/name claims, so those are null; id/siteAdmin/organizations remain.
     given()
@@ -150,6 +167,8 @@ class OidcLoginFlowTest extends DatabaseTest {
         .body("sub", equalTo("123456"))
         .body("siteAdmin", equalTo(false))
         .body("organizations", hasSize(0));
+
+    assertEquals(1, AuditEvents.of(AuditAction.LOGIN).size(), "a session request is not a sign-in");
   }
 
   private static Cookie sessionCookie(Response response) {

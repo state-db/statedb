@@ -202,6 +202,7 @@ async function renderStack({
   detail = makeStackDetail(),
   initialTab = "resources",
   isAdmin = true,
+  canReadAudit = false,
   siblingStacks = [],
   onSelectStack = mock(() => {}),
   onForceUnlock = mock(() => {}),
@@ -213,6 +214,7 @@ async function renderStack({
   activity?: UpdateHistoryPage["updates"];
   initialTab?: StackTab;
   isAdmin?: boolean;
+  canReadAudit?: boolean;
   siblingStacks?: Workspace[];
   onSelectStack?: (stackName: string) => void;
   onForceUnlock?: () => void;
@@ -235,6 +237,7 @@ async function renderStack({
         tab={tab}
         onTabChange={setTab}
         isAdmin={isAdmin}
+        canReadAudit={canReadAudit}
         siblingStacks={siblingStacks}
         onSelectStack={onSelectStack}
         onRefresh={() => {}}
@@ -318,6 +321,21 @@ describe("Stack detail workspace", () => {
     expect(screen.getByText("bucketName")).toBeTruthy();
     expect(document.body.textContent).not.toContain("never-show-this-secret");
     assertEveryControlNamed();
+  });
+
+  test("links an owner to the stack's audit events", async () => {
+    await renderStack({ canReadAudit: true });
+    const link = screen.getByRole("link", { name: "View audit log for platform/prod" });
+    const href = new URL(link.getAttribute("href") ?? "", "http://console.test");
+    expect(href.pathname).toBe("/console/admin/audit");
+    expect(href.searchParams.get("org")).toBe("acme");
+    expect(href.searchParams.get("target")).toBe("platform/prod");
+    expect(href.searchParams.get("targetId")).toBeTruthy();
+  });
+
+  test("hides the audit link from readers who cannot audit", async () => {
+    await renderStack();
+    expect(screen.queryByRole("link", { name: /^View audit log/ })).toBeNull();
   });
 
   test("keeps pending-delete copies of a replaced resource distinct from the live resource", async () => {

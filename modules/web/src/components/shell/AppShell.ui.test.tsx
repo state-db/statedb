@@ -98,7 +98,7 @@ describe("AppShell", () => {
     const orgs = within(nav).getByRole("link", { name: "Orgs" });
     expect(orgs.getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: "Stacks" }).getAttribute("aria-current")).toBeNull();
-    for (const name of ["Tokens", "Integrations", "Providers", "Users", "Service tokens", "Operations"]) {
+    for (const name of ["Tokens", "Integrations", "Providers", "Users", "Service tokens", "Operations", "Audit log"]) {
       expect(within(nav).getByRole("link", { name })).toBeTruthy();
     }
     expect(within(nav).getByRole("list", { name: "Manage" })).toBeTruthy();
