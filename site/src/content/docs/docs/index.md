@@ -1,78 +1,55 @@
 ---
 title: What is statedb?
-description: What statedb stores, how it fits into the Pulumi CLI workflow, and the vocabulary used throughout these docs.
+description: Self-hosted state backend and web console for Pulumi, Terraform and OpenTofu, backed by PostgreSQL.
 ---
 
-statedb is a state backend for the Pulumi CLI that you run yourself. It keeps
-checkpoints, update history, users, and tokens in a PostgreSQL database you
-control, and gives you a console to browse them.
+statedb is a self-hosted state backend and web console for Pulumi, Terraform and
+OpenTofu, backed by PostgreSQL.
 
-The CLI needs no plugin or patched build. Point Pulumi at your own URL:
+Terraform and OpenTofu support is in beta and requires statedb 0.3.0 or later.
 
-```sh
-pulumi login https://statedb.example.com/pulumi
-```
+- [Pulumi quickstart](/docs/quickstart/) — evaluate locally with Docker Compose
+  or connect an existing statedb host.
+- [Terraform and OpenTofu quickstart](/docs/terraform/) — connect a workspace
+  over HTTPS with the `cloud` block and write your first state version.
 
-From that point, `preview`, `up`, `refresh`, and `destroy` behave as they do on
-any other backend. Only the place the state is stored, and who can see it,
-differs.
+## How each CLI maps to statedb
 
-## Concepts
+Your unmodified CLI runs on your machine or in CI and calls cloud providers
+directly. statedb never runs Pulumi, Terraform, or OpenTofu and never receives
+your cloud credentials.
 
-**Organization** is the tenancy boundary. Users, service accounts, and stacks
-all belong to an organization, and every access grant is scoped to one. A single
-deployment can host as many as you need.
+| Tool | Hierarchy and state artifact |
+| --- | --- |
+| Pulumi | `project → stack → checkpoint` |
+| Terraform and OpenTofu | `project → workspace → state version` |
 
-**Projects and Stacks** mean what they mean in `Pulumi.yaml` and `pulumi stack init`.
+A `pulumi preview` records engine events and expected changes while leaving the
+stack's checkpoint unchanged. A local `terraform plan` or `tofu plan` reads
+stored state without modifying the workspace's current state version; CI
+workflows can upload masked plans and drift checks for review alongside state
+history.
 
-**Update** is one run of `up`, `preview`, `refresh`, or `destroy`. statedb
-records each update's events alongside the checkpoint it produced, which is what
-the console's history view reads back.
+## Shared tenancy and runtime
 
-**Lease** is the exclusive claim a running update holds on its stack. Only one
-update can hold a stack's lease at a time, which is how two engineers running
-`pulumi up` against the same stack cannot corrupt each other's work. A lease
-expires five minutes after its last renewal, so an interrupted run releases the
-stack on its own.
-
-## What statedb stores
-
-- Pulumi checkpoints, along with stack metadata, tags, and rename history
-- Every update's events and its pending-operation recovery data
-- Organizations, users, roles, per-stack grants, and tokens
-- The keyset for the service-managed secrets provider, kept apart from
-  checkpoint data
-
-Everything above lives in PostgreSQL. There is no queue, object store, or second
-application process to operate.
-
-## How it runs
-
-statedb ships as a single container that serves both surfaces: the Pulumi API
-your CLI talks to, and the web console, on the same origin. It manages its own
-database schema, applying any pending changes at startup before it accepts
-traffic, so an upgrade is just a new image.
-
-Point the container at a managed PostgreSQL instance and your provider handles
-backups, patching, and failover, while your container platform handles rollouts
-and health checks.
-
-Replicas share the database, so you can run several behind a load balancer.
-Update leases and session state both live in PostgreSQL, so a request can land on
-any healthy replica.
+Stacks and workspaces share the same organizations, OpenID Connect sign-in,
+[Cedar](https://www.cedarpolicy.com/) roles and grants, scoped service tokens,
+audit logs, and history views. Everything — Pulumi journals, compacted
+snapshots, engine events, and service-secret keysets, alongside workspace state
+versions, locks, memberships, and token hashes — lives in one PostgreSQL
+database with no external queue, cache, or object store. The application ships
+as one stateless container image serving the console and all CLI APIs, so you
+can run two or more replicas behind an HTTPS load balancer and back up the
+entire service by backing up PostgreSQL.
 
 ## Where to go next
 
-- [Quickstart](/docs/quickstart/) runs statedb locally with Docker Compose in
-  about five minutes.
-- [Choose an installation](/docs/install/) when you are ready to deploy it.
-- [Operate statedb](/docs/operations/) covers upgrades, backups, and
-  monitoring.
-- [Architecture](/docs/architecture/) explains how an update is stored and
-  links to the detailed design.
-- [Migrate stacks](/docs/migration/) moves existing stacks in or out, and
-  [Migrate from Pulumi Cloud](/docs/migrate-from-pulumi-cloud/) moves a whole
-  repository's stacks with their secrets.
+- [Choose an installation](/docs/install/) — deploy on Kubernetes, AWS
+  CloudFormation, or your own container platform.
+- [Use the console](/docs/management/) — browse inventory, resources, outputs,
+  runs, state history, and administrative controls.
+- [CLI compatibility](/docs/compatibility/) — check tested CLI and PostgreSQL
+  versions, supported operations, and recovery tests.
 
 :::note
 Pulumi is a trademark of Pulumi Corporation. statedb is an independent project.

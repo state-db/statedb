@@ -1,82 +1,83 @@
 ---
 title: Operate statedb
-description: Upgrades, backups, replicas, sizing, monitoring, and recovering an interrupted update.
+description: Upgrades, backups, replicas, sizing, monitoring, audit retention, and recovery for Pulumi stacks and Terraform or OpenTofu workspaces.
 ---
 
-Running statedb means running one stateless service and one PostgreSQL
-database. This page covers the work after installation. For the settings that
-get it started, see the [self-managed installation](/docs/deployment/).
+Operating statedb means running one stateless container service against one
+PostgreSQL database. For initial installation and environment variables, see
+[Self-managed installation](/docs/deployment/).
 
 ## Upgrades
 
-To upgrade, replace the application image. Every schema migration ships inside
-the image and runs at startup, before the new task accepts traffic, so there is
-no migration job to run.
+Replace the container image to upgrade. Schema migrations ship inside the image
+and run automatically under a PostgreSQL lock at startup before readiness
+passes:
 
-- Keep the old tasks serving until a new one reports ready, and enable
-  automatic rollback for a service that never becomes steady.
-- If a migration fails, the new task exits and the old tasks keep serving.
-- When several new tasks start together, one applies the migration while the
-  others wait on a database lock and then verify the result.
-- Give a stopping task more than 30 seconds before it is killed. statedb uses
-  that time to finish in-flight journal and event writes.
+- Keep existing tasks serving until a new task passes `/q/health/ready`, and
+  enable automatic deployment rollback if new tasks fail readiness.
+- If a migration fails, the new task exits while old tasks continue serving.
+- Allow stopping tasks more than 30 seconds of termination grace so in-flight
+  Pulumi journal batches, engine events, and workspace state uploads finish
+  cleanly.
 
-Old and new tasks overlap during a rollout, so each release's migrations are
-written to work with the previous release's image, and every release is tested
-by upgrading from the one before it. Upgrading one release at a time is
-therefore the tested path. Check the release notes for irreversible migrations
-before you roll back.
+Migrations are expand-only across adjacent releases and tested by upgrading from
+the previous release. Upgrade one release at a time and check the release notes
+before rolling back.
 
 ## Backups
 
-Every statedb record is in PostgreSQL: checkpoints, history, users,
-organizations, grants, token hashes, and the service secrets keyset. Your
-existing database backup covers all of it, whether that is managed snapshots,
-WAL archiving, or `pg_dump`.
+A single PostgreSQL backup — via managed snapshots, WAL archiving, or `pg_dump`
+— captures Pulumi checkpoints and journals, workspace state versions, run
+history, organizations, memberships, grants, token hashes, audit logs, and the
+Pulumi service secrets keyset together.
 
 :::caution
-The keyset for the service-managed secrets provider is in the same database.
-A backup holds everything needed to decrypt those secrets, so protect backups
-as carefully as the database.
+Protect database backups with the same controls as the live database. Backups
+contain the keyset for Pulumi's `service` secrets provider as well as raw
+Terraform and unencrypted OpenTofu state versions, which can hold secret values
+in plaintext. If you use OpenTofu client-side state encryption, back up your
+OpenTofu encryption keys independently — statedb never holds them.
 :::
 
-Test the restore. Restore into a separate database, start the same statedb
-version against it, and export a stack with the Pulumi CLI. That exercises the
-whole path from stored rows back to a checkpoint the CLI accepts.
+Test restores regularly in an isolated environment: restore into a separate
+PostgreSQL database, start the matching statedb version against it, and verify
+reads from the CLI using `pulumi stack export` for a Pulumi stack or
+`terraform state pull` / `tofu state pull` for a workspace. (CLI `state pull`
+verifies the raw stored state bytes, whereas **Download** in the web console
+returns a masked copy.)
 
 ## Replicas
 
-Update leases and background work are coordinated through PostgreSQL, so any
-healthy replica can serve any request. Every replica needs the same database
-and the same `STATEDB_SESSION_ENCRYPTION_SECRET`; without a shared secret, a
-browser session breaks when a request reaches a different replica.
+Locks, leases, and background workers coordinate through PostgreSQL, so a load
+balancer can route requests to any healthy replica. Configure every replica with
+the same database and the exact same `STATEDB_SESSION_ENCRYPTION_SECRET`.
 
-A stack grant change applies at once on the replica that made it. Other
-replicas check for grant changes on an interval and apply them within that
-interval:
+Per-stack and per-workspace grant changes apply immediately on the replica that
+wrote them and propagate to peer replicas on a poll interval:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `STATEDB_POLICY_RELOAD_POLL_INTERVAL` | `5s` | How often each replica checks for grant changes |
+| `STATEDB_POLICY_RELOAD_POLL_INTERVAL` | `5s` | How often each replica reloads grant changes |
 
 ## Sizing
 
-Rebuilding a checkpoint holds the whole deployment in memory, so memory use
-follows the size of your largest stacks and how many of them deploy at once.
-Start at 1 vCPU and 2 GiB per task. A task with 0.25 vCPU and 512 MiB is not
-enough for concurrent deploys of stacks with hundreds of resources.
+Start production replicas at 1 vCPU and 2 GiB RAM with an explicit container
+memory limit (the native heap is capped at 60% of container memory, leaving
+headroom for off-heap buffers and thread stacks).
 
-Set an explicit container memory limit. The heap is capped at 60% of it, and
-the rest is left for native libraries and thread stacks.
+- **Pulumi checkpoint assembly** holds an exported deployment in memory while
+  replaying journal entries onto the latest snapshot, so memory usage scales
+  with your largest concurrent Pulumi deployments.
+- **Pulumi journal and event batching** is controlled by:
 
-Two settings control how journal and event rows are written:
+  | Variable | Default | Meaning |
+  | --- | --- | --- |
+  | `STATEDB_DB_INSERT_BATCH_SIZE` | `50` | Rows per Pulumi journal or event insert batch (`0` disables batching) |
+  | `STATEDB_DB_REWRITE_BATCHED_INSERTS` | `true` | Rewrite batched inserts into multi-row SQL statements |
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `STATEDB_DB_INSERT_BATCH_SIZE` | `50` | Rows per insert batch |
-| `STATEDB_DB_REWRITE_BATCHED_INSERTS` | `true` | Send each batch as one multi-row statement |
-
-A batch size of `0` turns both off and writes one statement per row.
+- **Workspace state size** is bounded by the HTTP request body limit (`10 MB` by
+  default). Raise `QUARKUS_HTTP_LIMITS_MAX_BODY_SIZE` if you store larger raw
+  workspace state files.
 
 ## Health and monitoring
 
@@ -84,91 +85,109 @@ A batch size of `0` turns both off and writes one statement per row.
 | --- | --- | --- |
 | Readiness | `9000` | `/q/health/ready` |
 | Liveness | `9000` | `/q/health/live` |
-| Liveness, for a load balancer that cannot reach `9000` | `8080` | `/health/live` |
+| Liveness (public fallback when a load balancer cannot reach `9000`) | `8080` | `/health/live` |
 | Prometheus metrics | `9000` | `/q/metrics` |
 
-Readiness covers the database and an authorization self-test. The public
-`/health/live` never touches the database, so a task that is busy with Pulumi
-writes still answers it. It shows that the process is alive, not that it can
-accept writes.
+Readiness checks database connectivity and an authorization self-test. Public
+`/health/live` avoids database and worker threads so heavy write traffic cannot
+trip liveness probes.
 
-Watch the database connection pool first. The metrics include pool gauges, and
-statedb logs any request slower than 250 ms together with the pool's state, and
-any SQL statement slower than 100 ms. A pool that stays full means the database
-or the task count is the limit.
-
-Background workers poll the database every few seconds, so a serverless
-database that pauses when idle will not pause while statedb is running.
+Monitor database connection pool gauges first. statedb logs HTTP requests slower
+than 250 ms alongside pool statistics, and SQL statements slower than 100 ms.
+Because background workers poll PostgreSQL every few seconds, scale-to-zero
+serverless databases will remain awake while statedb runs.
 
 ## Audit log
 
-statedb records sensitive actions in its database. Management events cover
-force-unlocks, `pulumi cancel`, `pulumi stack import`, forced Terraform state
-writes that go back a serial or change lineage, stack and workspace deletes and
-renames, Terraform project changes and workspace moves, repository links,
-service token and personal CLI token creation and revocation, membership
-changes, organization creation and deletion, and console sign-ins, including
-break-glass. Each event names the actor, the client address, and the user
-agent, plus the token, organization, and target when the action has them.
+Management and data-access audit records are stored in PostgreSQL and pruned
+after their retention windows:
 
-State and secret access records every state export and download, secret
-decryption, and sensitive Terraform output read, including those made by
-`up`, `preview`, `plan`, and `apply`. Reads by one actor and credential on one
-stack or workspace are counted together in 15-minute windows, with the number
-of requests, the number of secrets or outputs read, up to 16 client
-addresses, and up to 16 names of the outputs and state versions read. Secret
-values, state, and tokens are never stored.
-
-Owners and site administrators read both under **Manage → Audit log** in the
-console.
-
-Rows are kept for a configurable period and then deleted:
+- **Management events** record the actor, client address, and user agent (plus
+  the token, organization, and target when applicable) for force-unlocks,
+  `pulumi cancel`, `pulumi stack import`, forced workspace state writes that
+  override serial or lineage checks, stack and workspace deletes and renames,
+  Terraform project changes and workspace moves, repository links, service and
+  personal CLI token creation and revocation, membership changes, organization
+  creation and deletion, and console sign-ins (including recovery login).
+- **State and secret access** counts every state export and download, secret
+  decryption, and sensitive workspace output read (including reads during `up`,
+  `preview`, `plan`, and `apply`) in 15-minute windows per actor, credential,
+  and target, recording request counts, secret or output counts, up to 16 client
+  addresses, and up to 16 output and state-version names. Secret values, state,
+  and raw tokens are never stored.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `STATEDB_AUDIT_RETENTION` | `365d` | How long management events are kept |
-| `STATEDB_AUDIT_DATA_ACCESS_RETENTION` | `90d` | How long state and secret access rows are kept after their 15-minute window ends |
+| `STATEDB_AUDIT_RETENTION` | `365d` | Retention for management audit events |
+| `STATEDB_AUDIT_DATA_ACCESS_RETENTION` | `90d` | Retention for 15-minute state and secret access windows after each window ends |
 
-The client address is the forwarded address when
-`QUARKUS_HTTP_PROXY_PROXY_ADDRESS_FORWARDING=true`, and the connecting address
-otherwise.
+Set `QUARKUS_HTTP_PROXY_PROXY_ADDRESS_FORWARDING=true` behind a trusted reverse
+proxy or load balancer so audit entries record the forwarded client IP rather
+than the connecting address.
 
 ## Drift status
 
-A stack or workspace's drift status comes from its latest drift check, which
-runs in the user's CI (see [Pulumi](/docs/management/#drift-detection) and
-[Terraform](/docs/terraform/#drift-detection)). A check older than the drift
-window shows as Unknown.
+A stack or workspace's drift status comes from its latest CI drift check (see
+[Pulumi PR reports and drift checks](/docs/pulumi/ci/#drift-detection),
+[Terraform and OpenTofu drift detection](/docs/terraform/drift/), and
+[Use the console](/docs/management/#drift-status)). Checks older than the drift
+window read as `Unknown`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `STATEDB_DRIFT_WINDOW` | `7d` | How long a drift check decides the status |
+| `STATEDB_DRIFT_WINDOW` | `7d` | Maximum age of a drift check before status becomes `Unknown` |
 
-## Interrupted updates
+## Recovery
 
-An update holds a lease on its stack and renews it while it runs. If the CLI
-dies, the lease expires five minutes after its last renewal and the next update
-takes over. statedb marks the interrupted update as failed. It does not undo any
-infrastructure change the CLI had already made.
+<span id="interrupted-updates"></span>
 
-- To release a stack sooner, run `pulumi cancel`, or use **Force-unlock** in the
-  console under **Manage → Operations**.
-- If the next update reports pending creates, a provider call may have finished
-  without its result being saved. Resolve them with
-  `pulumi refresh --clear-pending-creates` or `--import-pending-creates`.
+### Interrupted Pulumi updates
 
-If every statedb task is down for more than about two and a half minutes, a
-running CLI cannot renew its lease and its update fails. State already written
-is safe in PostgreSQL.
+A running Pulumi update holds a stack lease and renews it every 2.5 minutes
+(5-minute TTL). If the CLI is killed, the lease expires five minutes after its
+last renewal, statedb marks the abandoned update failed, and the next update can
+proceed.
+
+- To release the lease immediately after confirming the Pulumi process is gone,
+  run `pulumi cancel` or click **Force unlock** under **Manage → Operations →
+  Active locks**.
+- If the next run reports pending operations from in-flight provider calls,
+  reconcile them with `pulumi refresh --clear-pending-creates` or
+  `--import-pending-creates`.
+- If all statedb replicas are unreachable for more than 2.5 minutes, active
+  Pulumi updates fail lease renewal while committed journal entries remain
+  intact in PostgreSQL.
+
+### Locked workspaces
+
+Terraform and OpenTofu workspace locks do not expire on a timer; they stay held
+until unlocked.
+
+1. Confirm that the CLI process or CI job that acquired the lock has genuinely
+   stopped. Releasing a lock while a writer is still running causes that writer
+   to fail on its next state upload.
+2. To release your own abandoned lock, run
+   `terraform force-unlock <org>/<workspace>` or
+   `tofu force-unlock <org>/<workspace>`.
+3. To release a lock held by another user or a terminated CI service account, a
+   site administrator can use **Force unlock** under **Manage → Operations →
+   Active locks** in the console.
+
+See [State and recovery](/docs/terraform/state/) for restoring an earlier
+workspace state version.
 
 ## Losing the identity provider
 
-If your OpenID Connect provider is unavailable, existing CLI tokens keep working
-until they expire, and CI is unaffected because service-account tokens do not
-depend on it. To reach the console, use
-[recovery access](/docs/deployment/#recovery-access).
+During an OpenID Connect provider outage, existing personal CLI tokens and CI
+service tokens continue working until expiry. For emergency console access, see
+[Recovery access](/docs/deployment/#recovery-access).
 
 ## Moving off statedb
 
-State leaves the same way it arrives. [Migrate stacks](/docs/migration/) covers
-exporting a stack to another backend.
+- **Pulumi stacks**: export standard checkpoint JSON with `pulumi stack export`;
+  see [Migrate Pulumi stacks](/docs/migration/).
+- **Terraform and OpenTofu workspaces**: read the raw state file with
+  `terraform state pull` or `tofu state pull` (requires secret-read permission),
+  or replace the `cloud` block with another backend and run `init -migrate-state`.
+  Do not use the console's **Download state** button for migration, because
+  console downloads mask sensitive values as `[secret]`.

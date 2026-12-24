@@ -1,83 +1,90 @@
 ---
-title: Quickstart
-description: Run statedb locally with Docker Compose and connect the Pulumi CLI in a few minutes.
+title: Pulumi quickstart
+description: Evaluate statedb locally with Docker Compose or connect an existing host from the Pulumi CLI.
 ---
 
-Run statedb locally with Docker Compose, point a real Pulumi CLI at it, and
-watch a stack appear in the console. You need Docker and the Pulumi CLI, and
-about five minutes.
+For local evaluation, use Docker Compose and a Pulumi project. You need Docker
+and the Pulumi CLI.
 
-This is an evaluation setup. It uses a password sign-in instead of an identity
-provider and keeps everything on your machine, so it is not a template for a
-real deployment. When you are ready for that, see
-[choosing an installation](/docs/install/).
+If you already have a running HTTPS deployment, jump to
+[Connect the CLI](#connect-the-cli). For Terraform or OpenTofu workspaces, use
+the [Terraform and OpenTofu quickstart](/docs/terraform/) instead.
 
-## Start statedb
+## Start statedb and PostgreSQL
 
-Download the example stack and start it:
+Download the evaluation Compose file and start it:
 
 ```sh
 curl -O https://raw.githubusercontent.com/state-db/statedb/main/examples/compose.yml
 docker compose -f compose.yml up
 ```
 
-That starts statedb and a PostgreSQL database. The service creates its own
-schema on first boot, so there is nothing to migrate or seed by hand.
+statedb creates its database schema on first boot and creates an initial
+organization named `acme`.
 
-Open `http://localhost:8080` and sign in with the password `statedb`. The
-username is ignored. You land in an organization called `acme`, empty for now.
+Sign in at `http://localhost:8080` with any username and password `statedb`.
 
 :::caution
-The example file hard-codes a password and a session secret so the stack starts
-with no configuration, and it allows password sign-in from outside the
-container. That is fine on your laptop and unsafe anywhere else. A real
-deployment uses an identity provider, and password sign-in switches itself off
-as soon as one is enabled.
+The Compose file is for local evaluation on your machine only. It exposes
+loopback HTTP (`http://localhost:8080`), hard-codes a password and session
+secret, and sets `STATEDB_LOCAL_GLASS_ALLOW_REMOTE=true` for Docker port
+forwarding. For shared deployments, [choose an installation](/docs/install/)
+with HTTPS and an OpenID Connect provider.
 :::
 
 ## Connect the CLI
 
-In another terminal, log in against the local backend. The `/pulumi` suffix is required because the Pulumi API is mounted on that path:
+In your Pulumi project, in another terminal, log in to statedb. Keep the
+`/pulumi` path suffix, where the Pulumi HTTP protocol is mounted.
+
+Against the local Docker Compose evaluation stack:
 
 ```sh
 pulumi login http://localhost:8080/pulumi
 ```
 
-Your browser opens statedb, you sign in, and the CLI collects its token.
+Or against an existing HTTPS deployment:
 
-Now use Pulumi normally. From any project directory:
+```sh
+pulumi login https://statedb.example.com/pulumi
+```
+
+Approve the sign-in request in your browser so the CLI receives a personal
+token. Then initialize an unused stack name in your organization (for example,
+`acme/dev`) and run a preview:
 
 ```sh
 pulumi stack init acme/dev
 pulumi preview
 ```
 
-Refresh the console and the stack is there, with the update you just ran and the
-resources it planned.
+## Inspect the run in the console
 
-## Try the console
+Open **Stacks → `<project>` → dev → Runs** in the console and select the
+preview you just ran.
 
-To see more in the console, run a few more commands against the stack: `pulumi up`, a change, another `pulumi up`,
-then `pulumi destroy`. Each one shows up under the stack's activity, with its
-resource changes, duration, and result.
+A `pulumi preview` records engine events and shows expected resource changes
+without modifying the stack's checkpoint. Run `pulumi up` to create the
+checkpoint and populate the **Resources** and **Outputs** tabs:
 
-The [console guide](/docs/management/) covers the administrative screens:
-organizations, identity providers, service tokens, and the operations view for
-locks and compaction.
+```sh
+pulumi up
+```
 
-## Stop it
+## Stop the local evaluation stack
 
 ```sh
 docker compose -f compose.yml down
 ```
 
-That stops both containers and keeps the database volume, so the next `up`
-starts where you left off. Add `-v` to delete the data too.
+`down` stops both containers and retains the PostgreSQL volume for the next
+`up`. Pass `-v` to remove the database volume as well.
 
 ## Next steps
 
-For a real deployment, [choose an installation](/docs/install/). If you have
-stacks on another backend, [migrate one](/docs/migration/) next.
-
-Building from source is only necessary if you intend to change statedb itself;
-the repository's `CONTRIBUTING.md` covers that workflow.
+- [Migrate Pulumi stacks](/docs/migration/) — move existing checkpoints into or
+  out of statedb.
+- [Use the console](/docs/management/) — explore resource relationships, state
+  history, locks, compaction, and organization settings.
+- [Choose an installation](/docs/install/) — deploy statedb behind HTTPS with
+  OpenID Connect.

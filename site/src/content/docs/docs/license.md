@@ -1,41 +1,57 @@
 ---
-title: License and Pulumi compatibility
-description: state-db's open-source license and the basis for its Pulumi CLI compatibility.
+title: License and notices
+description: statedb's AGPL-3.0-only license, network source-code availability, Pulumi protocol attribution, and trademark notices.
 ---
 
-state-db is open-source software under the GNU Affero General Public License v3.0 only. The SPDX identifier is `AGPL-3.0-only`.
+statedb is open-source software licensed under the GNU Affero General Public
+License v3.0 only (`AGPL-3.0-only`).
 
-The repository [LICENSE](https://github.com/state-db/statedb/blob/main/LICENSE) contains the complete license text. That file is authoritative.
+The repository [LICENSE](https://github.com/state-db/statedb/blob/main/LICENSE)
+contains the authoritative license text. This page summarizes key terms and
+attributions; the `LICENSE` file controls if this summary differs.
 
 ## Source code for network users
 
-The AGPL includes a source-code requirement for modified software that users access over a network. Review section 13 of the license for the exact requirement.
+Section 13 of the AGPL requires operators who run a modified version of statedb
+over a network to offer the corresponding source code to network users of that
+modified service.
 
-The complete source for the official state-db service is available in the [state-db repository](https://github.com/state-db/statedb). This source includes the server, console, database migrations, access policies, and compatibility tests.
+The complete source code for official statedb releases — including the server,
+web console, Flyway migrations, Cedar policies, GitHub Action, and compatibility
+suites — is published in the
+[state-db/statedb repository](https://github.com/state-db/statedb). If you
+deploy a modified build, provide your network users with a clear link to the
+exact corresponding source.
 
-If you operate a modified version, give its network users a clear link to the corresponding source. The source must match the version that those users access.
+Third-party component attributions distributed with the server and web console
+are listed in
+[`NOTICE`](https://github.com/state-db/statedb/blob/main/NOTICE) and
+`THIRD-PARTY-NOTICES.txt` (also served by a running instance at
+`/THIRD-PARTY-NOTICES.txt`).
 
-This page summarizes the license. The [LICENSE](https://github.com/state-db/statedb/blob/main/LICENSE) text controls if this summary differs from it.
+## Pulumi protocol attribution
 
-## Why state-db can work with the Pulumi CLI
+Pulumi separates the CLI from the state backend protocol. statedb implements the
+HTTP state protocol used by the unmodified Pulumi CLI; statedb is not Pulumi
+Cloud.
 
-Pulumi separates the CLI from the state backend. Its documentation describes a backend as an API and storage endpoint that a user selects.
-
-state-db implements the HTTP protocol that the unmodified CLI uses. state-db is not Pulumi Cloud and does not claim to be.
-
-The Pulumi CLI and engine use the Apache License 2.0. state-db uses public Pulumi source and API descriptions for compatibility tests.
-
-The repository preserves the required notices:
+The Pulumi CLI and engine are licensed under the Apache License 2.0. statedb
+includes compatibility tooling, recorded protocol fixtures, and API snapshots
+derived from public Pulumi source code and API descriptions, with required
+notices preserved in the repository:
 
 - [Pulumi state and backend documentation](https://www.pulumi.com/docs/iac/concepts/state-and-backends/)
 - [Pulumi source and Apache 2.0 license](https://github.com/pulumi/pulumi)
-- [Pulumi-derived material in state-db](https://github.com/state-db/statedb/tree/main/third_party/pulumi)
-- [state-db third-party notices](https://github.com/state-db/statedb/blob/main/NOTICE)
+- [Pulumi-derived material and license in statedb](https://github.com/state-db/statedb/tree/main/third_party/pulumi)
+- [statedb NOTICE](https://github.com/state-db/statedb/blob/main/NOTICE)
 
-Compatibility is not endorsement. state-db is an independent project. Pulumi Corporation does not sponsor, endorse, or operate it.
+See [CLI compatibility](/docs/compatibility/) for the supported Pulumi,
+Terraform, and OpenTofu interfaces and how they are tested.
 
 ## Trademarks
 
-Pulumi is a trademark of Pulumi Corporation. This site uses the name only to identify compatibility with the Pulumi CLI.
-
-Pulumi publishes [trademark rules](https://www.pulumi.com/trademark/). The state-db name and visual design are separate from Pulumi branding.
+Pulumi is a trademark of Pulumi Corporation. statedb is an independent project
+and is not affiliated with, endorsed by, or sponsored by Pulumi Corporation.
+This site and documentation refer to CLI and provider names solely to describe
+interoperability. See Pulumi's
+[trademark guidelines](https://www.pulumi.com/trademark/).

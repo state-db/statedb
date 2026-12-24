@@ -1,113 +1,124 @@
 ---
 title: Architecture
-description: How statedb handles a Pulumi update, what it keeps in PostgreSQL, and where to read the detailed design.
+description: Request paths, Pulumi updates, workspace state writes, PostgreSQL storage, and design references for statedb.
 ---
 
-statedb is one application and one PostgreSQL database. The application serves
-the Pulumi HTTP API and the web console from the same container. It holds no
-state of its own, so every replica is interchangeable and a database backup is a
-complete backup.
+statedb runs as one stateless application backed by one PostgreSQL database. A
+single container image serves the Pulumi HTTP protocol, the HCP
+Terraform-compatible workspace API, and the web console.
 
-statedb stores state. It never runs your Pulumi program or calls a cloud
-provider; the CLI does that on your machine or in CI.
+Your CLI runs on your machine or in CI and calls cloud providers directly.
+statedb never runs Pulumi, Terraform, or OpenTofu and never receives your cloud
+credentials.
 
 ## Request paths
 
 ```text
-Pulumi CLI → /pulumi/api/* → API token or lease ─┐
-Browser    → /api/*        → console session ────┴→ PostgreSQL
-Browser    → /console/*    → static console application
+Pulumi CLI             → /pulumi/api/*                              → API token or update lease ─┐
+Terraform / OpenTofu   → /.well-known/terraform.json → /tfe/api/v2/* → discovery, bearer token ──┼→ PostgreSQL
+                         (/api/v2/* alias; /tfe/uploads/* PUTs)                                  │
+Browser                → /console/* and /api/*                      → console session ───────────┘
 ```
 
 | Path | Port | Purpose |
 | --- | --- | --- |
-| `/pulumi/api/*` | `8080` | The Pulumi backend protocol |
-| `/api/*` | `8080` | The console's own API, behind a browser session |
-| `/console/*` | `8080` | The console application |
-| `/q/health/*`, `/q/metrics` | `9000` | Health and metrics for your platform |
+| `/pulumi/api/*` | `8080` | Pulumi HTTP backend protocol (API token or update lease token) |
+| `/.well-known/terraform.json` | `8080` | Public HTTPS service discovery for Terraform and OpenTofu |
+| `/tfe/api/v2/*` | `8080` | HCP Terraform-compatible API for `cloud`, `remote`, and CI endpoints (bearer token) |
+| `/api/v2/*` | `8080` | Path alias rewritten to `/tfe/api/v2/*` for the `tfe` provider (`go-tfe` calls `/api/v2/*` directly; console API routes under `/api/*` never start with `v2/`) |
+| `/tfe/uploads/*` | `8080` | Short-lived, single-upload tokenized URLs where Terraform and OpenTofu `PUT` raw state and JSON renderings |
+| `/console/*`, `/api/*` | `8080` | Web console application and session-authenticated console API |
+| `/q/health/*`, `/q/metrics` | `9000` | Private management listener for readiness, liveness, and Prometheus metrics |
 
-The Pulumi API sits under `/pulumi` so that the console can own the rest of the
-origin. That is why the login URL ends in `/pulumi`.
+Pulumi logs in to a URL ending in `/pulumi` so the console and workspace
+discovery endpoints can share the root origin.
 
-## What happens during an update
+## Request flows
 
-1. The CLI creates an update record, then starts it. Starting takes the stack's
-   **lease**: one row per stack in PostgreSQL, so a second `pulumi up` on the
-   same stack is refused whichever replica it reaches.
-2. As resources change, the CLI sends **journal entries**. statedb appends each
-   batch in one transaction, in the order the CLI assigned, so a crash cannot
-   leave half a batch behind.
-3. The CLI also sends **engine events**. These feed the console's run history
-   and are never used to rebuild state.
-4. The CLI renews the lease while it works. A lease lasts five minutes from its
-   last renewal, so a run that dies releases its stack without anyone stepping
-   in.
-5. Completing the update records its result, releases the lease, and advances
-   the stack's version, all in one transaction.
+### Pulumi update
 
-When the CLI next asks for the stack, statedb rebuilds the checkpoint from the
-latest **snapshot** plus the journal entries written after it.
+1. The CLI creates an update record and starts it to acquire the stack's
+   **lease** — a single database row per stack that refuses concurrent writers
+   across all replicas.
+2. As resources change, the CLI streams **journal entries** authorized by the
+   update's lease token. statedb commits each batch atomically in CLI-assigned
+   sequence order.
+3. Through a separate endpoint, the CLI streams **engine events** for the
+   console's run log and pull request reports. Events are never used to rebuild
+   state.
+4. While running, the CLI renews its lease (5-minute TTL by default). If the CLI
+   crashes, the lease expires on its own.
+5. Completing the update records terminal status, releases the lease, increments
+   the stack version, and queues background **compaction**, which folds journal
+   entries into a new base snapshot under the `stack_state` row lock.
 
-## Storage
+### Workspace state write
 
-| Data | Role |
-| --- | --- |
-| Journal entries | The source of truth for every state change, kept in order |
-| Snapshots | Full checkpoints that shorten replay; older ones are pruned |
-| Engine events | Run history for the console; finished runs are compressed |
-| Identity and access | Users, organizations, roles, grants, and token hashes |
-| Service keyset | The encryption keys for the service-managed secrets provider |
+1. Terraform or OpenTofu fetches `/.well-known/terraform.json` over HTTPS to
+   discover `/tfe/api/v2/*` and authenticates subsequent API calls with a
+   statedb bearer token.
+2. For state-mutating operations (`apply`, `destroy`, `refresh`), the CLI locks
+   the workspace. Unlike a Pulumi lease, a workspace lock has no update ID and
+   stays held until the CLI unlocks it (or `force-unlock` releases it).
+3. The CLI reads current state, runs providers locally, and announces a new
+   state version (`POST .../state-versions`) with its `serial`, `lineage`, and
+   `md5`. statedb verifies the caller holds the lock, enforces serial and
+   lineage rules, and returns tokenized upload URLs under `/tfe/uploads/*`.
+4. The CLI `PUT`s the raw state bytes (plus a JSON rendering used in redacted
+   form when client-side encryption makes raw state unreadable). statedb checks
+   the MD5 and header fields, writes the new `tofu_state_versions` row alongside
+   a completed run row for console history, and the CLI unlocks the workspace.
+   Retries with the same serial and MD5 reuse the existing version. Workspaces
+   have no journal and never enter Pulumi compaction.
 
-**Compaction** runs in the background. It folds journal entries into a new
-snapshot so that reads stay fast as history grows. Compaction and updates
-exclude each other on the same stack through a database row lock, so a snapshot
-is never taken halfway through an update.
+## Storage in PostgreSQL
 
-There is no queue, cache, or object store. Background work is coordinated
-through PostgreSQL, which is also why any number of replicas can run side by
-side.
+| Data | Scope | Role |
+| --- | --- | --- |
+| Journal entries | Pulumi | Ordered state-mutation batches between snapshots |
+| Snapshots | Pulumi | Compacted base checkpoints; older snapshots are pruned |
+| Service secrets keyset | Pulumi | Encryption keys for Pulumi's `service` secrets provider |
+| Workspace state versions | Terraform and OpenTofu | Exact uploaded state bytes by version, plus redacted renderings for unreadable encrypted state |
+| Engine events and run metadata | Shared | Pulumi run logs, CI-uploaded workspace plan diffs, drift checks, and PR report metadata |
+| Locks | Shared | Pulumi renewable update leases and persistent workspace locks |
+| Identity, access, and audit | Shared | Organizations, users, OIDC providers, roles, grants, token hashes, and audit logs |
 
-## Access control
+There is no external queue, cache, or object store. Background workers and
+locks coordinate in PostgreSQL, so stateless replicas can scale horizontally
+behind a load balancer.
 
-Three kinds of credential stay separate:
+## Credentials and secrets
 
-- A **console session** is an encrypted cookie issued after OpenID Connect
-  sign-in. It is scoped to `/api/`, so the Pulumi API never sees it.
-- An **API token** identifies a person or a service account to the Pulumi API.
-  Only its hash is stored.
-- An **update lease token** authorizes writes to one running update on one
-  stack.
-
-Sessions and API tokens identify who is asking. [Cedar](https://www.cedarpolicy.com/)
-policies then decide what that identity may do, from its role in the
-organization and any per-stack grants. A stack you cannot read answers `404`,
-the same as a stack that does not exist.
-
-[Authentication and access](/docs/authentication/) describes the roles.
-
-## Secrets
-
-Stacks that use a passphrase or a cloud KMS encrypt on the client, and statedb
-only ever stores ciphertext. Stacks that use the service-managed provider are
-encrypted with a keyset held in PostgreSQL, and ciphertext is bound to its
-stack so it cannot be decrypted through another one.
-
-That keyset protects a leaked checkpoint or a partial dump. It does not protect
-against someone who has the whole database, so use an external provider for
-stacks where that matters.
+- **Console sessions** use an encrypted cookie scoped to `Path=/api/`, keeping
+  browser credentials off `/pulumi/api/*` and `/tfe/api/v2/*`.
+- **API tokens** authenticate people and service accounts to both the Pulumi API
+  and the TFE API. Only SHA-256 hashes are stored.
+- **Pulumi update lease tokens** authorize journal and event writes for a single
+  in-flight Pulumi update on one stack.
+- **Authorization** runs on [Cedar](https://www.cedarpolicy.com/) across
+  organization roles and per-stack or per-workspace grants. Hidden stacks and
+  workspaces return `404`. See
+  [Authentication and access](/docs/authentication/).
+- **Pulumi secrets** support client-side passphrase and cloud KMS providers as
+  well as statedb's `service` secrets provider (Tink AES-256-GCM bound to each
+  stack's UUID). Because the `service` keyset lives in PostgreSQL, it protects
+  leaked checkpoints and partial dumps rather than a full database compromise.
+- **Workspace state** is stored verbatim so MD5 checksums and OpenTofu
+  client-side encrypted state round-trip cleanly. Raw state from Terraform or
+  unencrypted OpenTofu can contain plaintext secrets; console views and console
+  downloads mask values marked sensitive.
 
 ## Design reference
-
-The repository holds the detailed design, written against the code:
 
 | Topic | Document |
 | --- | --- |
 | Modules and request flow | [Architecture](https://github.com/state-db/statedb/blob/main/design/architecture.md) |
 | Updates, journals, and compaction | [Pulumi state lifecycle](https://github.com/state-db/statedb/blob/main/design/pulumi-state-lifecycle.md) |
+| Workspaces, locks, state, and CI plans | [Terraform and OpenTofu backend](https://github.com/state-db/statedb/blob/main/design/terraform-backend.md) |
 | Tables and invariants | [Database model](https://github.com/state-db/statedb/blob/main/design/db-schema.md) |
 | Sessions, tokens, and Cedar | [Authentication and authorization](https://github.com/state-db/statedb/blob/main/design/auth.md) |
 | Private stacks and grants | [Stack visibility and grants](https://github.com/state-db/statedb/blob/main/design/stack-sharing.md) |
-| The service secrets provider | [Service secrets](https://github.com/state-db/statedb/blob/main/design/secrets.md) |
+| Pulumi service secrets | [Service secrets](https://github.com/state-db/statedb/blob/main/design/secrets.md) |
 | Startup migrations and upgrades | [Migrations](https://github.com/state-db/statedb/blob/main/design/migrations.md) |
 | Capacity, leases, and recovery | [Load and recovery](https://github.com/state-db/statedb/blob/main/design/load-resilience.md) |
 | Database credentials and RDS IAM | [Database connections](https://github.com/state-db/statedb/blob/main/design/database-connections.md) |
@@ -116,6 +127,6 @@ The repository holds the detailed design, written against the code:
 | The native image | [Native image](https://github.com/state-db/statedb/blob/main/design/native-image.md) |
 | How releases are built and gated | [Releases](https://github.com/state-db/statedb/blob/main/design/release.md) |
 
-The [design index](https://github.com/state-db/statedb/tree/main/design) lists
-them all, and [Pulumi CLI compatibility](/docs/compatibility/) explains how the
-protocol is tested.
+See the [design index](https://github.com/state-db/statedb/tree/main/design) for
+the full list, and [CLI compatibility](/docs/compatibility/) for how each
+protocol is verified.

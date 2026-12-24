@@ -2,6 +2,7 @@
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import remarkReleaseVersion from "./src/remark-release-version.mjs";
+import { SITE_DESCRIPTION, SITE_TITLE } from "./src/site-meta.mjs";
 
 export default defineConfig({
   site: "https://statedb.app",
@@ -10,8 +11,7 @@ export default defineConfig({
     starlight({
       title: "statedb",
       disable404Route: true,
-      description:
-        "Self-hosted state backend with a web console, compatible with the Pulumi CLI.",
+      description: SITE_DESCRIPTION,
       logo: {
         light: "./src/assets/statedb-logo.svg",
         dark: "./src/assets/statedb-logo-dark.svg",
@@ -40,7 +40,15 @@ export default defineConfig({
         },
         {
           tag: "meta",
+          attrs: { property: "og:image:alt", content: SITE_TITLE },
+        },
+        {
+          tag: "meta",
           attrs: { name: "twitter:image", content: "https://statedb.app/og.png" },
+        },
+        {
+          tag: "meta",
+          attrs: { name: "twitter:image:alt", content: SITE_TITLE },
         },
       ],
       customCss: [
@@ -50,14 +58,32 @@ export default defineConfig({
         "./src/styles/starlight.css",
       ],
       sidebar: [
-        { label: "Overview", slug: "docs" },
         {
-          label: "Getting started",
+          label: "Overview",
+          items: [{ label: "What is statedb?", slug: "docs" }],
+        },
+        {
+          label: "Pulumi",
           items: [
-            { label: "Quickstart", slug: "docs/quickstart" },
-            { label: "Migrate stacks", slug: "docs/migration" },
+            { label: "Pulumi quickstart", slug: "docs/quickstart" },
+            { label: "Migrate Pulumi stacks", slug: "docs/migration" },
             { label: "Migrate from Pulumi Cloud", slug: "docs/migrate-from-pulumi-cloud" },
-            { label: "Terraform and OpenTofu", slug: "docs/terraform" },
+            { label: "PR reports and drift checks", slug: "docs/pulumi/ci" },
+          ],
+        },
+        {
+          label: "Terraform and OpenTofu",
+          badge: "Beta",
+          items: [
+            { label: "Terraform and OpenTofu quickstart", slug: "docs/terraform" },
+            { label: "Projects and workspaces", slug: "docs/terraform/workspaces" },
+            { label: "State and recovery", slug: "docs/terraform/state" },
+            { label: "GitHub Actions", slug: "docs/terraform/ci" },
+            { label: "Plan promotion", slug: "docs/terraform/promotion" },
+            { label: "Pull request sandboxes", slug: "docs/terraform/sandboxes" },
+            { label: "Drift detection", slug: "docs/terraform/drift" },
+            { label: "CI API", slug: "docs/terraform/api" },
+            { label: "The tfe provider", slug: "docs/terraform/provider" },
           ],
         },
         {
@@ -74,17 +100,17 @@ export default defineConfig({
         {
           label: "Operate",
           items: [
-            { label: "Operate statedb", slug: "docs/operations" },
             { label: "Use the console", slug: "docs/management" },
             { label: "Authentication and access", slug: "docs/authentication" },
+            { label: "Operate statedb", slug: "docs/operations" },
           ],
         },
         {
           label: "Reference",
           items: [
             { label: "Architecture", slug: "docs/architecture" },
-            { label: "Pulumi CLI compatibility", slug: "docs/compatibility" },
-            { label: "License and Pulumi", slug: "docs/license" },
+            { label: "CLI compatibility", slug: "docs/compatibility" },
+            { label: "License and notices", slug: "docs/license" },
           ],
         },
       ],

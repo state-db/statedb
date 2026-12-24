@@ -1,11 +1,7 @@
 /**
- * Regenerates the landing page's test wall from the compatibility suite.
+ * Refresh homepage test counts and source links after changing the CLI suites.
  *
  *   ./dev -- bash -lc 'cd site && bun run generate:test-wall'
- *
- * Every chip on the wall is a real name with a real source path, so the wall
- * can only ever show what the suite actually contains. Re-run after adding or
- * renaming a recorded session, test class, or scenario method.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -23,47 +19,50 @@ const read = (path) => readFileSync(join(repoRoot, path), "utf8");
 const javaFiles = (dir, suffix) =>
   readdirSync(join(repoRoot, dir))
     .filter((f) => f.endsWith(`${suffix}.java`))
-    .sort()
     .map((f) => `${dir}/${f}`);
 
-const className = (path) => path.split("/").pop().replace(".java", "");
+const smokeFiles = javaFiles(smokeDir, "SmokeIT");
+const faultFiles = javaFiles(faultDir, "FaultIT");
 
-/** Test methods are `@Test` (or `@ParameterizedTest`) followed by the declaration. */
-const testMethods = (path) => {
-  const names = [];
-  let annotated = false;
-  for (const line of read(path).split("\n")) {
-    if (/^\s*@(Parameterized)?Test\b/.test(line)) annotated = true;
-    else if (annotated) {
-      const method = line.match(/\bvoid\s+(\w+)\s*\(/);
-      if (method) {
-        names.push(method[1]);
-        annotated = false;
-      }
-    }
-  }
-  return names;
+const countTests = (files) =>
+  files.reduce((sum, path) => sum + (read(path).match(/^\s*@(Parameterized)?Test\b/gm) ?? []).length, 0);
+
+const counts = {
+  recordings: new Set(read(contractTest).match(/"\d{2}[a-z]?-[a-z0-9-]+"/g)).size,
+  smoke: countTests(smokeFiles),
+  faults: countTests(faultFiles),
 };
 
-// Recorded sessions are the fixture directory names listed in the replay enum.
-const sessions = [...new Set(read(contractTest).match(/"\d{2}[a-z]?-[a-z0-9-]+"/g) ?? [])].map(
-  (quoted) => ({ label: quoted.slice(1, -1), path: contractTest }),
-);
-
-const classPaths = [contractTest, ...javaFiles(smokeDir, "SmokeIT"), ...javaFiles(faultDir, "FaultIT")];
-const classes = classPaths.map((path) => ({ label: className(path), path }));
-
-// Faults lead: they are the scenarios a state backend is judged on.
-const scenarioPaths = [...javaFiles(faultDir, "FaultIT"), ...javaFiles(smokeDir, "SmokeIT")];
-const scenarios = scenarioPaths.flatMap((path) =>
-  testMethods(path).map((label) => ({ label, path })),
-);
-
-for (const [name, rows] of Object.entries({ sessions, classes, scenarios })) {
-  if (rows.length === 0) throw new Error(`test wall: found no ${name} — check the suite paths`);
+for (const [name, count] of Object.entries(counts)) {
+  if (!count) throw new Error(`test wall: found no ${name}`);
 }
 
-writeFileSync(out, `${JSON.stringify({ sessions, classes, scenarios }, null, 2)}\n`);
-console.log(
-  `${relative(repoRoot, out)}: ${sessions.length} sessions, ${classes.length} classes, ${scenarios.length} scenarios`,
-);
+const cli = [
+  { label: "Pulumi replay", path: contractTest },
+  { label: "Stack lifecycle", path: `${smokeDir}/StackLifecycleSmokeIT.java` },
+  { label: "Stack references", path: `${smokeDir}/StackReferenceSmokeIT.java` },
+  { label: "Preview tokens", path: `${smokeDir}/PreviewTokenSmokeIT.java` },
+  { label: "State edits", path: `${smokeDir}/StateEditSmokeIT.java` },
+  { label: "Terraform & OpenTofu", path: `${smokeDir}/TerraformCliSmokeIT.java` },
+];
+
+const faults = [
+  { label: "Crash recovery", path: `${faultDir}/CrashRecoveryFaultIT.java` },
+  { label: "Stack contention", path: `${faultDir}/ConcurrentUpdateFaultIT.java` },
+  { label: "Lease renewal", path: `${faultDir}/LeaseRenewalFaultIT.java` },
+  { label: "Forced cancel", path: `${faultDir}/ForcedCancelFaultIT.java` },
+  { label: "Provider failure", path: `${faultDir}/FailedDeploymentFaultIT.java` },
+  { label: "Secret durability", path: `${faultDir}/SecretsDurabilityFaultIT.java` },
+  { label: "Invalid import", path: `${faultDir}/CorruptedImportFaultIT.java` },
+];
+
+const sources = new Set([contractTest, ...smokeFiles, ...faultFiles]);
+for (const { path } of [...cli, ...faults]) {
+  if (!sources.has(path)) throw new Error(`test wall: missing source ${path}`);
+}
+for (const file of faultFiles) {
+  if (!faults.some(({ path }) => path === file)) throw new Error(`test wall: missing label for ${file}`);
+}
+
+writeFileSync(out, `${JSON.stringify({ counts, cli, faults }, null, 2)}\n`);
+console.log(relative(repoRoot, out), counts);
