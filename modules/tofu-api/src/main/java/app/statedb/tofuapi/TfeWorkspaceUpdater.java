@@ -28,8 +28,15 @@ public class TfeWorkspaceUpdater {
 
   @Transactional
   public StackRef update(StackRef loaded, String body) {
-    JsonNode project =
-        JsonApi.read(body).path("data").path("relationships").path("project").path("data");
+    JsonNode data = JsonApi.read(body).path("data");
+    TfeWorkspaceSettings.check(data);
+    // The tfe provider sends the name with every update; a different one would be a rename.
+    String name = data.path("attributes").path("name").asText("");
+    if (!name.isEmpty() && !name.equals(loaded.stackName())) {
+      throw JsonApi.failure(
+          422, "unsupported workspace setting", "renaming a workspace is not supported");
+    }
+    JsonNode project = data.path("relationships").path("project").path("data");
     String projectId = project.path("id").asText("");
     if (projectId.isBlank()) {
       return loaded;

@@ -65,7 +65,8 @@ class ConsoleCacheHeadersTest {
 
   @Test
   void apiAndTerraformResponsesAreLeftAlone() {
-    for (String path : new String[] {"/.well-known/terraform.json", "/tfe/api/v2/ping"}) {
+    for (String path :
+        new String[] {"/.well-known/terraform.json", "/tfe/api/v2/ping", "/api/v2/ping"}) {
       given()
           .when()
           .get(path)

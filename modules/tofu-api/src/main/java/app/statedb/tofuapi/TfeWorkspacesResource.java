@@ -30,6 +30,8 @@ import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -41,6 +43,11 @@ import java.util.UUID;
 /** Workspace routes addressed by workspace id: locking, state versions, and outputs. */
 @Path("/tfe/api/v2/workspaces/{workspaceId}")
 public class TfeWorkspacesResource {
+
+  // Workspace features for remote runs and variables that state-db does not model.
+  static final String UNSUPPORTED =
+      "configuration-versions|notification-configurations|relationships/remote-state-consumers"
+          + "|relationships/ssh-key|relationships/tags|run-triggers|runs|tasks|varsets|vars";
 
   @Inject AuthorizedResource authorized;
   @Inject CurrentPrincipal currentPrincipal;
@@ -54,8 +61,10 @@ public class TfeWorkspacesResource {
 
   @GET
   @Authorize(action = "stack:Read", loader = TofuWorkspaceEntityLoader.class)
-  public Response workspace() {
-    return JsonApi.document(representations.workspace(authorized.subject(StackRef.class)));
+  public Response workspace(@QueryParam("include") String include) {
+    return TfeRepresentations.includes(include, "outputs")
+        ? representations.workspaceWithOutputs(authorized.subject(StackRef.class))
+        : JsonApi.document(representations.workspace(authorized.subject(StackRef.class)));
   }
 
   /** Updates settings; see {@link TfeWorkspaceUpdater}. */
@@ -132,6 +141,32 @@ public class TfeWorkspacesResource {
   public Response delete() {
     stackDeleter.delete(authorized.subject(StackRef.class), true);
     return Response.noContent().build();
+  }
+
+  @GET
+  @Path("{feature: " + UNSUPPORTED + "}{rest: (/.*)?}")
+  public Response unsupportedGet(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @POST
+  @Path("{feature: " + UNSUPPORTED + "}{rest: (/.*)?}")
+  @Consumes(MediaType.WILDCARD)
+  public Response unsupportedPost(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @PATCH
+  @Path("{feature: " + UNSUPPORTED + "}{rest: (/.*)?}")
+  @Consumes(MediaType.WILDCARD)
+  public Response unsupportedPatch(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @DELETE
+  @Path("{feature: " + UNSUPPORTED + "}{rest: (/.*)?}")
+  public Response unsupportedDelete(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
   }
 
   static Response safeDelete(StackDeleter deleter, StackRef ref) {

@@ -30,8 +30,10 @@ import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriInfo;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -45,6 +47,11 @@ public class TfeOrganizationsResource {
 
   private static final int DEFAULT_PAGE_SIZE = 20;
   private static final int MAX_PAGE_SIZE = 100;
+
+  // Organization features for remote runs, VCS, and access that state-db does not model.
+  static final String UNSUPPORTED =
+      "agent-pools|oauth-clients|oauth-tokens|policy-sets|registry-modules|registry-providers"
+          + "|run-tasks|ssh-keys|tasks|teams|varsets";
 
   @Inject CurrentPrincipal currentPrincipal;
   @Inject AuthorizedResource authorized;
@@ -60,8 +67,17 @@ public class TfeOrganizationsResource {
   public Response organization(@PathParam("org") String org) {
     Organization organization = memberOrg(org);
     ObjectNode node = JsonApi.resource("organizations", organization.name);
-    JsonApi.attributes(node).put("name", organization.name);
-    JsonApi.timestamp(JsonApi.attributes(node), "created-at", organization.createdAt);
+    ObjectNode a = JsonApi.attributes(node);
+    a.put("name", organization.name);
+    // The tfe_organization data source uses it as its id.
+    a.put("external-id", "org-" + organization.id);
+    a.put("default-execution-mode", "local");
+    a.put("cost-estimation-enabled", false);
+    JsonApi.timestamp(a, "created-at", organization.createdAt);
+    // Related only when the caller can see it, as the project list and project read decide.
+    TofuProjectWriter.findDefault(organization.id)
+        .filter(p -> !projectAccess.visible(organization, List.of(p)).isEmpty())
+        .ifPresent(p -> JsonApi.relate(node, "default-project", "projects", TofuIds.project(p.id)));
     return JsonApi.document(node);
   }
 
@@ -134,7 +150,9 @@ public class TfeOrganizationsResource {
   @Authorize(action = "stack:Create", loader = OrgEntityLoader.class)
   public Response createProject(@PathParam("org") String org, String body) {
     Organization organization = authorized.subject(Organization.class);
-    String name = JsonApi.read(body).path("data").path("attributes").path("name").asText("");
+    JsonNode data = JsonApi.read(body).path("data");
+    TfeWorkspaceSettings.checkProject(data);
+    String name = data.path("attributes").path("name").asText("");
     // Refuse before any lookup, so a project outside the token's scope is not revealed to exist.
     if (!currentPrincipal.get().reachesProject(name)) {
       throw new AuthorizationDeniedException("stack:Create");
@@ -164,9 +182,12 @@ public class TfeOrganizationsResource {
       @QueryParam("search[tags]") String tags,
       @QueryParam("filter[project][id]") String projectId,
       @QueryParam("page[number]") Integer pageNumber,
-      @QueryParam("page[size]") Integer pageSize) {
+      @QueryParam("page[size]") Integer pageSize,
+      @Context UriInfo uriInfo) {
     Organization organization = memberOrg(org);
-    if (tags != null && !tags.isBlank()) {
+    Set<String> query = uriInfo.getQueryParameters().keySet();
+    boolean tagged = query.stream().anyMatch(k -> k.startsWith("filter[tagged]"));
+    if ((tags != null && !tags.isBlank()) || tagged) {
       throw JsonApi.failure(
           422, "workspace tags are not supported", "select workspaces by name or prefix");
     }
@@ -206,8 +227,10 @@ public class TfeOrganizationsResource {
   @GET
   @Path("workspaces/{workspace}")
   @Authorize(action = "stack:Read", loader = TofuWorkspaceEntityLoader.class)
-  public Response workspace() {
-    return JsonApi.document(representations.workspace(authorized.subject(StackRef.class)));
+  public Response workspace(@QueryParam("include") String include) {
+    return TfeRepresentations.includes(include, "outputs")
+        ? representations.workspaceWithOutputs(authorized.subject(StackRef.class))
+        : JsonApi.document(representations.workspace(authorized.subject(StackRef.class)));
   }
 
   @POST
@@ -224,6 +247,7 @@ public class TfeOrganizationsResource {
       throw JsonApi.failure(
           422, "workspace tags are not supported", "select workspaces by name or prefix");
     }
+    TfeWorkspaceSettings.check(data);
     String projectId =
         data.path("relationships").path("project").path("data").path("id").asText(null);
     Project project = projectId == null ? null : project(projectId, organization);
@@ -271,6 +295,48 @@ public class TfeOrganizationsResource {
   @Authorize(action = "stack:Delete", loader = TofuWorkspaceEntityLoader.class)
   public Response safeDeleteWorkspace() {
     return TfeWorkspacesResource.safeDelete(stackDeleter, authorized.subject(StackRef.class));
+  }
+
+  /** Organizations are managed in the state-db console. */
+  @PATCH
+  @Consumes(MediaType.WILDCARD)
+  public Response updateOrganization(@PathParam("org") String org) {
+    memberOrg(org);
+    throw JsonApi.failure(
+        422, "not supported by state-db", "organizations are managed in the state-db console");
+  }
+
+  @DELETE
+  public Response deleteOrganization(@PathParam("org") String org) {
+    memberOrg(org);
+    throw JsonApi.failure(
+        422, "not supported by state-db", "organizations are managed in the state-db console");
+  }
+
+  @GET
+  @Path("{feature: " + UNSUPPORTED + "}{rest: (/.*)?}")
+  public Response unsupportedGet(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @POST
+  @Path("{feature: " + UNSUPPORTED + "}{rest: (/.*)?}")
+  @Consumes(MediaType.WILDCARD)
+  public Response unsupportedPost(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @PATCH
+  @Path("{feature: " + UNSUPPORTED + "}{rest: (/.*)?}")
+  @Consumes(MediaType.WILDCARD)
+  public Response unsupportedPatch(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @DELETE
+  @Path("{feature: " + UNSUPPORTED + "}{rest: (/.*)?}")
+  public Response unsupportedDelete(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
   }
 
   private Organization memberOrg(String name) {

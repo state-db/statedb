@@ -25,6 +25,9 @@ body.
   Action's `drift` mode running in your CI. The console lists what changed outside Pulumi or
   Terraform, and statedb never holds cloud credentials.
 
+- The `tfe` provider manages Terraform projects and workspaces in statedb and reads workspace
+  outputs. Settings for features statedb does not have are refused with a reason.
+
 - An audit log for organization owners and site administrators, under **Manage → Audit log**: who
   force-unlocked, imported, renamed, or deleted a stack, changed tokens or members, signed in,
   exported state, or decrypted secrets. Management events are kept for 365 days and state and secret
