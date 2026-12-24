@@ -42,7 +42,7 @@ class ConsoleStackDeleteTest extends DatabaseTest {
     snapshotWithBucket(stackId);
     Cookie session = loginAs(ORG, OrgMember.Role.owner);
 
-    as(session).delete(PATH).then().statusCode(409);
+    as(session).delete(PATH).then().statusCode(400);
     as(session).get(WORKSPACE).then().statusCode(200);
   }
 

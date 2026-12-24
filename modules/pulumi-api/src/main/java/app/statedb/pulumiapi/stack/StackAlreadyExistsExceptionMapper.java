@@ -15,7 +15,7 @@ public class StackAlreadyExistsExceptionMapper
   public Response toResponse(StackAlreadyExistsException e) {
     return Response.status(Response.Status.CONFLICT)
         .type(MediaType.APPLICATION_JSON)
-        .entity(Map.of("message", e.getMessage(), "detail", e.qualifiedName()))
+        .entity(Map.of("code", 409, "message", e.getMessage(), "detail", e.qualifiedName()))
         .build();
   }
 }

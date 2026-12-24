@@ -606,6 +606,7 @@ func (rt *router) batchDecrypt(body []byte) (int, interface{}) {
 	return 200, map[string]interface{}{"plaintexts": out}
 }
 
+// The CLI takes an error's status from "code" when the body parses.
 func errBody(msg, detail string) map[string]interface{} {
-	return map[string]interface{}{"message": msg, "detail": detail}
+	return map[string]interface{}{"code": 404, "message": msg, "detail": detail}
 }

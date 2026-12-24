@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
  *
  * <pre>
  *   stack init / ls / rm      createsListsAndRemovesAnEmptyStack
+ *   stack select --create     selectCreateMakesAMissingStackAndReusesAnExistingOne
+ *   stack rm (--force)        removesAStackWithResourcesOnlyWithForce
  *   stack export / import     importsAndExportsAStackCheckpoint
  *   stack export --version    exportsAPriorVersionAfterTheStackIsEmptied
  * </pre>
@@ -51,6 +53,49 @@ class StackLifecycleSmokeIT extends PulumiSmokeBase {
     assertFalse(
         stackNames(stacksAfterRemove).contains(QUALIFIED_STACK),
         () -> "stack ls should not include " + QUALIFIED_STACK + ":\n" + stacksAfterRemove);
+  }
+
+  /** The CLI reads status from the body's {@code code}: 404 creates, 409 rejects a duplicate. */
+  @Test
+  void selectCreateMakesAMissingStackAndReusesAnExistingOne() throws Exception {
+    String backendUrl = exposeBackend();
+    pulumi = recorderProjectContainer();
+    pulumi.start();
+
+    execResult("pulumi login " + backendUrl);
+    execResult("pulumi stack select --create " + QUALIFIED_STACK);
+    JsonNode stacks = execJson("pulumi stack ls --json --fully-qualify-stack-names");
+    assertTrue(
+        stackNames(stacks).contains(QUALIFIED_STACK),
+        () -> "stack ls should include " + QUALIFIED_STACK + ":\n" + stacks);
+
+    execResult("pulumi stack select --create " + QUALIFIED_STACK);
+    var duplicate = execAllowingFailure("pulumi stack init " + QUALIFIED_STACK);
+    assertTrue(duplicate.getExitCode() != 0, "init of an existing stack should fail");
+    assertContains(duplicate.getStderr(), "stack '" + QUALIFIED_STACK + "' already exists");
+  }
+
+  /** The CLI offers {@code --force} only for a 400 carrying Pulumi's exact message. */
+  @Test
+  void removesAStackWithResourcesOnlyWithForce() throws Exception {
+    String backendUrl = exposeBackend();
+    pulumi = recorderProjectContainer();
+    pulumi.start();
+
+    execResult("pulumi login " + backendUrl);
+    execResult("pulumi stack init " + QUALIFIED_STACK);
+    execResult("pulumi up --yes --non-interactive --skip-preview");
+
+    var rejected = execAllowingFailure("pulumi stack rm " + QUALIFIED_STACK + " --yes");
+    assertTrue(rejected.getExitCode() != 0, "rm of a stack with resources should fail");
+    assertContains(rejected.getStderr(), "still has resources; removal rejected");
+    assertContains(rejected.getStderr(), "pulumi stack rm --force");
+
+    execResult("pulumi stack rm " + QUALIFIED_STACK + " --force --yes");
+    JsonNode stacks = execJson("pulumi stack ls --json --fully-qualify-stack-names");
+    assertFalse(
+        stackNames(stacks).contains(QUALIFIED_STACK),
+        () -> "stack ls should not include " + QUALIFIED_STACK + ":\n" + stacks);
   }
 
   @Test
