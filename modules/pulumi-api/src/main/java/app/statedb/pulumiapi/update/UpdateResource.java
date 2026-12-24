@@ -92,9 +92,10 @@ public class UpdateResource {
     return start(org, project, stack, StackUpdate.Kind.DESTROY, idempotencyKey, body);
   }
 
+  /** A dry-run refresh changes no state, so it needs only {@code stack:Preview}, like a preview. */
   @POST
   @Path("/refresh")
-  @Authorize(action = "stack:Lock", loader = PulumiStackEntityLoader.class)
+  @Authorize(action = "stack:Preview", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public StartUpdateResponse startRefresh(
@@ -103,6 +104,13 @@ public class UpdateResource {
       @PathParam("stack") String stack,
       @HeaderParam("Idempotency-Key") String idempotencyKey,
       UpdateProgramRequest body) {
+    boolean dryRun =
+        body != null && body.options != null && Boolean.TRUE.equals(body.options.get("dryRun"));
+    if (!dryRun
+        && !readAuthorizer.permits(
+            authorized.subject(StackRef.class), currentPrincipal.get(), "stack:Lock")) {
+      throw new AuthorizationDeniedException("stack:Lock");
+    }
     return start(org, project, stack, StackUpdate.Kind.REFRESH, idempotencyKey, body);
   }
 
@@ -125,9 +133,11 @@ public class UpdateResource {
         StackUpdate.<StackUpdate>find("id = ?1 and stackId = ?2", updateId, ref.stackId())
             .firstResultOptional()
             .orElseThrow(() -> new StackNotFoundException(org, project, stack));
-    // stack:Preview leases only the caller's own preview; anything else needs the update lock.
+    // stack:Preview leases only the caller's own preview or dry-run refresh.
     boolean ownPreview =
-        existing.kind == StackUpdate.Kind.PREVIEW
+        existing.dryRun
+            && (existing.kind == StackUpdate.Kind.PREVIEW
+                || existing.kind == StackUpdate.Kind.REFRESH)
             && currentPrincipal.get().userId().equals(existing.startedByUserId);
     if (!ownPreview && !readAuthorizer.permits(ref, currentPrincipal.get(), "stack:Lock")) {
       throw new AuthorizationDeniedException("stack:Lock");

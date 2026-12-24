@@ -11,6 +11,8 @@ import app.statedb.persistence.auth.ApiToken;
 import app.statedb.persistence.auth.ApiToken.AccessProfile;
 import app.statedb.persistence.auth.StackScope;
 import app.statedb.persistence.auth.StackScope.Mode;
+import app.statedb.persistence.drift.DriftStatus;
+import app.statedb.persistence.drift.DriftStatusFinder;
 import app.statedb.persistence.events.UpdateEvent;
 import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.identity.Organization;
@@ -90,6 +92,8 @@ class TerraformCliSmokeIT {
 
   @Inject ServiceAccountCreator serviceAccounts;
 
+  @Inject DriftStatusFinder driftStatusFinder;
+
   @Inject TofuWorkspaceLookup lookup;
 
   @Inject TofuWorkspaceRules rules;
@@ -145,6 +149,16 @@ class TerraformCliSmokeIT {
   @Test
   void opentofu() throws Exception {
     exercise(OPENTOFU, "tofu", "opentofu");
+  }
+
+  @Test
+  void terraformDrift() throws Exception {
+    driftCheck(TERRAFORM, "terraform");
+  }
+
+  @Test
+  void opentofuDrift() throws Exception {
+    driftCheck(OPENTOFU, "tofu");
   }
 
   @Test
@@ -681,6 +695,17 @@ class TerraformCliSmokeIT {
                   + script);
       assertNotEquals(0, forkPlan.getExitCode());
       assertTrue(forkPlan.getStderr().contains("from a fork"), forkPlan::getStderr);
+      Container.ExecResult forkDrift =
+          attempt(
+              "/work/flow",
+              "GITHUB_EVENT_PATH="
+                  + event(33, first, "someone/infra")
+                  + review
+                      .replace("INPUT_MODE=plan", "INPUT_MODE=drift")
+                      .replace("=pull_request ", "=pull_request_target ")
+                  + script);
+      assertNotEquals(0, forkDrift.getExitCode());
+      assertTrue(forkDrift.getStderr().contains("from a fork"), forkDrift::getStderr);
       // The pull-request input cannot point a fork's event at another pull request.
       Container.ExecResult otherPull =
           attempt(
@@ -1065,6 +1090,188 @@ class TerraformCliSmokeIT {
         .statusCode();
   }
 
+  // The Action's drift mode with a preview-only token: clean until the file changes out of band.
+  private void driftCheck(DockerImageName image, String bin) throws Exception {
+    startCli(image);
+    installAction("bash curl jq ca-certificates");
+    // The provider comes from the public registry, which the test CA alone cannot verify.
+    run("/work/drift", "cat /etc/ssl/certs/ca-certificates.crt /certs/ca.pem > /certs/all.pem");
+    String certs = "SSL_CERT_FILE=/certs/all.pem ";
+    run("/work/drift", certs + bin + " init -input=false");
+    run("/work/drift", certs + bin + " apply -auto-approve -input=false");
+
+    String token = serviceAccount("drift", AccessProfile.preview, Mode.except, "*-prod");
+    String action =
+        certs
+            + "INPUT_MODE=drift INPUT_HOSTNAME="
+            + HOST
+            + ":"
+            + httpsUrl.getPort()
+            + " INPUT_ORGANIZATION="
+            + ORG
+            + " INPUT_WORKSPACE=files INPUT_CLI="
+            + bin
+            + " INPUT_TOKEN="
+            + token
+            + " GITHUB_SHA="
+            + "d".repeat(40)
+            + " GITHUB_OUTPUT=/tmp/action-output"
+            + " env -u TF_CLI_CONFIG_FILE bash /action/statedb-terraform.sh";
+    UUID files = stackId("files");
+    // A targeted refresh would skip most of the workspace, so it is not a drift check.
+    Container.ExecResult targeted =
+        attempt("/work/drift", "INPUT_PLAN_ARGS=-target=local_file.motd " + action);
+    assertNotEquals(0, targeted.getExitCode(), targeted::getStdout);
+    Container.ExecResult excluded =
+        attempt("/work/drift", "TF_CLI_ARGS_plan=-exclude=local_file.motd " + action);
+    assertTrue(
+        excluded.getStderr().contains("drift mode checks the whole workspace"),
+        excluded::getStderr);
+
+    run("/work/drift", "GITHUB_RUN_ID=1 " + action);
+    DriftStatus clean =
+        QuarkusTransaction.requiringNew().call(() -> driftStatusFinder.forStack(files));
+    assertEquals(DriftStatus.State.IN_SYNC, clean.state());
+    assertTrue(run("/work/drift", "cat /tmp/action-output").getStdout().contains("drifted=false"));
+
+    run("/work/drift", "echo changed > /tmp/drift/motd && rm /tmp/action-output");
+    run("/work/drift", "GITHUB_RUN_ID=2 " + action);
+    DriftStatus drifted =
+        QuarkusTransaction.requiringNew().call(() -> driftStatusFinder.forStack(files));
+    assertEquals(DriftStatus.State.DRIFTED, drifted.state());
+    assertEquals(1, drifted.resources());
+    assertTrue(run("/work/drift", "cat /tmp/action-output").getStdout().contains("drifted=true"));
+    // A retried job reports the same check rather than a second one.
+    run("/work/drift", "GITHUB_RUN_ID=2 " + action);
+    assertEquals(
+        drifted.checkId(),
+        QuarkusTransaction.requiringNew().call(() -> driftStatusFinder.forStack(files)).checkId());
+    // The check only read state; the workspace keeps its single applied version.
+    assertEquals(1, stateVersions("files"));
+    driftMasksValuesThatChangeTheirMarks(bin, action);
+  }
+
+  // A fake CLI prints a plan whose values change their marks; a curl wrapper keeps the upload.
+  private void driftMasksValuesThatChangeTheirMarks(String bin, String action) throws Exception {
+    cli.copyFileToContainer(
+        Transferable.of(
+            """
+            #!/bin/sh
+            case $1 in
+              plan) for a in "$@"; do case $a in -out=*) : > "${a#-out=}";; esac; done; exit 2 ;;
+              show) cat /fake/plan.json ;;
+            esac
+            """,
+            0755),
+        "/fake/bin/" + bin);
+    cli.copyFileToContainer(
+        Transferable.of(
+            """
+            #!/bin/sh
+            for a in "$@"; do case $a in @*/plan.json) cp "${a#@}" /tmp/uploaded.json;; esac; done
+            exec /usr/bin/curl "$@"
+            """,
+            0755),
+        "/fake/bin/curl");
+    cli.copyFileToContainer(Transferable.of(marksTransitionPlan()), "/fake/plan.json");
+
+    run("/work/drift", "GITHUB_RUN_ID=3 PATH=/fake/bin:$PATH " + action);
+    String uploaded = run("/work/drift", "cat /tmp/uploaded.json").getStdout();
+    assertTrue(uploaded.contains("VISIBLE-NAME"), uploaded);
+    assertTrue(uploaded.contains("[secret]"), uploaded);
+    for (String leak :
+        List.of(
+            "LEAK-GAINS-BEFORE",
+            "LEAK-GAINS-AFTER",
+            "LEAK-LOSES-BEFORE",
+            "LEAK-LOSES-AFTER",
+            "LEAK-ARRAY-BEFORE",
+            "LEAK-ARRAY-AFTER",
+            "LEAK-ARRAY-EXTRA",
+            "LEAK-ORDER-A",
+            "LEAK-ORDER-B",
+            "LEAK-SHAPE",
+            "LEAK-OUT-BEFORE",
+            "LEAK-OUT-AFTER")) {
+      assertFalse(uploaded.contains(leak), leak + " left the runner:\n" + uploaded);
+    }
+  }
+
+  private static String marksTransitionPlan() {
+    return """
+    {
+      "format_version": "1.2",
+      "terraform_version": "1.9.0",
+      "resource_drift": [
+        {
+          "address": "x_thing.gains", "mode": "managed", "type": "x_thing", "name": "gains",
+          "provider_name": "registry.terraform.io/x/x",
+          "change": {
+            "actions": ["update"],
+            "before": {"password": "LEAK-GAINS-BEFORE", "name": "VISIBLE-NAME"},
+            "after": {"password": "LEAK-GAINS-AFTER", "name": "VISIBLE-NAME"},
+            "before_sensitive": {},
+            "after_sensitive": {"password": true}
+          }
+        },
+        {
+          "address": "x_thing.loses", "mode": "managed", "type": "x_thing", "name": "loses",
+          "provider_name": "registry.terraform.io/x/x",
+          "change": {
+            "actions": ["update"],
+            "before": {"token": "LEAK-LOSES-BEFORE"},
+            "after": {"token": "LEAK-LOSES-AFTER"},
+            "before_sensitive": {"token": true},
+            "after_sensitive": {}
+          }
+        },
+        {
+          "address": "x_thing.keys", "mode": "managed", "type": "x_thing", "name": "keys",
+          "provider_name": "registry.terraform.io/x/x",
+          "change": {
+            "actions": ["update"],
+            "before": {"keys": ["VISIBLE-KEY", "LEAK-ARRAY-BEFORE"]},
+            "after": {"keys": ["VISIBLE-KEY", "LEAK-ARRAY-AFTER", "LEAK-ARRAY-EXTRA"]},
+            "before_sensitive": {"keys": [false, true]},
+            "after_sensitive": {"keys": [false, false, true]}
+          }
+        },
+        {
+          "address": "x_thing.order", "mode": "managed", "type": "x_thing", "name": "order",
+          "provider_name": "registry.terraform.io/x/x",
+          "change": {
+            "actions": ["update"],
+            "before": {"list": ["LEAK-ORDER-A", "LEAK-ORDER-B"]},
+            "after": {"list": ["LEAK-ORDER-B", "LEAK-ORDER-A"]},
+            "before_sensitive": {"list": [false, false]},
+            "after_sensitive": {"list": [false, true]}
+          }
+        },
+        {
+          "address": "x_thing.shape", "mode": "managed", "type": "x_thing", "name": "shape",
+          "provider_name": "registry.terraform.io/x/x",
+          "change": {
+            "actions": ["update"],
+            "before": {"k": {"value": "LEAK-SHAPE"}},
+            "after": {"k": ["LEAK-SHAPE"]},
+            "before_sensitive": {"k": {"value": true}},
+            "after_sensitive": {}
+          }
+        }
+      ],
+      "output_changes": {
+        "out": {
+          "actions": ["update"],
+          "before": "LEAK-OUT-BEFORE",
+          "after": "LEAK-OUT-AFTER",
+          "before_sensitive": true,
+          "after_sensitive": false
+        }
+      }
+    }
+    """;
+  }
+
   private void startCli(DockerImageName image) {
     Testcontainers.exposeHostPorts(httpsUrl.getPort());
     String host = HOST + ":" + httpsUrl.getPort();
@@ -1086,6 +1293,7 @@ class TerraformCliSmokeIT {
             .withCopyToContainer(Transferable.of(edgeConfig(host)), "/work/edge/main.tf")
             .withCopyToContainer(Transferable.of(remoteConfig(host)), "/work/remote/main.tf")
             .withCopyToContainer(Transferable.of(vaultConfig(host)), "/work/vault/main.tf")
+            .withCopyToContainer(Transferable.of(driftConfig(host)), "/work/drift/main.tf")
             .withCopyToContainer(Transferable.of(flowConfig(host)), "/work/flow/main.tf")
             .withCopyToContainer(Transferable.of(emptyConfig(host)), "/work/empty/main.tf")
             .withCopyToContainer(Transferable.of(marksConfig(host)), "/work/marks/main.tf")
@@ -1255,6 +1463,32 @@ class TerraformCliSmokeIT {
 
     resource "terraform_data" "app" {
       input = var.size
+    }
+    """
+        .formatted(host, ORG);
+  }
+
+  private static String driftConfig(String host) {
+    return """
+    terraform {
+      cloud {
+        hostname     = "%s"
+        organization = "%s"
+        workspaces {
+          name = "files"
+        }
+      }
+      required_providers {
+        local = {
+          source  = "hashicorp/local"
+          version = "~> 2.5"
+        }
+      }
+    }
+
+    resource "local_file" "motd" {
+      filename = "/tmp/drift/motd"
+      content  = "hello"
     }
     """
         .formatted(host, ORG);

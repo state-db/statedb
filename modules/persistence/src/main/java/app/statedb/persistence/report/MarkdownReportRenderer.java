@@ -84,14 +84,16 @@ public class MarkdownReportRenderer {
     Body body = new Body();
     boolean truncated = report.truncated() || linkOmitted;
     truncated |= !body.append(heading(report), budget);
-    String callout = destructiveCallout(report);
+    boolean driftCheck = ChangeReport.DRIFT_CHECK.equals(report.kind());
+    String callout = driftCheck ? driftCallout(report) : destructiveCallout(report);
     if (callout != null) {
       truncated |= !body.append(callout, budget);
     }
     truncated |= !body.append(stateLine(report), budget);
 
     if (report.isNoOp()) {
-      truncated |= !body.append("No resource changes.", budget);
+      // The report lists resources only; output drift reaches CI in the check's counts.
+      truncated |= !body.append(driftCheck ? "No resource drift." : "No resource changes.", budget);
     } else {
       String operations = operationSummary(report);
       if (operations != null) {
@@ -147,9 +149,11 @@ public class MarkdownReportRenderer {
     if (!report.dryRun()) {
       return "View full run in state-db →";
     }
-    return "plan".equals(report.kind())
-        ? "View full plan in state-db →"
-        : "View full preview in state-db →";
+    return switch (report.kind()) {
+      case "plan" -> "View full plan in state-db →";
+      case ChangeReport.DRIFT_CHECK -> "View full drift check in state-db →";
+      default -> "View full preview in state-db →";
+    };
   }
 
   private static String stackPath(ChangeReport report) {
@@ -238,6 +242,45 @@ public class MarkdownReportRenderer {
       callout.append("\n> - ").append(calloutRow(resource, discard));
     }
     int more = destructive.total() - destructive.resources().size();
+    if (more > 0) {
+      callout.append("\n> - and ").append(more).append(" more");
+    }
+    return callout.toString();
+  }
+
+  /** A GitHub alert for what a drift check found changed outside the tool, or null. */
+  private static String driftCallout(ChangeReport report) {
+    ChangeReport.Drift drift = report.drift();
+    if (drift.resources() == 0) {
+      return null;
+    }
+    StringBuilder callout = new StringBuilder();
+    if (drift.stateful() == 0) {
+      callout
+          .append("> [!WARNING]\n> **Drift:** ")
+          .append(drift.resources())
+          .append(drift.resources() == 1 ? " resource" : " resources")
+          .append(" changed outside ")
+          .append(report.tool())
+          .append(".");
+      return callout.toString();
+    }
+    int stateful = drift.stateful();
+    callout
+        .append("> [!CAUTION]\n> **Drift on ")
+        .append(stateful)
+        .append(stateful == 1 ? " stateful resource" : " stateful resources")
+        .append(".** The next apply may revert changes to the data ")
+        .append(stateful == 1 ? "it holds" : "they hold")
+        .append("; reconcile before applying.\n>");
+    for (ChangeReport.DestructiveChange resource : drift.statefulResources()) {
+      callout
+          .append("\n> - ")
+          .append(Markdown.code(resource.name().isEmpty() ? resource.urn() : resource.name()))
+          .append(" · ")
+          .append(Markdown.code(resource.type()));
+    }
+    int more = stateful - drift.statefulResources().size();
     if (more > 0) {
       callout.append("\n> - and ").append(more).append(" more");
     }

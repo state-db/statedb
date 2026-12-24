@@ -29,6 +29,7 @@ import {
   StacksTableSkeleton,
   useScopedPage,
 } from "@/components/console/StacksTable";
+import { DriftBadge } from "@/components/stack/drift";
 import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import {
   SdkLoadError,
@@ -66,6 +67,7 @@ import {
   type DirectoryFolderNode,
   type DirectoryStatusFilter,
   type HcpProjectFilter,
+  type RunStatusFilter,
   type RepositoryGroup,
 } from "@/lib/directory-tree";
 import { changeTotal, summarizeChanges } from "@/lib/change-counts";
@@ -91,6 +93,7 @@ const EMPTY_OVERVIEW: WorkspaceOverview = {
   resources: 0,
   failed: 0,
   running: 0,
+  drifted: 0,
 };
 
 export function WorkspaceExplorer({
@@ -110,7 +113,7 @@ export function WorkspaceExplorer({
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [dirFilter, setDirFilter] = useState<DirectoryStatusFilter>("all");
   const [hcpFilter, setHcpFilter] = useState<HcpProjectFilter | null>(null);
-  const [railFilter, setRailFilter] = useState<DirectoryStatusFilter>("all");
+  const [railFilter, setRailFilter] = useState<RunStatusFilter>("all");
   const [includePreviews, setIncludePreviews] = useState(false);
 
   const setViewMode = (next: HomeViewMode) => {
@@ -578,6 +581,15 @@ function ExplorerHeader({
                 </>
               ),
             },
+            {
+              value: "drifted",
+              label: (
+                <>
+                  Drifted
+                  <Count value={overview.drifted ?? 0} tone={overview.drifted ? "warning" : undefined} />
+                </>
+              ),
+            },
           ]}
         />
         <SdkSearchField
@@ -619,12 +631,13 @@ function ExplorerHeader({
   );
 }
 
-function Count({ value, tone }: { value: number; tone?: "destructive" }) {
+function Count({ value, tone }: { value: number; tone?: "destructive" | "warning" }) {
   return (
     <span
       className={cn(
         "font-mono text-[11px] tabular-nums text-muted-foreground",
         tone === "destructive" && "text-destructive",
+        tone === "warning" && "text-warning",
       )}
     >
       {value.toLocaleString()}
@@ -1106,6 +1119,12 @@ function ProjectBranch({
               <span className="hidden sm:inline">failed</span>
             </SdkToneBadge>
           )}
+          {(entry.driftedCount ?? 0) > 0 && (
+            <SdkToneBadge tone="warning">
+              {entry.driftedCount}
+              <span className="hidden sm:inline">drifted</span>
+            </SdkToneBadge>
+          )}
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
             {entry.stackCount} {pluralize("stack", entry.stackCount)}
           </span>
@@ -1310,6 +1329,7 @@ function InlineStackRow({
             {status}
           </SdkToneBadge>
         )}
+        <DriftBadge drift={row.drift} compact />
         {row.lastUpdate && (
           <span className="hidden items-center gap-1 text-muted-foreground sm:inline-flex">
             <span>{row.lastUpdate.kind}</span>
@@ -1343,8 +1363,8 @@ function RecentUpdatesRail({
   isLoading: boolean;
   error: unknown;
   onRetry: () => void;
-  filter: DirectoryStatusFilter;
-  onFilterChange: (next: DirectoryStatusFilter) => void;
+  filter: RunStatusFilter;
+  onFilterChange: (next: RunStatusFilter) => void;
   includePreviews: boolean;
   onIncludePreviewsChange: (next: boolean) => void;
   showOrgPrefix: boolean;

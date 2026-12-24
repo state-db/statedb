@@ -44,9 +44,11 @@ The access profile selects the token's Cedar role. `deploy` and
 `service_stack_lifecycle` for stack create and delete. `preview` holds
 `service_preview` instead, which grants read, `stack:EncryptSecrets`,
 `stack:Preview`, and `stack:RecordPlan` but never `stack:Lock`, so the token
-cannot write state. `stack:Preview` starts a Pulumi preview and leases it; the lease route accepts it only for a
-preview the caller started, and every other update still needs `stack:Lock`.
-A preview lease writes nothing but events.
+cannot write state. `stack:Preview` starts a Pulumi preview or a dry-run refresh
+(`refresh --preview-only`) and leases it; the lease route accepts it only for a
+dry run the caller started, and every other update, an applied refresh
+included, still needs `stack:Lock`. Dry-run updates cannot append journal entries,
+so a preview lease writes nothing but events.
 
 The stack scope (`all`, `except`, or `only` with name patterns) narrows a
 service token inside its organization, like the credential's single-org scope

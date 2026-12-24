@@ -288,7 +288,10 @@ public class TofuWorkspaceRules implements WorkspaceRules {
 
   @Override
   public String reportRunKind(StackUpdate update) {
-    return update.dryRun ? "plan" : update.kind.wireValue();
+    if (update.dryRun) {
+      return update.kind == StackUpdate.Kind.REFRESH ? ChangeReport.DRIFT_CHECK : "plan";
+    }
+    return update.kind.wireValue();
   }
 
   @Override

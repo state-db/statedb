@@ -166,6 +166,13 @@ public class StackUpdate extends TimestampedEntity {
   @Column(name = "events_folded_at")
   public Instant eventsFoldedAt;
 
+  /** Resources a drift check found changed outside the tool; set only on a succeeded dry run. */
+  @Column(name = "drifted_resources")
+  public Integer driftedResources;
+
+  @Column(name = "drifted_outputs")
+  public Integer driftedOutputs;
+
   @Column(name = "started_by_user_id")
   public UUID startedByUserId;
 

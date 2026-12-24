@@ -1,6 +1,9 @@
 import type { ProjectDirectoryEntry, Workspace } from "@/lib/api";
 
-export type DirectoryStatusFilter = "all" | "running" | "failed";
+export type DirectoryStatusFilter = "all" | "running" | "failed" | "drifted";
+
+/** Filters the recent updates rail; drift belongs to stacks, not runs. */
+export type RunStatusFilter = Exclude<DirectoryStatusFilter, "drifted">;
 
 export interface DirectoryFolderNode {
   path: string;
@@ -105,6 +108,9 @@ export function filterDirectoryProjects(
       return false;
     }
     if (status === "failed" && entry.failedCount === 0) {
+      return false;
+    }
+    if (status === "drifted" && !entry.driftedCount) {
       return false;
     }
     if (!term) {
@@ -380,5 +386,6 @@ function stackUrgencyRank(row: Workspace): number {
       ? row.failed
       : row.lastUpdate?.status === "failed" && row.lastUpdate.version !== null;
   if (failed) return 1;
-  return 2;
+  if (row.drift?.status === "drifted") return 2;
+  return 3;
 }

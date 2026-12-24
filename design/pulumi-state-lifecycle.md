@@ -253,6 +253,39 @@ them, and `summary` rows stay in `update_events` for cheap history queries.
 rows transactionally. Archiving does not expire events or change their sequence
 numbers.
 
+## Drift checks
+
+A dry-run refresh (`pulumi refresh --preview-only`) is a drift check. The CLI
+creates it with `POST .../refresh` and `options.dryRun: true`, leases it, reads
+the latest export, posts engine events, and completes; it appends no journal
+entries. A preview-only token can start it, because `/refresh` needs
+`stack:Lock` only when `dryRun` is not set. `pulumi refresh --yes` sends a dry
+run before the applied refresh, so each such refresh also records a check.
+
+The refresh step's `resourcePre` op is `refresh`; its `resOutputs` op is the
+step's result, `same`, `update`, or `delete`. `StackUpdateCompleter` sets
+`drifted_resources` and `drifted_outputs` from those events through
+`RunChangeDeriver` before it records the terminal status, because the status
+guard trigger rejects any later write to a terminal row. The CLI posts every
+event before it completes, but only logs a batch that fails to upload, so a
+dry run is counted only when its events run without a gap from sequence 0
+through a `summary` event and fit the reader's bound; otherwise it is left
+uncounted and never reads as in sync. An applied refresh wrote the real
+infrastructure into state, so it is counted as no drift. A refresh with
+`--target` or `--exclude`, which the CLI records as `pulumi.flag.target` or
+`pulumi.flag.exclude` in the update's environment metadata, covered part of
+the stack and is not counted. A Terraform drift check is the same dry-run
+`refresh` row, recorded from an upload (see
+[the Terraform backend](terraform-backend.md#drift-checks-from-ci)).
+
+`DriftStatusFinder` reads a stack's latest succeeded refresh with counts. A
+check that ended more than `statedb.drift.window` (seven days) ago reads as
+unknown, and so does a check that found drift once a later succeeded update,
+destroy, import or refresh has written state: the findings describe state that
+no longer exists. A clean check stays in sync. `preview --refresh` is not a
+check: its events mix drift with program changes. A partial index on succeeded
+refreshes by `ended_at` serves the per-stack lookup.
+
 ## Verification
 
 The application suite tests sequence conflicts, replay, history, compaction,

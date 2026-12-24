@@ -22,6 +22,7 @@ import {
   lastUpdateActorLabel,
   saveJson,
 } from "@/components/stack/stack-model";
+import { DriftBadge } from "@/components/stack/drift";
 import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import { api, redirectToLogin, UnauthorizedError, type StackDetail, type Workspace } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -120,6 +121,7 @@ export function StackHeader({
                 {workspaceKind.badge}
               </SdkToneBadge>
             )}
+            <DriftBadge drift={detail.drift} />
             {workspaceKind.projectChip && (
               <Button
                 render={workspaceKind.projectLink(org, project)}

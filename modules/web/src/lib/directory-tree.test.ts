@@ -157,16 +157,29 @@ describe("directory-tree", () => {
     expect(collectCollapsibleKeys(groups).length).toBeGreaterThanOrEqual(3);
   });
 
-  test("prioritizes running, then failed, then most recently updated inline stacks", () => {
+  test("prioritizes running, then failed, then drifted, then most recently updated inline stacks", () => {
+    const drifted = {
+      ...stackRow("drifted-one", { status: "succeeded", startedAt: "2026-08-01T07:00:00Z" }),
+      drift: {
+        status: "drifted" as const,
+        resources: 1,
+        outputs: 0,
+        checkedAt: "2026-08-01T07:30:00Z",
+        checkId: "chk-1",
+        checkVersion: null,
+      },
+    };
     const ordered = prioritizeInlineStacks([
       stackRow("old-ok", { status: "succeeded", startedAt: "2026-08-01T08:00:00Z" }),
       stackRow("failed-one", { status: "failed", startedAt: "2026-08-01T09:00:00Z" }),
+      drifted,
       stackRow("new-ok", { status: "succeeded", startedAt: "2026-08-01T11:00:00Z" }),
       stackRow("running-one", { status: "in-progress", startedAt: "2026-08-01T10:00:00Z" }),
     ]);
     expect(ordered.map((s) => s.stack)).toEqual([
       "running-one",
       "failed-one",
+      "drifted-one",
       "new-ok",
       "old-ok",
     ]);

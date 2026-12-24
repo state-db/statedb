@@ -52,11 +52,17 @@ describe("workspaceKindRules", () => {
     expect(PULUMI_WORKSPACE.runLabel("preview", null)).toBe("Preview");
     expect(TOFU_WORKSPACE.runLabel("update", 3)).toBe("State v3");
     expect(TOFU_WORKSPACE.runLabel("preview", null)).toBe("Plan");
+    expect(PULUMI_WORKSPACE.runLabel("refresh", null)).toBe("Drift check");
+    expect(PULUMI_WORKSPACE.runLabel("refresh", 4)).toBe("Refresh v4");
+    expect(TOFU_WORKSPACE.runLabel("refresh", null)).toBe("Drift check");
 
     const row = { id: "abcdef123456", version: null, kind: "preview" } as UpdateHistoryRow;
     const prefixes = new Map([["abcdef123456", "abcdef12"]]);
     expect(PULUMI_WORKSPACE.runMenuItemLabel(row, prefixes)).toBe("Open preview (abcdef12)");
     expect(TOFU_WORKSPACE.runMenuItemLabel(row, prefixes)).toBe("Open plan (abcdef12)");
+    expect(TOFU_WORKSPACE.runMenuItemLabel({ ...row, kind: "refresh" }, prefixes)).toBe(
+      "Open drift check (abcdef12)",
+    );
     expect(TOFU_WORKSPACE.runMenuItemLabel({ ...row, version: 2, kind: "update" }, prefixes)).toBe("Open State (v2)");
   });
 });

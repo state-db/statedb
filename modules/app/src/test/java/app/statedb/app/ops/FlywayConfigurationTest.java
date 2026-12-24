@@ -87,8 +87,8 @@ class FlywayConfigurationTest {
             .toArray(String[]::new));
     assertEquals(
         "SET lock_timeout = '10s'; SET statement_timeout = '2min'", configuration.getInitSql());
-    assertEquals("009", flyway.info().current().getVersion().getVersion());
-    assertEquals("add tofu state versions", flyway.info().current().getDescription());
+    assertEquals("010", flyway.info().current().getVersion().getVersion());
+    assertEquals("add drift counts", flyway.info().current().getDescription());
 
     Config config = ConfigProvider.getConfig();
     assertTrue(config.getValue("quarkus.datasource.active", Boolean.class));

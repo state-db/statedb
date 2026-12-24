@@ -7,6 +7,7 @@ import {
   type RunChangesViewState,
 } from "@/components/run/RunChangesPanel";
 import { DestructiveChangesCallout } from "@/components/run/DestructiveChangesCallout";
+import { DriftCallout } from "@/components/stack/drift";
 import { RunConfigurationPanel } from "@/components/run/RunConfigurationPanel";
 import { extractResourceEventStatuses } from "@/components/run/run-events";
 import { RunHeader } from "@/components/run/RunHeader";
@@ -105,10 +106,17 @@ export function RunDetailView({
 
         {run.version === null && (
           <div className="mb-4 empty:hidden">
-            <DestructiveChangesCallout
-              changed={run.changes.changed}
-              tofu={run.workspaceKind === "tofu"}
-            />
+            {run.kind === "refresh" ? (
+              <DriftCallout
+                resources={run.changes.changed}
+                tool={workspaceKindRules(run.workspaceKind).driftTool}
+              />
+            ) : (
+              <DestructiveChangesCallout
+                changed={run.changes.changed}
+                tofu={run.workspaceKind === "tofu"}
+              />
+            )}
           </div>
         )}
 

@@ -154,6 +154,7 @@ The `state-db/statedb/actions/terraform` action runs these workflows:
   plan behind an environment gate.
 - [Pull request sandboxes](#pull-request-sandboxes): a workspace per pull
   request.
+- [Drift detection](#drift-detection) on a schedule.
 
 ### Review and apply on merge
 
@@ -510,7 +511,7 @@ non-production account.
 
 ### CI run links
 
-Every plan and apply the action records carries a link to its
+Every plan, apply, and drift check the action records carries a link to its
 workflow run attempt
 (`$GITHUB_SERVER_URL/<owner>/<repo>/actions/runs/<id>/attempts/<n>`), with the
 workflow and job names. The run's console page shows **Open CI run**, and the
@@ -580,6 +581,7 @@ Bearer token. Each takes the output of `terraform show -json` for a saved plan.
 | `POST .../plans?verify=true&pull-request={n}&head={sha}` | Deploy | The same, against the newest plan reviewed for head commit `sha`, for an apply before merge |
 | `POST .../plans?verify=true&plan={id}` | Deploy | The same, against recorded plan `id` of this workspace, which must not be a pull request's plan |
 | `POST .../plans/{id}/apply?prior-state-version={sv}&pull-request={n}` | Deploy | Links the caller's apply that started from state version `sv` (`none` for a workspace without state) to plan `id`. Call it after `apply` |
+| `POST .../drift-checks` | Preview and plan | Records a [drift check](#drift-detection) from a refresh-only plan. Returns its id, console link, drift counts, and Markdown report |
 
 A verification for a promotion (`plan={id}`) or before merge (`head={sha}`)
 that passes and makes changes approves the plan for its CI run, named by
@@ -619,6 +621,87 @@ run again returns the first upload. The apply link takes `commit`, `repository`,
 When the reviewed plan was already applied, the 409 also carries
 `applied-version` and `applied-commit` attributes and `applied` and
 `applied-ci-run` links for the apply that applied it.
+
+`drift-checks` takes `cli`, `commit`, `message`, `run-url`, `workflow`, and
+`job` as above, and `run`, a name for the CI run of up to 128 letters, digits,
+`.`, `_`, `:`, or `-`. Uploading again with the same `run`, `repository`, and
+`vcs-host` returns the first check; run names from another repository or host
+are different runs.
+
+## Drift detection
+
+A drift check compares a workspace's state with the real infrastructure and
+records what changed outside Terraform. It runs in your CI with your cloud
+credentials. statedb never holds cloud credentials and never runs Terraform; it
+receives only the masked result.
+
+In `mode: drift` the action runs `plan -refresh-only -lock=false
+-detailed-exitcode`, keeps the plan's `resource_drift` and `output_changes`
+sections, replaces sensitive values with `[secret]`, and uploads the result. A
+preview-only token is enough, and the check neither locks the workspace nor
+writes state. A check covers the whole workspace, so drift mode refuses
+`-target`, `-exclude`, and `-exclude-file` in `plan-args`, `TF_CLI_ARGS`, and
+`TF_CLI_ARGS_plan`.
+
+```yaml
+name: network drift
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - id: drift
+        uses: state-db/statedb/actions/terraform@main
+        with:
+          mode: drift
+          hostname: statedb.example.com
+          organization: acme
+          workspace: network-prod
+          token: ${{ secrets.STATEDB_PLAN_TOKEN }}
+          working-directory: infra/network
+      - if: steps.drift.outputs.drifted == 'true'
+        run: |
+          curl -fsS -X POST "$SLACK_WEBHOOK_URL" -H 'Content-Type: application/json' \
+            -d "{\"text\": \"Drift in acme/network-prod: $CONSOLE_URL\"}"
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          CONSOLE_URL: ${{ steps.drift.outputs.console-url }}
+```
+
+Use a preview-only token, such as `STATEDB_PLAN_TOKEN`; its stacks must include
+the workspace. The job needs read access to the cloud resources the
+configuration manages.
+The step succeeds whether or not it finds drift. Its `drifted` output is
+`true` when it does, and `console-url` links to the check, so a following step
+can alert Slack, open a ticket, or fail the job. The check's report is written
+to the job summary.
+
+Each workspace shows a drift status from its latest check:
+
+| Status | Meaning |
+| --- | --- |
+| In sync | The latest check found no drift |
+| Drifted (N resources) | The latest check found resources or outputs changed outside Terraform |
+| Unknown | No check in the drift window, 7 days by default; see [Drift status](/docs/operations/#drift-status) |
+
+The status appears on the workspace's header and on the home page, whose
+**Drifted** filter keeps the projects with drifted workspaces and lists those
+workspaces first. The workspace's **Resources**
+tab lists the drifted resources and their changed attributes, the drifted
+outputs, and a link to the check. A stale check's findings stay listed under
+the Unknown status. Drift on a resource whose type holds data opens with a
+caution, because the next apply may revert changes made to it.
 
 ## Access
 

@@ -21,6 +21,10 @@ body.
   comments them on pull requests. On merge it applies only when a new plan makes the same changes as
   the reviewed one. Sensitive values are masked and the plan itself is not kept.
 
+- Drift status for stacks and workspaces, from `pulumi refresh --preview-only` or the GitHub
+  Action's `drift` mode running in your CI. The console lists what changed outside Pulumi or
+  Terraform, and statedb never holds cloud credentials.
+
 - An audit log for organization owners and site administrators, under **Manage → Audit log**: who
   force-unlocked, imported, renamed, or deleted a stack, changed tokens or members, signed in,
   exported state, or decrypted secrets. Management events are kept for 365 days and state and secret

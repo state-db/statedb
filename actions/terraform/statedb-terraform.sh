@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plans a state-db workspace for review, applies a fresh plan only when it makes the same changes
-# as the reviewed plan, and runs pull request sandbox workspaces.
+# as the reviewed plan, reports drift on a schedule, and runs pull request sandbox workspaces.
 set -euo pipefail
 
 die() {
@@ -8,7 +8,7 @@ die() {
   exit 1
 }
 
-mode=${INPUT_MODE:?mode must be plan, apply, or destroy-sandbox}
+mode=${INPUT_MODE:?mode must be plan, apply, drift, or destroy-sandbox}
 host=${INPUT_HOSTNAME:?hostname is required}
 org=${INPUT_ORGANIZATION:?organization is required}
 workspace=${INPUT_WORKSPACE:-}
@@ -41,12 +41,12 @@ case $cli in
   *) die "cli must be terraform or tofu" ;;
 esac
 case $mode in
-  plan | apply) ;;
+  plan | apply | drift) ;;
   destroy-sandbox) sandbox=true ;;
-  *) die "mode must be plan, apply, or destroy-sandbox" ;;
+  *) die "mode must be plan, apply, drift, or destroy-sandbox" ;;
 esac
 case $sandbox in
-  true) ;;
+  true) [[ $mode != drift ]] || die "drift mode does not run in a sandbox" ;;
   false) [[ -n $workspace ]] || die "workspace is required" ;;
   *) die "sandbox must be true or false" ;;
 esac
@@ -63,6 +63,8 @@ case $lock in
     ;;
   *) die "lock must be true or false" ;;
 esac
+# A refresh-only plan that is never applied writes no state, so it needs no lock.
+[[ $mode == drift ]] && lock_args=(-lock=false)
 command -v jq >/dev/null || die "jq is required"
 command -v curl >/dev/null || die "curl is required"
 
@@ -86,7 +88,7 @@ uri() {
 
 repo_query="repository=$repository&vcs-host=$(uri "$vcs_host")"
 
-# The run that records each plan and apply; state-db keeps it only as a run link.
+# The run that records each plan, apply and drift check; state-db keeps it only as a run link.
 run_url=""
 ci_query=""
 if [[ -n ${GITHUB_RUN_ID:-} && -n $repository ]]; then
@@ -338,12 +340,91 @@ create_sandbox() {
   echo "statedb: created sandbox workspace $workspace"
 }
 
+# Compares state with the real infrastructure. Only the drift sections leave the runner, with
+# sensitive values replaced.
+drift_check() {
+  local arg inherited
+  read -r -a inherited <<<"${TF_CLI_ARGS:-} ${TF_CLI_ARGS_plan:-}"
+  for arg in "${plan_args[@]}" "${inherited[@]}"; do
+    # A partial check would report the whole workspace in sync while skipping part of it.
+    case ${arg#-} in
+      -target* | target* | -exclude* | exclude*)
+        die "drift mode checks the whole workspace; remove $arg" ;;
+    esac
+  done
+  "$cli" init -input=false
+  local code=0
+  "$cli" plan -input=false -refresh-only -detailed-exitcode "${lock_args[@]}" \
+    -out="$work/tfplan" "${plan_args[@]}" || code=$?
+  [[ $code == 0 || $code == 2 ]] || die "refresh-only plan failed (exit $code)"
+  # Either side's mark hides a value on both sides; arrays whose marks differ are hidden whole.
+  "$cli" show -json "$work/tfplan" | jq '
+    def anyTrue:
+      if type == "boolean" then .
+      elif type == "object" or type == "array" then any(.[]; anyTrue)
+      else false end;
+    def at($k): if type == "object" then .[$k] else null end;
+    def union($a; $b):
+      if $a == $b then $a
+      elif $a == true or $b == true then true
+      elif ($a | type) == "array" or ($b | type) == "array" then ($a | anyTrue) or ($b | anyTrue)
+      elif ($a | type) == "object" or ($b | type) == "object" then
+        reduce ([$a, $b][] | select(type == "object") | keys[] ) as $k ({};
+          .[$k] = union($a | at($k); $b | at($k)))
+      else false end;
+    def mask($s):
+      if $s == true then "[secret]"
+      elif ($s | type) == "object" and type == "object" then
+        . as $v | reduce keys[] as $k ($v; .[$k] |= mask($s[$k]))
+      elif ($s | type) == "array" and type == "array" then
+        . as $v | reduce range(0; length) as $i ($v; .[$i] |= mask($s[$i]))
+      elif $s | anyTrue then "[secret]"
+      else . end;
+    def masked: union(.before_sensitive; .after_sensitive) as $m
+      | (if .before != null then .before |= mask($m) else . end)
+      | (if .after != null then .after |= mask($m) else . end);
+    with_entries(select(.key | IN("format_version", "terraform_version",
+      "resource_drift", "output_changes")))
+    | if has("resource_drift") then .resource_drift |= map(.change |= masked) else . end
+    | if has("output_changes") then .output_changes |= map_values(masked) else . end' \
+    >"$work/plan.json"
+}
+
 pr=$(event_pull_request)
 # Every event but a push can run a fork's code with the token, so a fork's pull request is refused.
 pull=""
 if [[ -n $pr && $event_name != push ]]; then
   pull=$(pull_request_json "$pr")
   refuse_fork "$pull"
+fi
+
+if [[ $mode == drift ]]; then
+  drift_check
+  query="cli=$client"
+  [[ -n ${GITHUB_SHA:-} ]] && query+="&commit=$GITHUB_SHA"
+  # The run and attempt name the check within its repository and host, so a retried upload returns
+  # the first one.
+  if [[ -n ${GITHUB_RUN_ID:-} ]]; then
+    query+="&run=$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}"
+    [[ -n $repository ]] && query+="&$repo_query"
+  fi
+  statedb "drift-checks?$query$ci_query" -H "Content-Type: application/json" \
+    --data-binary "@$work/plan.json"
+  [[ $status == 201 ]] || die "drift check upload failed ($status): $(cat "$work/response")"
+  drifted=$(jq -r '.data.attributes.drifted' "$work/response")
+  console="$api$(jq -r '.data.links.console' "$work/response")"
+  output drift-check-id "$(jq -r '.data.id' "$work/response")"
+  output console-url "$console"
+  output drifted "$drifted"
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    jq -r '.data.attributes.report' "$work/response" >>"$GITHUB_STEP_SUMMARY"
+  fi
+  if [[ $drifted == true ]]; then
+    echo "statedb: drift found: $console"
+  else
+    echo "statedb: no drift: $console"
+  fi
+  exit 0
 fi
 
 if [[ $sandbox == true ]]; then

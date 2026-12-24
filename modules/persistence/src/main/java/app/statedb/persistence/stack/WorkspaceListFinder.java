@@ -1,5 +1,7 @@
 package app.statedb.persistence.stack;
 
+import app.statedb.persistence.drift.DriftStatus;
+import app.statedb.persistence.drift.DriftStatusFinder;
 import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.update.UpdateActorAttribution;
@@ -32,6 +34,8 @@ public class WorkspaceListFinder {
   @Inject WorkspaceDirectoryFinder directoryFinder;
 
   @Inject UpdateActorAttributionFinder actorAttributionFinder;
+
+  @Inject DriftStatusFinder driftStatusFinder;
 
   @Inject EntityManager em;
 
@@ -78,7 +82,7 @@ public class WorkspaceListFinder {
         leaf.subList(from, Math.min(leaf.size(), from + size)), leaf.size(), effective);
   }
 
-  // The console tree's order: running, failed, then most recently updated, then name.
+  // The console tree's order: running, failed, drifted, then most recently updated, then name.
   private static final Comparator<WorkspaceSummary> URGENCY =
       Comparator.comparingInt(WorkspaceListFinder::urgency)
           .thenComparing(
@@ -94,7 +98,7 @@ public class WorkspaceListFinder {
     if (w.failed()) {
       return 1;
     }
-    return 2;
+    return w.drift() != null && w.drift().state() == DriftStatus.State.DRIFTED ? 2 : 3;
   }
 
   /** Adds console status details to one stack row already authorized by {@link StackListFinder}. */
@@ -116,6 +120,7 @@ public class WorkspaceListFinder {
     Map<UUID, WorkspaceSummary.Lock> locks = liveLocks(stackIds);
     Map<UUID, Long> resourceCounts = resourceCounts(stackIds);
     java.util.Set<UUID> failedStacks = failedAppliedStacks(stackIds);
+    Map<UUID, DriftStatus> drift = driftStatusFinder.forStacks(stackIds);
 
     return stacks.stream()
         .map(
@@ -133,14 +138,15 @@ public class WorkspaceListFinder {
                         : Long.valueOf(0),
                     updates.get(s.stackId()),
                     locks.get(s.stackId()),
-                    failedStacks.contains(s.stackId())))
+                    failedStacks.contains(s.stackId()),
+                    drift.getOrDefault(s.stackId(), DriftStatus.NEVER_CHECKED)))
         .toList();
   }
 
   public record PagedWorkspaces(List<WorkspaceSummary> items, long total, int page) {}
 
   public record WorkspaceOverview(
-      long stacks, long projects, long resources, long failed, long running) {}
+      long stacks, long projects, long resources, long failed, long running, long drifted) {}
 
   private Map<UUID, WorkspaceSummary.LastUpdate> latestUpdates(List<UUID> stackIds) {
     // Compute the latest timestamp once per visible stack, then load only those update rows.

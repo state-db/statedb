@@ -1,13 +1,14 @@
 name: state-db Terraform
 description: >-
   Plans a state-db workspace for review, applies a fresh plan only when it makes the same changes as
-  the reviewed plan (on merge, before merge, or by plan id), and runs pull request sandbox
-  workspaces.
+  the reviewed plan (on merge, before merge, or by plan id), reports drift on a schedule, and runs
+  pull request sandbox workspaces.
 inputs:
   mode:
     description: >-
       `plan` on pull requests; `apply` on pushes to the default branch, on an open pull request,
-      or with `plan-id`; `destroy-sandbox` when a sandbox's pull request closes.
+      or with `plan-id`; `drift` on a schedule; `destroy-sandbox` when a sandbox's pull request
+      closes.
     required: true
   hostname:
     description: The state-db host in the configuration's `cloud` block, such as `statedb.example.com`.
@@ -20,14 +21,14 @@ inputs:
     default: ""
   token:
     description: >-
-      A state-db token. Plan mode with `lock: false` works with a preview-only service token;
-      apply mode needs a deploy token. Sandboxes need a `stack_lifecycle` token scoped to the
-      sandbox names.
+      A state-db token. Drift mode, and plan mode with `lock: false`, work with a preview-only
+      service token; apply mode needs a deploy token. Sandboxes need a `stack_lifecycle` token
+      scoped to the sandbox names.
     required: true
   lock:
     description: >-
       Lock the workspace while planning. Set `false` in plan mode to plan with a preview-only token;
-      apply and destroy-sandbox always lock.
+      apply and destroy-sandbox always lock, and drift mode never does.
     default: "true"
   cli:
     description: "`terraform` or `tofu`; it must be on the PATH."
@@ -79,8 +80,15 @@ outputs:
   workspace:
     description: The sandbox workspace name.
     value: ${{ steps.run.outputs.workspace }}
+  drift-check-id:
+    description: The drift check's id in state-db.
+    value: ${{ steps.run.outputs.drift-check-id }}
+  drifted:
+    description: "`true` when the drift check found changes made outside Terraform."
+    value: ${{ steps.run.outputs.drifted }}
   console-url:
-    description: The plan's page, or after apply, the applied state version's page.
+    description: >-
+      The plan's or drift check's page, or after apply, the applied state version's page.
     value: ${{ steps.run.outputs.console-url }}
 runs:
   using: composite

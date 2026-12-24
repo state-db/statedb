@@ -449,7 +449,7 @@ public class TofuPlanRecorder {
     return ids.stream().findFirst().map(id -> StackUpdate.<StackUpdate>findById(id));
   }
 
-  // A plan uploaded for review on this workspace, not an apply plan.
+  // A plan uploaded for review on this workspace, not an apply plan or a drift check.
   private static Optional<StackUpdate> reviewedPlan(UUID stackId, UUID planId) {
     return StackUpdate.<StackUpdate>find(
             "id = ?1 and stackId = ?2 and dryRun = true and kind = ?3",
@@ -497,11 +497,51 @@ public class TofuPlanRecorder {
       String requestId,
       Map<String, Object> details,
       Map<String, Object> tags) {
+    StackUpdate update = newRun(stackId, userId, apiTokenId, plan, source, requestId);
+    update.kind = StackUpdate.Kind.PREVIEW;
+    update.metadata =
+        metadata(environment(source.commit(), source.pullRequest(), source.ci()), details);
+    update.tags = tags;
+    update.persistAndFlush();
+    persistEvents(update, plan.events(workspace));
+    return update;
+  }
+
+  /** Records a refresh-only plan as a drift check; a repeated run returns the first. */
+  @Transactional
+  public StackUpdate recordDriftCheck(
+      UUID stackId,
+      String workspace,
+      UUID userId,
+      UUID apiTokenId,
+      TofuPlan plan,
+      Source source,
+      String run) {
+    String requestId = run == null ? null : "drift:" + run;
+    if (requestId != null) {
+      Optional<StackUpdate> existing = byRequestId(stackId, requestId);
+      if (existing.isPresent()) {
+        return existing.get();
+      }
+    }
+    StackUpdate update = newRun(stackId, userId, apiTokenId, plan, source, requestId);
+    update.kind = StackUpdate.Kind.REFRESH;
+    Map<String, Object> metadata = new LinkedHashMap<>();
+    metadata.put("environment", environment(source.commit(), null, source.ci()));
+    update.metadata = metadata;
+    update.driftedResources = plan.driftedResources();
+    update.driftedOutputs = plan.changedOutputs();
+    update.persistAndFlush();
+    persistEvents(update, plan.driftEvents(workspace));
+    return update;
+  }
+
+  private static StackUpdate newRun(
+      UUID stackId, UUID userId, UUID apiTokenId, TofuPlan plan, Source source, String requestId) {
     // Compared with the apply's end, which the state writer takes from the database clock.
     Instant now = DatabaseClock.now();
     StackUpdate update = new StackUpdate();
     update.stackId = stackId;
-    update.kind = StackUpdate.Kind.PREVIEW;
     update.dryRun = true;
     update.version = 0;
     update.status = StackUpdate.Status.SUCCEEDED;
@@ -513,15 +553,14 @@ public class TofuPlanRecorder {
     update.startedByApiTokenId = apiTokenId;
     update.startedAt = now;
     update.endedAt = now;
-    update.metadata =
-        metadata(environment(source.commit(), source.pullRequest(), source.ci()), details);
-    update.tags = tags;
-    update.persistAndFlush();
+    return update;
+  }
 
-    for (ObjectNode raw : plan.events(workspace)) {
+  private static void persistEvents(StackUpdate update, List<ObjectNode> events) {
+    for (ObjectNode raw : events) {
       UpdateEventView view = new UpdateEventView(raw);
       UpdateEvent event = new UpdateEvent();
-      event.stackId = stackId;
+      event.stackId = update.stackId;
       event.updateId = update.id;
       event.sequence = view.sequence();
       event.kind = view.kind();
@@ -529,7 +568,6 @@ public class TofuPlanRecorder {
       event.payload = view.payload();
       event.persist();
     }
-    return update;
   }
 
   // The keys the report queue and console read, as the Pulumi CLI sends them.

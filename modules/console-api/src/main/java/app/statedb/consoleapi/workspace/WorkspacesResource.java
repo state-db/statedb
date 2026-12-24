@@ -12,8 +12,11 @@ import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
 import app.statedb.persistence.authz.StackEntityLoader;
 import app.statedb.persistence.authz.StackReadAuthorizer;
+import app.statedb.persistence.drift.DriftStatus;
+import app.statedb.persistence.drift.DriftStatusFinder;
 import app.statedb.persistence.identity.AdminAllowList;
 import app.statedb.persistence.identity.Organization;
+import app.statedb.persistence.report.RunChanges;
 import app.statedb.persistence.stack.Project;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackListFinder;
@@ -95,6 +98,8 @@ public class WorkspacesResource {
   @Inject StackRefResolver stackRefResolver;
 
   @Inject StackReadAuthorizer readAuthorizer;
+
+  @Inject DriftStatusFinder driftStatusFinder;
 
   @Inject UpdateActorAttributionFinder actorAttributionFinder;
 
@@ -210,6 +215,7 @@ public class WorkspacesResource {
                         p.unknownCount(),
                         p.runningCount(),
                         p.failedCount(),
+                        p.driftedCount(),
                         p.lastActivityAt(),
                         p.hcpProjects(),
                         p.workspaceNames()))
@@ -243,7 +249,8 @@ public class WorkspacesResource {
         overview.projects(),
         overview.resources(),
         overview.failed(),
-        overview.running());
+        overview.running(),
+        overview.drifted());
   }
 
   private static RecentUpdateRow toRecentUpdateRow(RecentUpdatesFinder.RecentUpdateItem item) {
@@ -281,7 +288,7 @@ public class WorkspacesResource {
     if (status == null || status.isBlank() || "all".equals(status)) {
       return null;
     }
-    if (!status.equals("running") && !status.equals("failed")) {
+    if (!status.equals("running") && !status.equals("failed") && !status.equals("drifted")) {
       throw new BadRequestException("invalid status");
     }
     return status;
@@ -334,7 +341,51 @@ public class WorkspacesResource {
             .resolveByStackId(summary.stackId())
             .map(ref -> readAuthorizer.permits(ref, currentPrincipal.get(), "stack:Rename"))
             .orElse(false),
-        current.exportable());
+        current.exportable(),
+        toDriftResponse(summary.drift()));
+  }
+
+  /** The stack's drift and what its latest check found. */
+  @GET
+  @Path("/{org}/{project}/{stack}/drift")
+  @Produces(MediaType.APPLICATION_JSON)
+  public DriftDetailResponse drift(
+      @PathParam("org") String org,
+      @PathParam("project") String project,
+      @PathParam("stack") String stack) {
+    StackSummary summary = visibleStack(org, project, stack);
+    DriftStatusFinder.DriftDetails details = driftStatusFinder.details(summary.stackId());
+    return new DriftDetailResponse(
+        toDriftResponse(details.status()),
+        details.window().toSeconds(),
+        details.changes().changed().stream()
+            .map(
+                r ->
+                    new DriftedResourceResponse(
+                        r.urn(),
+                        r.name(),
+                        r.type(),
+                        r.op(),
+                        r.stateful(),
+                        r.properties().stream()
+                            .filter(p -> !p.internal())
+                            .map(RunChanges.PropertyChange::path)
+                            .toList()))
+            .toList(),
+        details.changes().outputs().stream()
+            .map(o -> new DriftedOutputResponse(o.key(), o.kind()))
+            .toList(),
+        details.truncated());
+  }
+
+  private static DriftResponse toDriftResponse(DriftStatus drift) {
+    return new DriftResponse(
+        drift.state().wireValue(),
+        drift.resources(),
+        drift.outputs(),
+        drift.checkedAt(),
+        drift.checkId(),
+        drift.checkVersion());
   }
 
   /** Moves a Terraform workspace to another Terraform project of its organization. */
@@ -591,7 +642,8 @@ public class WorkspacesResource {
             ? null
             : new LockResponse(
                 summary.lock().id(), summary.lock().lockedBy(), summary.lock().lockedAt()),
-        summary.failed());
+        summary.failed(),
+        toDriftResponse(summary.drift()));
   }
 
   private static ActorResponse toActorResponse(UpdateActorAttribution actor) {
@@ -619,7 +671,30 @@ public class WorkspacesResource {
       Long resourceCount,
       LastUpdateResponse lastUpdate,
       LockResponse lock,
-      boolean failed) {}
+      boolean failed,
+      DriftResponse drift) {}
+
+  /** A stack's drift; {@code unknown} when no check has run within the window. */
+  public record DriftResponse(
+      String status,
+      int resources,
+      int outputs,
+      Instant checkedAt,
+      UUID checkId,
+      Integer checkVersion) {}
+
+  public record DriftDetailResponse(
+      DriftResponse drift,
+      long windowSeconds,
+      List<DriftedResourceResponse> resources,
+      List<DriftedOutputResponse> outputs,
+      boolean truncated) {}
+
+  /** A resource changed outside the tool, with the paths that changed. */
+  public record DriftedResourceResponse(
+      String urn, String name, String type, String op, boolean stateful, List<String> paths) {}
+
+  public record DriftedOutputResponse(String name, String kind) {}
 
   public record LastUpdateResponse(
       UUID id,
@@ -667,7 +742,8 @@ public class WorkspacesResource {
       /** Whether the caller may move the workspace or set its repository. */
       boolean canRename,
       /** Whether the console can export the current state. */
-      boolean stateExportable) {}
+      boolean stateExportable,
+      DriftResponse drift) {}
 
   public record ExportResponse(int version, JsonNode deployment) {}
 
@@ -702,7 +778,7 @@ public class WorkspacesResource {
       List<WorkspaceResponse> items, int page, int pageSize, long total) {}
 
   public record WorkspaceSummaryResponse(
-      long stacks, long projects, long resources, long failed, long running) {}
+      long stacks, long projects, long resources, long failed, long running, long drifted) {}
 
   public record ProjectDirectoryResponse(
       String org,
@@ -718,6 +794,7 @@ public class WorkspacesResource {
       long unknownCount,
       long runningCount,
       long failedCount,
+      long driftedCount,
       Instant lastActivityAt,
       List<String> hcpProjects,
       List<String> workspaceNames) {}

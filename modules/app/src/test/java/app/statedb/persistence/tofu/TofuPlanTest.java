@@ -339,6 +339,20 @@ public class TofuPlanTest {
     assertEquals("terraform_data.old", RunChangeDeriver.resourceName(resource.movedFrom()));
   }
 
+  @Test
+  void aDriftEntryWithAPreviousAddressIsNotAMove() {
+    String drift =
+        """
+        {"format_version": "1.2", "resource_drift": [
+          {"address": "terraform_data.net", "previous_address": "terraform_data.old",
+           "mode": "managed", "type": "terraform_data", "name": "net",
+           "change": {"actions": ["no-op"], "before": {}, "after": {}}}]}
+        """;
+    TofuPlan plan = TofuPlan.parseRefreshOnly(drift.getBytes(StandardCharsets.UTF_8)).orElseThrow();
+    assertEquals(0, plan.driftedResources());
+    assertFalse(plan.driftEvents("prod").toString().contains("move"));
+  }
+
   private static String marked(String beforeSensitive, String afterSensitive) {
     return """
         {"address": "terraform_data.cfg", "mode": "managed", "type": "terraform_data",
@@ -455,5 +469,120 @@ public class TofuPlanTest {
 
   private static TofuPlan plan(String json) {
     return TofuPlan.parse(json.getBytes(StandardCharsets.UTF_8)).orElseThrow();
+  }
+
+  public static final String REFRESH_ONLY_PLAN =
+      """
+      {
+        "format_version": "1.2",
+        "terraform_version": "1.10.5",
+        "resource_drift": [
+          {
+            "address": "aws_db_instance.main", "mode": "managed", "type": "aws_db_instance",
+            "name": "main", "provider_name": "registry.terraform.io/hashicorp/aws",
+            "change": {
+              "actions": ["update"],
+              "before": {"id": "db-1", "password": "old-plaintext", "size": 10, "arn": "a"},
+              "after": {"id": "db-1", "password": "new-plaintext", "size": 20, "arn": null},
+              "after_unknown": {"arn": true},
+              "before_sensitive": {"password": true},
+              "after_sensitive": {"password": true}
+            }
+          },
+          {
+            "address": "aws_instance.web", "mode": "managed", "type": "aws_instance",
+            "name": "web", "deposed": "00000001",
+            "provider_name": "registry.terraform.io/hashicorp/aws",
+            "change": {
+              "actions": ["delete"], "before": {"id": "i-1"}, "after": null,
+              "after_unknown": {}, "before_sensitive": {}, "after_sensitive": false
+            }
+          }
+        ],
+        "output_changes": {
+          "endpoint": {"actions": ["no-op"], "before": "https://a", "after": "https://a",
+                       "after_unknown": false, "before_sensitive": false, "after_sensitive": false},
+          "token": {"actions": ["update"], "before": "old-out", "after": "new-out",
+                    "after_unknown": false, "before_sensitive": true, "after_sensitive": true}
+        }
+      }
+      """;
+
+  @Test
+  void aRefreshOnlyPlanReadsAsDriftWithMaskedValues() {
+    TofuPlan plan =
+        TofuPlan.parseRefreshOnly(REFRESH_ONLY_PLAN.getBytes(StandardCharsets.UTF_8)).orElseThrow();
+    assertEquals(2, plan.driftedResources());
+    assertEquals(1, plan.changedOutputs());
+    var events = plan.driftEvents("prod");
+    assertEquals(1, events.getLast().path("summaryEvent").path("outputChanges").asInt());
+    String stored = events.toString();
+    for (String plaintext : List.of("old-plaintext", "new-plaintext", "old-out", "new-out")) {
+      assertFalse(stored.contains(plaintext), plaintext);
+    }
+
+    RunChanges changes =
+        new RunChangeDeriver()
+            .derive(
+                events.stream()
+                    .map(UpdateEventView::new)
+                    .map(v -> new StoredEvent(v.sequence(), v.kind(), v.severity(), v.payload()))
+                    .toList(),
+                8,
+                true);
+    assertEquals(
+        List.of("update", "delete"),
+        changes.changed().stream().map(RunChanges.ResourceChange::op).toList());
+
+    RunChanges.ResourceChange db = changes.changed().getFirst();
+    assertTrue(db.stateful());
+    assertEquals(
+        List.of("arn", "password", "size"),
+        db.properties().stream().map(RunChanges.PropertyChange::path).toList());
+    assertEquals("[unknown]", db.properties().getFirst().newValue().asText());
+    assertTrue(db.properties().get(1).secret());
+    assertEquals("[secret]", db.properties().get(1).newValue().asText());
+    assertEquals(20, db.properties().get(2).newValue().asInt());
+
+    assertEquals("aws_instance.web (deposed 00000001)", changes.changed().get(1).name());
+
+    assertEquals(
+        List.of("same", "update"),
+        changes.outputs().stream().map(RunChanges.OutputChange::kind).toList());
+    assertEquals("[secret]", changes.outputs().get(1).newValue().asText());
+  }
+
+  @Test
+  void aCleanRefreshOnlyPlanHasNoDrift() {
+    TofuPlan plan =
+        TofuPlan.parseRefreshOnly(
+                "{\"format_version\":\"1.2\",\"terraform_version\":\"1.9.0\"}"
+                    .getBytes(StandardCharsets.UTF_8))
+            .orElseThrow();
+    assertEquals(0, plan.driftedResources());
+    assertEquals(0, plan.changedOutputs());
+    assertEquals(1, plan.driftEvents("prod").size());
+    assertTrue(
+        plan.driftEvents("prod")
+            .getLast()
+            .path("summaryEvent")
+            .path("outputChanges")
+            .isMissingNode());
+    assertTrue(TofuPlan.parseRefreshOnly("{}".getBytes(StandardCharsets.UTF_8)).isEmpty());
+    assertTrue(
+        TofuPlan.parseRefreshOnly(
+                "{\"format_version\":\"1.2\",\"resource_drift\":{}}"
+                    .getBytes(StandardCharsets.UTF_8))
+            .isEmpty());
+  }
+
+  @Test
+  void stateOrAnErroredPlanIsNotADriftCheck() {
+    for (String body :
+        List.of(
+            "{\"format_version\":\"1.0\",\"terraform_version\":\"1.9.0\",\"values\":{}}",
+            "{\"format_version\":\"1.2\",\"errored\":true}")) {
+      assertTrue(TofuPlan.parseRefreshOnly(body.getBytes(StandardCharsets.UTF_8)).isEmpty(), body);
+    }
   }
 }
