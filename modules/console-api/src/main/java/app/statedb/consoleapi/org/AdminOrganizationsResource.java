@@ -7,6 +7,7 @@ import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.SiteEntityLoader;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.OrganizationInventoryFinder;
+import app.statedb.persistence.policy.PolicySetCache;
 import app.statedb.persistence.stack.Stack;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.inject.Inject;
@@ -39,6 +40,7 @@ public class AdminOrganizationsResource {
           "favicon.ico");
 
   @Inject OrganizationInventoryFinder organizationInventoryFinder;
+  @Inject PolicySetCache policySetCache;
 
   @GET
   public List<OrganizationDto> list() {
@@ -81,6 +83,7 @@ public class AdminOrganizationsResource {
           .entity(java.util.Map.of("error", "organization still contains stacks"))
           .build();
     }
+    policySetCache.reloadAfterCommit();
     org.delete();
     return Response.ok().build();
   }

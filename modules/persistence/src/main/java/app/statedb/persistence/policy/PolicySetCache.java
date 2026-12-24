@@ -15,9 +15,18 @@ import com.cedarpolicy.value.EntityUID;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.runtime.Startup;
+import io.quarkus.scheduler.Scheduled;
+import io.quarkus.scheduler.Scheduled.ConcurrentExecution;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import jakarta.transaction.RollbackException;
+import jakarta.transaction.Status;
+import jakarta.transaction.Synchronization;
+import jakarta.transaction.SystemException;
+import jakarta.transaction.TransactionManager;
+import jakarta.transaction.TransactionSynchronizationRegistry;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -37,7 +46,10 @@ import org.jboss.logging.Logger;
  *       grants and per-resource shares.
  * </ul>
  *
- * Built at startup and rebuilt by {@link #reload()} after a grant changes. A failed reload logs and
+ * Built at startup. A transaction that changes grants calls {@link #reloadAfterCommit()} so this
+ * pod rebuilds before the request returns; every pod also polls {@link PolicyGrantsGeneration} and
+ * rebuilds when it moves, which picks up changes committed elsewhere. Each compiled set carries the
+ * generation it was read at, and an older set never replaces a newer one. A failed reload logs and
  * keeps the prior good set so an invalid grant cannot take authorization down.
  */
 @Startup
@@ -57,16 +69,26 @@ public class PolicySetCache {
 
   @Inject PolicyStore policyStore;
 
-  private Supplier<List<GrantLink>> grants;
+  private Supplier<Links> links;
 
   @Inject
   void configureGrants(GrantLinkFinder finder) {
-    grants = () -> QuarkusTransaction.requiringNew().call(finder::all);
+    links = () -> QuarkusTransaction.requiringNew().call(() -> loadLinks(finder));
   }
 
   private final Object reloadLock = new Object();
 
-  private volatile PolicySet policySet;
+  @Inject TransactionSynchronizationRegistry txRegistry;
+
+  @Inject TransactionManager txManager;
+
+  @Inject EntityManager em;
+
+  private record Compiled(PolicySet policySet, long generation) {}
+
+  private record Links(List<TemplateLink> links, long generation) {}
+
+  private volatile Compiled compiled;
 
   // Action-group membership (e.g. stack:Create ∈ stack:WriteAccess) lives in the schema, but the
   // authorization engine never sees the schema — it resolves `action in Action::"…Access"` against
@@ -80,7 +102,7 @@ public class PolicySetCache {
     try {
       Schema schema = new Schema(policyStore.schema());
       actionEntities = deriveActionEntities(schema);
-      policySet = build(schema);
+      compiled = build(schema);
     } catch (Exception e) {
       throw new IllegalStateException("failed loading Cedar policies", e);
     }
@@ -91,12 +113,58 @@ public class PolicySetCache {
    * On failure the previous good set is retained.
    */
   public void reload() {
-    synchronized (reloadLock) {
-      try {
-        policySet = build(new Schema(policyStore.schema()));
-      } catch (Exception e) {
-        LOG.error("Cedar policy reload failed; keeping previous policy set", e);
-      }
+    Compiled next;
+    try {
+      next = build(new Schema(policyStore.schema()));
+    } catch (Exception e) {
+      LOG.error("Cedar policy reload failed; keeping previous policy set", e);
+      return;
+    }
+    install(next);
+  }
+
+  /** Reloads after commit if the grant generation moved, and never on rollback. */
+  public void reloadAfterCommit() {
+    int status = txRegistry.getTransactionStatus();
+    if (status == Status.STATUS_NO_TRANSACTION) {
+      reloadIfStale();
+      return;
+    }
+    if (status != Status.STATUS_ACTIVE || txRegistry.getResource(PolicySetCache.class) != null) {
+      return;
+    }
+    txRegistry.putResource(PolicySetCache.class, Boolean.TRUE);
+    try {
+      // Not interposed: those run before the pool takes back this transaction's connection.
+      txManager
+          .getTransaction()
+          .registerSynchronization(
+              new Synchronization() {
+                @Override
+                public void beforeCompletion() {}
+
+                @Override
+                public void afterCompletion(int completion) {
+                  if (completion == Status.STATUS_COMMITTED) {
+                    reloadIfStale();
+                  }
+                }
+              });
+    } catch (RollbackException e) {
+      // Marked rollback-only: there is no commit to follow.
+    } catch (SystemException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Picks up grant changes committed by any pod, bounding staleness to the poll interval. */
+  @Scheduled(
+      every = "{statedb.policy.reload-poll-interval}",
+      concurrentExecution = ConcurrentExecution.SKIP)
+  public void reloadIfStale() {
+    long committed = QuarkusTransaction.requiringNew().call(PolicyGrantsGeneration::current);
+    if (committed != compiled.generation()) {
+      reload();
     }
   }
 
@@ -104,34 +172,56 @@ public class PolicySetCache {
       PolicyStore policyStore, Supplier<List<GrantLink>> grants) {
     PolicySetCache cache = new PolicySetCache();
     cache.policyStore = policyStore;
-    cache.grants = grants;
+    cache.links = () -> new Links(toLinks(grants.get()), 0);
     cache.load();
     return cache;
   }
 
   public PolicySet policySet() {
-    return policySet;
+    return compiled.policySet();
+  }
+
+  /** The {@code policy_grants_generation} value the installed set was compiled from. */
+  public long generation() {
+    return compiled.generation();
+  }
+
+  // Overlapping reloads may finish out of order; keep whichever read the newer generation.
+  private void install(Compiled next) {
+    synchronized (reloadLock) {
+      if (next.generation() >= compiled.generation()) {
+        compiled = next;
+      }
+    }
   }
 
   public Set<Entity> actionEntities() {
     return actionEntities;
   }
 
-  private PolicySet build(Schema schema) throws Exception {
+  private Compiled build(Schema schema) throws Exception {
     Set<Policy> statics = PolicySet.parsePolicies(policyStore.policies()).policies;
     Set<Policy> templates = new HashSet<>();
     for (Map.Entry<String, String> t : policyStore.templates().entrySet()) {
       templates.add(new Policy(t.getValue(), t.getKey()));
     }
+    Links links = this.links.get();
 
-    PolicySet assembled = new PolicySet(statics, templates, toLinks(grants.get()));
+    PolicySet assembled = new PolicySet(statics, templates, links.links());
     ValidationResponse response =
         new BasicAuthorizationEngine().validate(new ValidationRequest(schema, assembled));
     if (!response.validationPassed()) {
       throw new IllegalStateException(response.toString());
     }
     assembled.cache();
-    return assembled;
+    return new Compiled(assembled, links.generation());
+  }
+
+  private Links loadLinks(GrantLinkFinder finder) {
+    // One snapshot for the generation and the rows, so a set is never labeled older than its rows.
+    em.createNativeQuery("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").executeUpdate();
+    long generation = PolicyGrantsGeneration.current();
+    return new Links(toLinks(finder.all()), generation);
   }
 
   // One TemplateLink per policy_grants row: ?principal is always the user; ?resource is the stack

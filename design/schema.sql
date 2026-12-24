@@ -2,6 +2,34 @@
 -- Flyway migrations are the executable schema authority.
 
 --
+-- Name: trg_bump_policy_grants_generation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.trg_bump_policy_grants_generation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    UPDATE public.policy_grants_generation SET generation = generation + 1;
+    RETURN NULL;
+END;
+$$;
+
+--
+-- Name: trg_bump_policy_grants_generation_on_stack_rename(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.trg_bump_policy_grants_generation_on_stack_rename() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.policy_grants WHERE resource_stack_id = NEW.id) THEN
+        UPDATE public.policy_grants_generation SET generation = generation + 1;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+--
 -- Name: trg_guard_update_status(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -142,6 +170,16 @@ CREATE TABLE public.policy_grants (
     resource_stack_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT policy_grants_template_shape CHECK ((((template_id = 'StackWriteAccess'::text) AND (resource_stack_id IS NULL)) OR ((template_id = ANY (ARRAY['StackReadResourcePolicy'::text, 'StackWriteResourcePolicy'::text])) AND (resource_stack_id IS NOT NULL))))
+);
+
+--
+-- Name: policy_grants_generation; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.policy_grants_generation (
+    singleton boolean DEFAULT true NOT NULL,
+    generation bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT policy_grants_generation_singleton_check CHECK (singleton)
 );
 
 --
@@ -521,6 +559,13 @@ ALTER TABLE ONLY public.organizations
 
 ALTER TABLE ONLY public.organizations
     ADD CONSTRAINT organizations_pkey PRIMARY KEY (id);
+
+--
+-- Name: policy_grants_generation policy_grants_generation_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.policy_grants_generation
+    ADD CONSTRAINT policy_grants_generation_pkey PRIMARY KEY (singleton);
 
 --
 -- Name: policy_grants policy_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -923,6 +968,24 @@ CREATE UNIQUE INDEX stack_updates_stack_id_version_key ON public.stack_updates U
 --
 
 CREATE UNIQUE INDEX ux_compaction_jobs_active_stack ON public.compaction_jobs USING btree (stack_id) WHERE (status = ANY (ARRAY['pending'::text, 'running'::text]));
+
+--
+-- Name: policy_grants trg_policy_grants_generation_row; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_policy_grants_generation_row AFTER INSERT OR DELETE OR UPDATE ON public.policy_grants FOR EACH ROW EXECUTE FUNCTION public.trg_bump_policy_grants_generation();
+
+--
+-- Name: stacks trg_policy_grants_generation_stack_rename; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_policy_grants_generation_stack_rename AFTER UPDATE OF name, project_id ON public.stacks FOR EACH ROW WHEN (((old.name IS DISTINCT FROM new.name) OR (old.project_id IS DISTINCT FROM new.project_id))) EXECUTE FUNCTION public.trg_bump_policy_grants_generation_on_stack_rename();
+
+--
+-- Name: policy_grants trg_policy_grants_generation_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_policy_grants_generation_truncate AFTER TRUNCATE ON public.policy_grants FOR EACH STATEMENT EXECUTE FUNCTION public.trg_bump_policy_grants_generation();
 
 --
 -- Name: stack_updates trg_update_status_guard; Type: TRIGGER; Schema: public; Owner: -

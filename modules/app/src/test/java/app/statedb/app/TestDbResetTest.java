@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Test;
 class TestDbResetTest extends DatabaseTest {
 
   private static final Set<String> PRESERVED_TABLES =
-      Set.of("flyway_schema_history", "service_secrets_keyset");
+      Set.of("flyway_schema_history", "service_secrets_keyset", "policy_grants_generation");
 
   @Inject VcsAppRegistry vcsAppRegistry;
 
@@ -115,6 +115,7 @@ class TestDbResetTest extends DatabaseTest {
         remaining.isEmpty(),
         "Non-allowlisted tables still contained rows after TestDb.reset(): " + remaining);
     assertEquals(1L, rowCount("service_secrets_keyset"));
+    assertEquals(1L, rowCount("policy_grants_generation"));
   }
 
   @SuppressWarnings("unchecked")

@@ -35,6 +35,7 @@ half-migrated.
 | `api_tokens` | Hashed credentials, kind, expiry, revocation, and access profile |
 | `oidc_providers` | Runtime OIDC provider configuration |
 | `policy_grants` | Cedar template links for organization-wide or per-stack access |
+| `policy_grants_generation` | Singleton counter a trigger advances on every `policy_grants` change |
 | `service_secrets_keyset` | Singleton Tink keyset for the `service` secrets provider |
 
 A user is identified by OIDC issuer and subject (`UNIQUE (iss, sub)`). Email is

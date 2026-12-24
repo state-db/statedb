@@ -1,6 +1,7 @@
 package app.statedb.persistence.stack;
 
 import app.statedb.persistence.lock.StackLockedException;
+import app.statedb.persistence.policy.PolicySetCache;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -16,6 +17,7 @@ public class StackDeleter {
 
   @Inject StackAssembler assembler;
   @Inject EntityManager em;
+  @Inject PolicySetCache policySetCache;
 
   @Transactional
   public void delete(StackRef ref, boolean force) {
@@ -43,6 +45,7 @@ public class StackDeleter {
       throw new StackNotEmptyException(ref.orgName(), ref.projectName(), ref.stackName());
     }
 
+    policySetCache.reloadAfterCommit();
     Workspace.deleteById(ref.workspaceId());
   }
 

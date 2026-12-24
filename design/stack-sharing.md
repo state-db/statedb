@@ -101,15 +101,35 @@ There is no API or console workflow to create or revoke grants or to change a
 stack's visibility. The organization member view shows a guest's existing
 grants.
 
-`PolicySetCache` reads grant links at startup and has an in-process `reload()`
-method, but nothing in the application calls it and there is no cross-replica
-invalidation. The list endpoints and the 404 check read `policy_grants` on each
-request, while Cedar uses the links compiled at startup. After a direct database
-edit, a new grant makes the stack visible in lists while Cedar still denies the
-actions it grants, and a deleted write grant keeps working on a stack the user
-can still read, until each replica restarts. Direct database edits are therefore not a supported way to manage
-grants, and a management path must reload every replica after each committed
-change.
+## Policy reload
+
+Cedar authorizes against a policy set that `PolicySetCache` compiles from the
+`policy_grants` rows. The list endpoints and the 404 check read `policy_grants`
+on each request, so the compiled set must follow every committed grant change.
+
+A trigger on `policy_grants` advances the single `policy_grants_generation` row
+in the same transaction as any insert, update, delete, or truncate, including
+FK cascades and manual SQL. Per-stack grants link to the stack's
+`org/project/stack` path, so a second trigger also advances it when a stack
+with grants is renamed or moved to another project. The row lock serializes
+these transactions, so generations commit in order. A reload reads the
+generation and the grant rows from one repeatable-read snapshot, and an older
+set never replaces a newer one, so overlapping reloads cannot reinstate a
+revoked grant.
+
+The replica that commits a change reloads before the request returns:
+`PolicyGrant` entity writes, stack renames, and stack or organization
+deletions register a check that runs after commit and never on rollback, and
+reloads when the generation moved. Every replica also reads the generation
+every `statedb.policy.reload-poll-interval` (default 5 seconds) and reloads
+when it differs from the compiled one. A change committed on one replica, or
+by direct SQL, therefore takes effect everywhere within one poll interval plus
+the reload time.
+
+The poll is an ordinary query on the pooled datasource, so it works behind
+transaction-mode poolers such as PgBouncer and RDS Proxy, where `LISTEN` does
+not. A reload that fails, such as one that does not validate against the
+schema, logs an error and keeps the previous set; the next poll retries.
 
 ## Implementation
 
