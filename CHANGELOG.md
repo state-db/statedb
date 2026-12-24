@@ -10,7 +10,8 @@ body.
 
 - Terraform and OpenTofu store state in statedb through the `cloud` block or the `remote`
   backend. Workspaces belong to statedb organizations, authenticate with statedb API tokens, follow
-  stack roles and grants. Plans and applies run locally.
+  stack roles and grants, and appear in the console with their resources, outputs, lock, and
+  history. Plans and applies run locally.
 
 - An audit log for organization owners and site administrators, under **Manage → Audit log**: who
   force-unlocked, imported, renamed, or deleted a stack, changed tokens or members, signed in,

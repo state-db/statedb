@@ -10,6 +10,7 @@ import {
   defaultRunTab,
   type RunEventFeedState,
   type RunTab,
+  runTitle,
 } from "@/components/run/run-model";
 import { useRunEvents, type RunEventsFetcher } from "@/components/run/use-run-events";
 import type { RunDetail, RunEvent, UpdateHistoryPage, UpdateHistoryRow } from "@/lib/api";
@@ -468,7 +469,7 @@ async function renderRun({
   render(<Provider />);
   await screen.findByRole("heading", {
     level: 1,
-    name: run.message?.trim() || (run.version === null ? "Preview" : /v\d+/),
+    name: run.message?.trim() || runTitle(run),
   });
   return { onSelectRun, onRetryRun, onRetryEvents };
 }
@@ -946,9 +947,101 @@ describe("Run detail workspace", () => {
     assertEveryControlNamed();
   });
 
+  test("shows a Terraform run as a state version with only its changes", async () => {
+    const terraformRun = makeRun({
+      workspaceKind: "tofu",
+      message: null,
+      runtime: "OpenTofu 1.9.0",
+      pulumiVersion: null,
+      version: 3,
+      summary: null,
+      config: {},
+      options: {},
+      metadata: {},
+      changes: {
+        changed: [
+          {
+            sequence: 0,
+            urn: "urn:tofu:prod::random:random_pet::random_pet.name",
+            type: "random:random_pet",
+            name: "random_pet.name",
+            op: "update",
+            stateful: false,
+            replaceReasons: [],
+            properties: [
+              {
+                path: "id",
+                kind: "update",
+                internal: false,
+                secret: false,
+                oldPresent: true,
+                oldValue: "fond-cat",
+                newPresent: true,
+                newValue: "bold-dog",
+              },
+            ],
+          },
+        ],
+        unchanged: [],
+        activity: [],
+        outputs: [],
+      },
+    });
+    await renderRun({
+      run: terraformRun,
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+      initialTab: "log",
+    });
+
+    expect(screen.getByRole("heading", { level: 1, name: "State v3" })).toBeTruthy();
+    expect(screen.getByText("CLI")).toBeTruthy();
+    expect(screen.getByText("OpenTofu 1.9.0")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: /Log/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /Configuration/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: /Changes/ }).getAttribute("aria-selected")).toBe("true");
+    expect(document.body.textContent).toContain("bold-dog");
+    assertEveryControlNamed();
+  });
+
+  test("titles a Terraform plan from CI as a plan", async () => {
+    await renderRun({
+      run: makeRun({
+        workspaceKind: "tofu",
+        kind: "preview",
+        version: null,
+        message: null,
+        runtime: "Terraform 1.10.5",
+        pulumiVersion: null,
+        config: {},
+        options: {},
+        metadata: {},
+      }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    expect(screen.getByRole("heading", { level: 1, name: "Plan" })).toBeTruthy();
+    expect(screen.getByText("Terraform 1.10.5")).toBeTruthy();
+    assertEveryControlNamed();
+  });
+
+  test("calls a Terraform workspace a workspace in the link back to it", async () => {
+    await renderRun({
+      run: makeRun({ workspaceKind: "tofu", kind: "preview", version: null, changes: { changed: [], unchanged: [], activity: [], outputs: [] } }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    expect(screen.getByRole("link", { name: "View workspace" })).toBeTruthy();
+    expect(screen.queryByText("View stack")).toBeNull();
+    assertEveryControlNamed();
+  });
+
   test("counts an import in the run header", async () => {
     await renderRun({
       run: makeRun({
+        workspaceKind: "tofu",
         kind: "preview",
         version: null,
         message: null,
@@ -964,11 +1057,11 @@ describe("Run detail workspace", () => {
     expect(changes.textContent).toContain("2unchanged");
   });
 
-  test("labels the rows of a finished preview by what they do, and those of a live one as checking", async () => {
+  test("labels the rows of a finished plan by what they do, and those of a live one as checking", async () => {
     const resource = (sequence: number, name: string, op: string) => ({
       sequence,
-      urn: `urn:pulumi:prod::proj::random:index/randomPet:RandomPet::${name}`,
-      type: "random:index/randomPet:RandomPet",
+      urn: `urn:tofu:prod::terraform:terraform_data::${name}`,
+      type: "terraform:terraform_data",
       name,
       op,
       stateful: false,
@@ -982,39 +1075,40 @@ describe("Run detail workspace", () => {
       payload: {
         timestamp: 1000 + sequence,
         resourcePreEvent: {
-          metadata: { op, urn: `urn:pulumi:prod::proj::random:index/randomPet:RandomPet::${name}`, type: "random:index/randomPet:RandomPet" },
+          metadata: { op, urn: `urn:tofu:prod::terraform:terraform_data::${name}`, type: "terraform:terraform_data" },
         },
       },
     });
     const plan = (status: string) =>
       makeRun({
+        workspaceKind: "tofu",
         kind: "preview",
         version: null,
         message: null,
         status,
         changes: {
-          changed: [resource(1, "pet-old", "delete"), resource(2, "pet-db", "replace")],
+          changed: [resource(1, "terraform_data.old", "delete"), resource(2, "terraform_data.db", "replace")],
           unchanged: [],
           activity: [],
           outputs: [],
         },
       });
     const eventFeed: RunEventFeedState = {
-      events: [preEvent(1, "pet-old", "delete"), preEvent(2, "pet-db", "replace")],
+      events: [preEvent(1, "terraform_data.old", "delete"), preEvent(2, "terraform_data.db", "replace")],
       phase: "ready",
       error: null,
     };
 
     await renderRun({ run: plan("succeeded"), history: null, eventFeed });
     const card = (name: string) =>
-      screen.getByRole("button", { name: `Toggle ${name} (random:index/randomPet:RandomPet) changes` });
-    expect(within(card("pet-old")).getByText("delete")).toBeTruthy();
-    expect(within(card("pet-db")).getByText("replace")).toBeTruthy();
+      screen.getByRole("button", { name: `Toggle ${name} (terraform:terraform_data) changes` });
+    expect(within(card("terraform_data.old")).getByText("delete")).toBeTruthy();
+    expect(within(card("terraform_data.db")).getByText("replace")).toBeTruthy();
     expect(document.body.textContent).not.toContain("checking");
 
     cleanup();
-    await renderRun({ run: plan("in-progress"), history: null, eventFeed, initialTab: "changes" });
-    expect(within(card("pet-old")).getByText("checking")).toBeTruthy();
+    await renderRun({ run: plan("in-progress"), history: null, eventFeed });
+    expect(within(card("terraform_data.old")).getByText("checking")).toBeTruthy();
   });
 
   test("opens a preview with a callout naming its deletes and replacements, stateful ones first", async () => {
@@ -1027,7 +1121,7 @@ describe("Run detail workspace", () => {
       replaceReasons: string[] = [],
     ) => ({
       sequence,
-      urn: `urn:pulumi:prod::proj::${type}::${name}`,
+      urn: `urn:tofu:prod::${type}::${name}`,
       type,
       name,
       op,
@@ -1036,23 +1130,24 @@ describe("Run detail workspace", () => {
       properties: [],
     });
     const deletes = Array.from({ length: 11 }, (_, i) =>
-      resource(10 + i, `topic-${i}`, "aws:sns/topic:Topic", "delete", false),
+      resource(10 + i, `aws_sns_topic.t${i}`, "aws:aws_sns_topic", "delete", false),
     );
     await renderRun({
       run: makeRun({
+        workspaceKind: "tofu",
         kind: "preview",
         version: null,
         message: null,
         changes: {
           changed: [
             ...deletes,
-            resource(1, "db-main", "aws:rds/instance:Instance", "replace", true, [
+            resource(1, "aws_db_instance.main", "aws:aws_db_instance", "replace", true, [
               "engine",
               "identifier",
               "kms_key_id",
               "storage_encrypted",
             ]),
-            resource(2, "bucket-logs", "aws:s3/bucket:Bucket", "discard", true),
+            resource(2, "aws_s3_bucket.logs", "aws:aws_s3_bucket", "discard", true),
           ],
           unchanged: [],
           activity: [],
@@ -1065,15 +1160,15 @@ describe("Run detail workspace", () => {
 
     const callout = screen.getByRole("alert");
     expect(callout.textContent).toContain(
-      "This preview deletes or replaces 1 stateful resource. Data in it can be lost; check backups before applying.",
+      "This plan deletes or replaces 1 stateful resource. Data in it can be lost; check backups before applying.",
     );
     expect(callout.textContent).toContain("1 replace · 11 deletes · 1 forget");
     const items = within(callout).getAllByRole("listitem");
     expect(items).toHaveLength(11);
-    expect(items[0]?.textContent).toContain("db-main");
+    expect(items[0]?.textContent).toContain("aws_db_instance.main");
     expect(items[0]?.textContent).toContain("forced by engine, identifier, kms_key_id, and 1 more");
     expect(items[1]?.textContent).toContain("delete");
-    expect(callout.textContent).not.toContain("bucket-logs");
+    expect(callout.textContent).not.toContain("aws_s3_bucket.logs");
     expect(items[10]?.textContent).toBe("and 3 more");
     assertEveryControlNamed();
   });
@@ -1081,6 +1176,7 @@ describe("Run detail workspace", () => {
   test("warns without a data-loss alert when a stateful resource is only forgotten", async () => {
     await renderRun({
       run: makeRun({
+        workspaceKind: "tofu",
         kind: "preview",
         version: null,
         message: null,
@@ -1088,9 +1184,9 @@ describe("Run detail workspace", () => {
           changed: [
             {
               sequence: 1,
-              urn: "urn:pulumi:prod::proj::aws:s3/bucket:Bucket::bucket-logs",
-              type: "aws:s3/bucket:Bucket",
-              name: "bucket-logs",
+              urn: "urn:tofu:prod::aws:aws_s3_bucket::aws_s3_bucket.logs",
+              type: "aws:aws_s3_bucket",
+              name: "aws_s3_bucket.logs",
               op: "discard",
               stateful: true,
               replaceReasons: [],
@@ -1107,7 +1203,7 @@ describe("Run detail workspace", () => {
     });
 
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText(/This preview removes resources from state without deleting them/)).toBeTruthy();
+    expect(screen.getByText(/This plan removes resources from state without deleting them/)).toBeTruthy();
     expect(screen.getByText(/1 forget/)).toBeTruthy();
     // The resource's own card and the run log use the same word.
     expect(document.body.textContent).not.toMatch(/discard/i);

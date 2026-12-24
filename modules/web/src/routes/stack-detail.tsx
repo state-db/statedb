@@ -14,8 +14,9 @@ import {
   stackOutputs,
   type StackTab,
 } from "@/components/stack/stack-model";
+import { kindForPathProject, workspaceKindRules } from "@/components/stack/workspace-kind";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
-import { api, NotFoundError, type StackDetail, type Workspace } from "@/lib/api";
+import { api, NotFoundError, type RepositoryLink, type StackDetail, type Workspace } from "@/lib/api";
 import { canReadAuditLog } from "@/routes/audit-log";
 
 export {
@@ -62,6 +63,7 @@ export interface StackDetailViewProps {
   onForceUnlock: (lockId: string) => Promise<unknown> | void;
   onCompact: () => Promise<unknown> | void;
   onDeleteStack: () => Promise<unknown> | void;
+  onSetRepository?: (link: RepositoryLink) => Promise<unknown>;
   isUnlocking?: boolean;
   isCompacting?: boolean;
   isDeleting?: boolean;
@@ -81,11 +83,13 @@ export function StackDetailView({
   onForceUnlock,
   onCompact,
   onDeleteStack,
+  onSetRepository,
   isUnlocking,
   isCompacting,
   isDeleting,
   activitySlot,
 }: StackDetailViewProps) {
+  const workspaceKind = workspaceKindRules(detail.kind);
   return (
     <Tabs
       value={tab}
@@ -113,16 +117,30 @@ export function StackDetailView({
 
       <div className="border-t pt-4 sm:pt-5">
         <TabsPanel value="resources" keepMounted>
-          <StackResourcesPanel resources={detail.resources} />
+          <StackResourcesPanel
+            resources={detail.resources}
+            workspaceKind={workspaceKind}
+            stateUnreadable={workspaceKind.stateUnreadable(detail)}
+          />
         </TabsPanel>
 
         <TabsPanel value="outputs">
-          <StackOutputsPanel outputs={stackOutputs(detail.resources)} />
+          <StackOutputsPanel
+            outputs={stackOutputs(detail.resources)}
+            secretsCommand={workspaceKind.secretsCommand(detail)}
+            noun={workspaceKind.noun}
+            emptyHint={workspaceKind.emptyOutputsHint}
+          />
         </TabsPanel>
 
         <TabsPanel value="activity">
           {activitySlot ?? (
-            <StackActivityPanel org={detail.org} project={detail.project} stack={detail.name} />
+            <StackActivityPanel
+              org={detail.org}
+              project={workspaceKind.pathProject(detail.project)}
+              stack={detail.name}
+              workspaceKind={workspaceKind}
+            />
           )}
         </TabsPanel>
 
@@ -133,6 +151,7 @@ export function StackDetailView({
             onForceUnlock={onForceUnlock}
             onCompact={onCompact}
             onDeleteStack={onDeleteStack}
+            onSetRepository={onSetRepository}
             isUnlocking={isUnlocking}
             isCompacting={isCompacting}
             isDeleting={isDeleting}
@@ -160,6 +179,8 @@ export function StackDetailPage({
   const navigate = useNavigate();
   const user = useCurrentUser();
   const queryKey = ["workspace", org, project, stack];
+  const { listsSiblings, noun } = workspaceKindRules(kindForPathProject(project));
+  const Noun = `${noun[0].toUpperCase()}${noun.slice(1)}`;
 
   const query = useQuery({
     queryKey,
@@ -171,16 +192,17 @@ export function StackDetailPage({
   const siblingsQuery = useQuery({
     queryKey: ["workspace-siblings", org, project],
     queryFn: () => api.workspaces.list({ org, project, page: 1 }),
+    enabled: listsSiblings,
     staleTime: 30_000,
   });
 
   const unlock = useMutation({
     mutationFn: (lockId: string) => api.workspaces.forceUnlock(org, project, stack, lockId),
     onSuccess: async () => {
-      toast.success("Stack unlocked");
+      toast.success(`${Noun} unlocked`);
       await queryClient.invalidateQueries({ queryKey });
     },
-    meta: { errorToast: "Could not unlock stack" },
+    meta: { errorToast: `Could not unlock ${noun}` },
   });
 
   const compact = useMutation({
@@ -189,10 +211,22 @@ export function StackDetailPage({
     meta: { errorToast: "Could not queue compaction" },
   });
 
+  const setRepository = useMutation({
+    mutationFn: (link: RepositoryLink) => api.workspaces.setRepository(org, stack, link),
+    onSuccess: async (_, link) => {
+      toast.success(link.repository ? "Repository saved" : "Repository cleared");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["workspaces"] }),
+      ]);
+    },
+    meta: { errorToast: "Could not save the repository" },
+  });
+
   const deleteStack = useMutation({
     mutationFn: () => api.workspaces.delete(org, project, stack),
     onSuccess: async () => {
-      toast.success("Stack deleted");
+      toast.success(`${Noun} deleted`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["workspaces"] }),
         queryClient.invalidateQueries({ queryKey: ["workspace-siblings", org, project] }),
@@ -200,22 +234,22 @@ export function StackDetailPage({
       await navigate({ to: "/console" });
       queryClient.removeQueries({ queryKey });
     },
-    meta: { errorToast: "Could not delete stack" },
+    meta: { errorToast: `Could not delete ${noun}` },
   });
 
   if (query.isLoading) return <StackDetailSkeleton />;
   if (query.error instanceof NotFoundError) {
     return (
       <EmptyState
-        title="Stack not found"
-        description="This stack does not exist or you do not have access to it."
+        title={`${Noun} not found`}
+        description={`This ${noun} does not exist or you do not have access to it.`}
       />
     );
   }
   if (!query.data) {
     return (
       <SdkLoadError
-        title="Could not load stack"
+        title={`Could not load ${noun}`}
         error={query.error}
         onRetry={() => void query.refetch()}
       />
@@ -231,18 +265,23 @@ export function StackDetailPage({
       isAdmin={user.data?.siteAdmin === true}
       canReadAudit={user.data !== undefined && canReadAuditLog(user.data, org)}
       siblingStacks={siblingsQuery.data?.items}
-      onSelectStack={(nextStack) => {
-        if (nextStack === stack) return;
-        void navigate({
-          to: "/console/$org/$project/$stack",
-          params: { org, project, stack: nextStack },
-        });
-      }}
+      onSelectStack={
+        listsSiblings
+          ? (nextStack) => {
+              if (nextStack === stack) return;
+              void navigate({
+                to: "/console/$org/$project/$stack",
+                params: { org, project, stack: nextStack },
+              });
+            }
+          : undefined
+      }
       onRefresh={() => query.refetch()}
       isRefreshing={query.isFetching && !query.isLoading}
       onForceUnlock={(lockId) => unlock.mutateAsync(lockId)}
       onCompact={() => compact.mutateAsync()}
       onDeleteStack={() => deleteStack.mutateAsync()}
+      onSetRepository={(link) => setRepository.mutateAsync(link)}
       isUnlocking={unlock.isPending}
       isCompacting={compact.isPending}
       isDeleting={deleteStack.isPending}

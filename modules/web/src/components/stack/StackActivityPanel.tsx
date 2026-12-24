@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Activity, ArrowUpRight, Filter, LoaderCircle, RefreshCw, X } from "lucide-react";
 
@@ -20,6 +19,7 @@ import {
   formatDuration,
   lastUpdateActorLabel,
 } from "@/components/stack/stack-model";
+import { PULUMI_WORKSPACE, type WorkspaceKindRules } from "@/components/stack/workspace-kind";
 import { changeTotal, summarizeChanges } from "@/lib/change-counts";
 import {
   api,
@@ -50,10 +50,12 @@ export function StackActivityPanel({
   org,
   project,
   stack,
+  workspaceKind = PULUMI_WORKSPACE,
 }: {
   org: string;
   project: string;
   stack: string;
+  workspaceKind?: WorkspaceKindRules;
 }) {
   const [page, setPage] = useState(1);
   const [kind, setKind] = useState("all");
@@ -78,6 +80,7 @@ export function StackActivityPanel({
       org={org}
       project={project}
       stack={stack}
+      workspaceKind={workspaceKind}
       data={history.data}
       isLoading={history.isLoading}
       error={history.error}
@@ -114,10 +117,12 @@ export function StackActivityView({
   onStatusChange,
   onRetry,
   onRefresh,
+  workspaceKind = PULUMI_WORKSPACE,
 }: {
   org: string;
   project: string;
   stack: string;
+  workspaceKind?: WorkspaceKindRules;
   data?: UpdateHistoryPage;
   isLoading: boolean;
   error: unknown;
@@ -158,14 +163,16 @@ export function StackActivityView({
     <section aria-label="Stack activity" className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <SdkOptionSelect
-            label="Filter activity by kind"
-            icon={Filter}
-            options={KIND_OPTIONS}
-            value={kind}
-            onValueChange={onKindChange}
-            className="w-40"
-          />
+          {workspaceKind.filtersRunsByKind && (
+            <SdkOptionSelect
+              label="Filter activity by kind"
+              icon={Filter}
+              options={KIND_OPTIONS}
+              value={kind}
+              onValueChange={onKindChange}
+              className="w-40"
+            />
+          )}
           <SdkOptionSelect
             label="Filter activity by status"
             options={STATUS_OPTIONS}
@@ -212,7 +219,7 @@ export function StackActivityView({
           description={
             hasFilters
               ? "Try broadening the kind or status filters."
-              : "Update and preview runs for this stack will appear here."
+              : workspaceKind.emptyActivityHint
           }
           action={
             hasFilters && (
@@ -232,22 +239,10 @@ export function StackActivityView({
         <ol aria-label="Stack runs" className="divide-y rounded-xl border bg-card">
           {data.updates.map((update) => {
             const shortId = update.id.slice(-8);
-            const runLabel = update.version == null
-              ? "Preview"
-              : `${update.kind.charAt(0).toUpperCase()}${update.kind.slice(1)} v${update.version}`;
-            const runIdentity = `${runLabel} (#${shortId})`;
+            const label = workspaceKind.runLabel(update.kind, update.version);
+            const runIdentity = `${label} (#${shortId})`;
             const duration = formatDuration(update.startedAt, update.endedAt);
-            const runLink = update.version == null ? (
-              <Link
-                to="/console/$org/$project/$stack/previews/$updateId"
-                params={{ org, project, stack, updateId: update.id }}
-              />
-            ) : (
-              <Link
-                to="/console/$org/$project/$stack/updates/$version"
-                params={{ org, project, stack, version: String(update.version) }}
-              />
-            );
+            const runLink = workspaceKind.runLink(org, project, stack, update);
 
             return (
               <li key={update.id} className="grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
@@ -258,7 +253,7 @@ export function StackActivityView({
                       aria-label={`Open run ${runIdentity}`}
                       className={`inline-flex cursor-pointer items-center gap-1 rounded text-sm font-semibold text-primary hover:underline ${focusRing}`}
                     >
-                      {runLabel}
+                      {label}
                       <ArrowUpRight size={13} aria-hidden="true" />
                     </Button>
                     <SdkStatusPill status={update.status} />

@@ -421,7 +421,13 @@ public class RunChangeDeriver {
     return metadata != null && !rawProperties(metadata).isEmpty();
   }
 
-  private static String resourceName(String urn) {
+  /** The name after a URN's structural {@code ::} delimiters, which it may itself contain. */
+  public static String resourceName(String urn) {
+    int parts = urn.startsWith("urn:pulumi:") ? 4 : urn.startsWith("urn:tofu:") ? 3 : 0;
+    String[] split = parts == 0 ? new String[0] : urn.split("::", parts);
+    if (parts > 0 && split.length == parts) {
+      return split[parts - 1];
+    }
     int last = urn.lastIndexOf("::");
     return last < 0 ? urn : urn.substring(last + 2);
   }

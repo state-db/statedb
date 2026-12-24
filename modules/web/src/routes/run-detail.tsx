@@ -1,5 +1,4 @@
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -16,6 +15,7 @@ import {
   type RunTab,
 } from "@/components/run/run-model";
 import { useRunEvents } from "@/components/run/use-run-events";
+import { kindForPathProject, workspaceKindRules } from "@/components/stack/workspace-kind";
 import { api, NotFoundError, type RunDetail, type UpdateHistoryPage, type UpdateHistoryRow } from "@/lib/api";
 
 export { RunDetailView } from "@/components/run/RunDetailView";
@@ -49,7 +49,6 @@ export function RunDetailPage({
   tab?: RunTab;
   onTabChange?: (tab: RunTab) => void;
 }) {
-  const navigate = useNavigate();
   const query = useQuery(runQueryOptions(org, project, stack, locator));
   const historyQuery = useQuery({
     queryKey: ["stack-updates", org, project, stack, 1, "all", "all"],
@@ -59,9 +58,10 @@ export function RunDetailPage({
 
   if (query.isLoading) return <RunDetailSkeleton />;
   if (query.error instanceof NotFoundError && !query.data) {
+    const { noun } = workspaceKindRules(kindForPathProject(project));
     const title =
       "version" in locator
-        ? `No update v${locator.version} on this stack`
+        ? `No update v${locator.version} on this ${noun}`
         : "Preview not found";
     return (
       <div className="mx-auto w-full max-w-[92rem]">
@@ -70,16 +70,15 @@ export function RunDetailPage({
           description="The run does not exist or you do not have access to it."
           action={
             <Button
-              render={
-                <Link
-                  to="/console/$org/$project/$stack"
-                  params={{ org, project, stack }}
-                />
-              }
+              render={workspaceKindRules(kindForPathProject(project)).stackLink(
+                org,
+                project,
+                stack,
+              )}
               className={sdkButtonClass("outline", "sm")}
             >
               <ArrowLeft size={14} aria-hidden="true" />
-              View stack
+              View {noun}
             </Button>
           }
         />
@@ -99,20 +98,6 @@ export function RunDetailPage({
     );
   }
 
-  function handleSelectRun(row: UpdateHistoryRow) {
-    if (row.version === null) {
-      void navigate({
-        to: "/console/$org/$project/$stack/previews/$updateId",
-        params: { org, project, stack, updateId: row.id },
-      });
-    } else {
-      void navigate({
-        to: "/console/$org/$project/$stack/updates/$version",
-        params: { org, project, stack, version: String(row.version) },
-      });
-    }
-  }
-
   return (
     <RunSession
       key={`${org}/${project}/${stack}/${query.data.id}`}
@@ -123,7 +108,6 @@ export function RunDetailPage({
       history={historyQuery.data}
       controlledTab={tab}
       onControlledTabChange={onTabChange}
-      onSelectRun={handleSelectRun}
       runRefreshError={query.isError ? query.error : null}
       onRetryRun={() => void query.refetch()}
     />
@@ -149,7 +133,7 @@ function RunSession({
   history?: UpdateHistoryPage;
   controlledTab?: RunTab;
   onControlledTabChange?: (tab: RunTab) => void;
-  onSelectRun: (row: UpdateHistoryRow) => void;
+  onSelectRun?: (row: UpdateHistoryRow) => void;
   runRefreshError: unknown;
   onRetryRun: () => void;
 }) {

@@ -116,7 +116,8 @@ public class RecentUpdatesFinder {
                 s.id AS stack_id,
                 o.name AS org_name,
                 p.name AS project_name,
-                s.name AS stack_name
+                s.name AS stack_name,
+                s.kind AS workspace_kind
               FROM stacks s
               JOIN projects p ON p.id = s.project_id
               JOIN organizations o ON o.id = s.org_id
@@ -133,6 +134,7 @@ public class RecentUpdatesFinder {
             vs.org_name,
             vs.project_name,
             vs.stack_name,
+            vs.workspace_kind,
             u.dry_run,
             u.version,
             u.kind,
@@ -159,6 +161,7 @@ public class RecentUpdatesFinder {
             vs.org_name,
             vs.project_name,
             vs.stack_name,
+            vs.workspace_kind,
             u.dry_run,
             u.version,
             u.kind,
@@ -220,6 +223,7 @@ public class RecentUpdatesFinder {
               row.get("org_name", String.class),
               row.get("project_name", String.class),
               row.get("stack_name", String.class),
+              row.get("workspace_kind", String.class),
               Boolean.TRUE.equals(row.get("dry_run")),
               row.get("version", Number.class).intValue(),
               row.get("kind", String.class),
@@ -241,6 +245,7 @@ public class RecentUpdatesFinder {
         r.org(),
         r.project(),
         r.stack(),
+        r.workspaceKind(),
         r.dryRun() ? null : r.version(),
         r.dryRun(),
         r.kind(),
@@ -296,6 +301,7 @@ public class RecentUpdatesFinder {
       String org,
       String project,
       String stack,
+      String workspaceKind,
       boolean dryRun,
       int version,
       String kind,
@@ -312,6 +318,7 @@ public class RecentUpdatesFinder {
       String org,
       String project,
       String stack,
+      String workspaceKind,
       Integer version,
       boolean dryRun,
       String kind,

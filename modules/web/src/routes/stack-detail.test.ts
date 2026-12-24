@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
 import { PULUMI_SECRET_SIG, PULUMI_SIG_KEY } from "@/components/console/SecretBadge";
-import { terraformCredentialsBlock, terraformTokenVariable } from "@/components/stack/stack-model";
+import {
+  terraformCloudBlock,
+  terraformCredentialsBlock,
+  terraformTokenVariable,
+} from "@/components/stack/stack-model";
+import { workspaceKindLabel } from "@/components/stack/workspace-kind";
 import {
   buildPropertyRows,
   buildResourceRows,
@@ -311,7 +316,22 @@ function resource(urn: string, overrides: Record<string, unknown> = {}) {
 }
 
 describe("Terraform workspaces", () => {
-  test("renders the token variable for a host", () => {
+  test("reads outputs from the workspace root entry", () => {
+    expect(
+      stackOutputs([{ urn: "urn:tofu:prod::tofu:workspace::prod", type: "tofu:workspace", outputs: { url: "x" } }]),
+    ).toEqual({ url: "x" });
+  });
+
+  test("labels workspace kinds", () => {
+    expect(workspaceKindLabel("tofu")).toBe("Terraform");
+    expect(workspaceKindLabel("pulumi")).toBe("Pulumi");
+    expect(workspaceKindLabel(undefined)).toBe("Pulumi");
+  });
+
+  test("renders the cloud block and token variable for a host", () => {
+    const block = terraformCloudBlock({ org: "acme", project: "network", name: "vpc" }, "state.example.com");
+    expect(block).toContain('hostname     = "state.example.com"');
+    expect(block).toContain('project = "network"');
     expect(terraformTokenVariable("state-db.example.com")).toBe("TF_TOKEN_state__db_example_com");
   });
 

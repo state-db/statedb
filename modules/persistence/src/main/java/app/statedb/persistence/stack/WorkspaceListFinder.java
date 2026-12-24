@@ -6,6 +6,8 @@ import app.statedb.persistence.update.UpdateActorAttribution;
 import app.statedb.persistence.update.UpdateActorAttributionFinder;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +33,8 @@ public class WorkspaceListFinder {
 
   @Inject UpdateActorAttributionFinder actorAttributionFinder;
 
+  @Inject EntityManager em;
+
   public List<WorkspaceSummary> findVisibleToUser(UUID userId) {
     return findVisibleToUser(userId, null, null, null);
   }
@@ -45,6 +49,52 @@ public class WorkspaceListFinder {
     StackListFinder.PagedStacks paged =
         stackListFinder.findVisibleToUserPaged(userId, org, search, status, page, pageSize);
     return new PagedWorkspaces(assemble(paged.items()), paged.total(), paged.page());
+  }
+
+  /** One page of a Terraform leaf's workspaces; {@link WorkspaceDirectoryFinder#terraformLeaf}. */
+  public PagedWorkspaces terraformLeafPaged(
+      UUID userId,
+      String org,
+      String vcsKind,
+      String vcsOwner,
+      String vcsRepo,
+      String vcsRoot,
+      String project,
+      int page,
+      int pageSize) {
+    // Status is read for the whole leaf so the first page holds its running and failed rows.
+    List<WorkspaceSummary> leaf =
+        assemble(
+                directoryFinder.terraformLeaf(
+                    userId, org, vcsKind, vcsOwner, vcsRepo, vcsRoot, project))
+            .stream()
+            .sorted(URGENCY)
+            .toList();
+    int size = Math.max(1, pageSize);
+    int lastPage = leaf.isEmpty() ? 1 : (leaf.size() - 1) / size + 1;
+    int effective = Math.min(Math.max(1, page), lastPage);
+    int from = (effective - 1) * size;
+    return new PagedWorkspaces(
+        leaf.subList(from, Math.min(leaf.size(), from + size)), leaf.size(), effective);
+  }
+
+  // The console tree's order: running, failed, then most recently updated, then name.
+  private static final Comparator<WorkspaceSummary> URGENCY =
+      Comparator.comparingInt(WorkspaceListFinder::urgency)
+          .thenComparing(
+              (WorkspaceSummary w) -> w.lastUpdate() == null ? null : w.lastUpdate().startedAt(),
+              Comparator.nullsLast(Comparator.reverseOrder()))
+          .thenComparing(WorkspaceSummary::stackName);
+
+  private static int urgency(WorkspaceSummary w) {
+    if (w.lock() != null
+        || (w.lastUpdate() != null && "in-progress".equals(w.lastUpdate().status()))) {
+      return 0;
+    }
+    if (w.failed()) {
+      return 1;
+    }
+    return 2;
   }
 
   /** Adds console status details to one stack row already authorized by {@link StackListFinder}. */
@@ -78,7 +128,9 @@ public class WorkspaceListFinder {
                     s.stackName(),
                     s.workspaceKind(),
                     s.version(),
-                    resourceCounts.getOrDefault(s.stackId(), 0L),
+                    resourceCounts.containsKey(s.stackId())
+                        ? resourceCounts.get(s.stackId())
+                        : Long.valueOf(0),
                     updates.get(s.stackId()),
                     locks.get(s.stackId()),
                     failedStacks.contains(s.stackId())))
@@ -129,9 +181,9 @@ public class WorkspaceListFinder {
   private java.util.Set<UUID> failedAppliedStacks(List<UUID> stackIds) {
     List<StackUpdate> applied =
         StackUpdate.<StackUpdate>find(
-                "from StackUpdate u where u.stackId in ?1 and u.dryRun = false and (u.stackId, u.version) in "
-                    + "(select u2.stackId, max(u2.version) from StackUpdate u2 "
-                    + "where u2.stackId in ?1 and u2.dryRun = false group by u2.stackId)",
+                "from StackUpdate u where u.stackId in ?1 and u.dryRun = false and (u.stackId,"
+                    + " u.version) in (select u2.stackId, max(u2.version) from StackUpdate u2 where"
+                    + " u2.stackId in ?1 and u2.dryRun = false group by u2.stackId)",
                 stackIds)
             .list();
     java.util.Set<UUID> failed = new java.util.HashSet<>();
@@ -153,15 +205,26 @@ public class WorkspaceListFinder {
   }
 
   private Map<UUID, Long> resourceCounts(List<UUID> stackIds) {
+    Map<UUID, Long> counts = new HashMap<>();
+    // Terraform workspaces have no snapshots; the count is the current version's, or null.
+    em.createQuery(
+            "select v.stackId, v.resourceCount from TofuStateVersion v where v.stackId in :ids"
+                + " and v.version = (select max(v2.version) from TofuStateVersion v2"
+                + " where v2.stackId = v.stackId)",
+            Object[].class)
+        .setParameter("ids", stackIds)
+        .getResultList()
+        .forEach(
+            row ->
+                counts.put((UUID) row[0], row[1] == null ? null : ((Number) row[1]).longValue()));
     List<UUID> snapshotIds =
         StackState.<StackState>list("stackId in ?1 and baseSnapshotId is not null", stackIds)
             .stream()
             .map(state -> state.baseSnapshotId)
             .toList();
     if (snapshotIds.isEmpty()) {
-      return Map.of();
+      return counts;
     }
-    Map<UUID, Long> counts = new HashMap<>();
     Snapshot.find("id in ?1", snapshotIds)
         .project(SnapshotResourceCount.class)
         .list()

@@ -11,9 +11,12 @@ import app.statedb.app.TestDb;
 import app.statedb.persistence.audit.AuditAction;
 import app.statedb.persistence.audit.AuditEvent;
 import app.statedb.persistence.identity.OrgMember;
+import app.statedb.persistence.tofu.TofuIds;
+import app.statedb.persistence.tofu.TofuWorkspaceRepository;
 import app.statedb.persistence.update.StackUpdate;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.specification.RequestSpecification;
+import jakarta.inject.Inject;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +31,8 @@ class StateChangeAuditTest extends DatabaseTest {
   private static final String MEMBER_TOKEN = "audit-changes-member";
   private static final String TFE = "/tfe/api/v2/";
   private static final String STACKS = "/pulumi/api/stacks/" + ORG + "/app/";
+
+  @Inject TofuWorkspaceRepository repositories;
 
   @Test
   void pulumiImportCancelRenameAndDeleteAreRecorded() {
@@ -116,7 +121,7 @@ class StateChangeAuditTest extends DatabaseTest {
   }
 
   @Test
-  void terraformProjectsAndMovesAreRecorded() {
+  void terraformProjectsMovesAndRepositoryLinksAreRecorded() {
     db.seedOwner(ORG, TOKEN);
     String id = createWorkspace("mover");
     String fallback =
@@ -157,6 +162,17 @@ class StateChangeAuditTest extends DatabaseTest {
     AuditEvent moved = AuditEvents.only(AuditAction.WORKSPACE_MOVE);
     assertEquals("default", moved.detail.path("from").asText());
     assertEquals("network", moved.detail.path("to").asText());
+
+    UUID stackId = TofuIds.parseWorkspace(id).orElseThrow();
+    repositories.link(stackId, "acme/infra", "net");
+    repositories.link(stackId, "acme/infra", "net");
+    AuditEvent linked = AuditEvents.only(AuditAction.REPOSITORY_SET);
+    assertEquals("acme/infra", linked.detail.path("repository").asText());
+    repositories.unlink(stackId);
+    repositories.unlink(stackId);
+    assertEquals(
+        "acme/infra",
+        AuditEvents.only(AuditAction.REPOSITORY_CLEAR).detail.path("repository").asText());
 
     as(TOKEN).delete(TFE + "workspaces/" + id).then().statusCode(204);
     as(TOKEN).delete(TFE + "projects/" + fallback).then().statusCode(409);

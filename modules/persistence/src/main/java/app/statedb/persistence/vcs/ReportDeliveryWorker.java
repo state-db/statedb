@@ -7,6 +7,8 @@ import app.statedb.persistence.report.MarkdownReportRenderer;
 import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.stack.StackRefResolver;
+import app.statedb.persistence.stack.WorkspaceRules;
+import app.statedb.persistence.stack.WorkspaceRulesLookup;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.vcs.ReportPublisher.PullRequestTarget;
 import app.statedb.persistence.vcs.ReportPublisher.Repository;
@@ -43,6 +45,7 @@ public class ReportDeliveryWorker {
   @Inject StackRefResolver stackRefResolver;
   @Inject UpdateEventReader eventReader;
   @Inject ChangeReportDeriver deriver;
+  @Inject WorkspaceRulesLookup workspaceRules;
   @Inject MarkdownReportRenderer renderer;
   @Inject MeterRegistry metrics;
 
@@ -280,11 +283,12 @@ public class ReportDeliveryWorker {
             .withMaxBodyBytes(
                 ReportLimits.defaults().maxBodyBytes() - publisher.bodyOverheadBytes());
     UpdateEventReader.EventStream stream = eventReader.stream(d.stackId, d.updateId, 50_000);
+    WorkspaceRules rules = workspaceRules.forStack(ref);
     String body =
         renderer
             .render(
                 deriver
-                    .derive(ref, update, stream.events(), limits)
+                    .derive(ref, update, stream.events(), limits, rules)
                     .withTruncated(stream.truncated()),
                 link,
                 limits)
@@ -361,15 +365,7 @@ public class ReportDeliveryWorker {
     }
     URI base = publicUrl.base();
     try {
-      String path =
-          String.join(
-              "/",
-              "console",
-              ref.orgName(),
-              ref.projectName(),
-              ref.stackName(),
-              update.dryRun ? "previews" : "updates",
-              update.dryRun ? update.id.toString() : Integer.toString(update.version));
+      String path = workspaceRules.forStack(ref).runConsolePath(ref, update).substring(1);
       return base.resolve(new URI(null, null, path, null, null));
     } catch (URISyntaxException invalid) {
       throw new ReportPublisher.Failure("invalid console report URL", false, 0);

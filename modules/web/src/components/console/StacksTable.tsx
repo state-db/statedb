@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Layers } from "lucide-react";
 import { useState } from "react";
@@ -11,6 +10,7 @@ import {
   SdkToneBadge,
 } from "@/components/sdk/controls";
 import { focusRing } from "@/components/sdk/styles";
+import { workspaceKindLabel, workspaceKindRules } from "@/components/stack/workspace-kind";
 import { type Workspace, type WorkspaceLastUpdate } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -92,7 +92,8 @@ function ProjectGroupHeading({ group }: { group: ProjectGroup }) {
           {summary.stacks} {pluralize("stack", summary.stacks)}
         </SdkToneBadge>
         <SdkToneBadge tone="muted" className="font-mono">
-          {summary.resources.toLocaleString()} {pluralize("resource", summary.resources)}
+          {formatResourceTotal(summary.resources, summary.resourcesUncounted)}{" "}
+          {pluralize("resource", summary.resources)}
         </SdkToneBadge>
       </div>
     </div>
@@ -121,12 +122,7 @@ function StackRow({ row, showKind }: { row: Workspace; showKind: boolean }) {
       <div className="flex min-w-0 items-center gap-2">
         <Button
           aria-label={`Open stack ${row.org}/${row.project}/${row.stack}`}
-          render={
-            <Link
-              to="/console/$org/$project/$stack"
-              params={{ org: row.org, project: row.project, stack: row.stack }}
-            />
-          }
+          render={workspaceKindRules(row.kind).stackLink(row.org, row.project, row.stack)}
           className={cn(
             "min-w-0 truncate rounded text-sm font-semibold text-primary hover:underline",
             focusRing,
@@ -136,7 +132,7 @@ function StackRow({ row, showKind }: { row: Workspace; showKind: boolean }) {
         </Button>
         {showKind && (
           <SdkToneBadge tone="outline" className="font-mono">
-            {row.kind}
+            {workspaceKindLabel(row.kind)}
           </SdkToneBadge>
         )}
       </div>
@@ -158,7 +154,7 @@ function StackRow({ row, showKind }: { row: Workspace; showKind: boolean }) {
 
       <div className="col-span-2 row-start-3 font-mono text-xs text-muted-foreground tabular-nums md:col-span-1 md:row-start-auto md:text-right md:text-sm md:text-foreground">
         {row.resourceCount === null ? (
-          <span className="text-muted-foreground">-</span>
+          <span className="text-muted-foreground">Encrypted</span>
         ) : (
           <>
             {row.resourceCount.toLocaleString()}
@@ -280,9 +276,15 @@ export function summarizeStacks(rows: Workspace[]) {
     projects: new Set(rows.map((row) => `${row.org}/${row.project}`)).size,
     stacks: rows.length,
     resources: rows.reduce((total, row) => total + (row.resourceCount ?? 0), 0),
+    resourcesUncounted: rows.some((row) => row.resourceCount === null),
     failed: rows.filter(isFailedUpdate).length,
     active: rows.filter(isActiveUpdate).length,
   };
+}
+
+/** A total of known counts reads "N+" when workspaces with unreadable state are left out of it. */
+export function formatResourceTotal(total: number, uncounted: boolean) {
+  return `${total.toLocaleString()}${uncounted ? "+" : ""}`;
 }
 
 export function pluralize(noun: string, count: number) {

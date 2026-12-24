@@ -10,6 +10,8 @@ import app.statedb.persistence.report.ChangeReportDeriver;
 import app.statedb.persistence.report.MarkdownReportRenderer;
 import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.WorkspaceRules;
+import app.statedb.persistence.stack.WorkspaceRulesLookup;
 import app.statedb.persistence.update.StackUpdate;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
@@ -62,6 +64,7 @@ public class UpdateReportResource {
   @Inject AuthorizedResource authorized;
   @Inject UpdateEventReader eventReader;
   @Inject ChangeReportDeriver deriver;
+  @Inject WorkspaceRulesLookup workspaceRules;
   @Inject MarkdownReportRenderer renderer;
   @Inject UriInfo uriInfo;
 
@@ -84,8 +87,11 @@ public class UpdateReportResource {
 
     ReportLimits limits = ReportLimits.defaults();
     UpdateEventReader.EventStream stream = eventReader.stream(ref.stackId(), id, MAX_EVENTS);
+    WorkspaceRules rules = workspaceRules.forStack(ref);
     ChangeReport report =
-        deriver.derive(ref, update, stream.events(), limits).withTruncated(stream.truncated());
+        deriver
+            .derive(ref, update, stream.events(), limits, rules)
+            .withTruncated(stream.truncated());
 
     Object payload = json ? report : renderer.render(report, consoleLink(ref, update), limits);
     return Response.ok(payload, MediaType.APPLICATION_JSON_TYPE).build();
@@ -108,16 +114,7 @@ public class UpdateReportResource {
    * addressed by update id, which is how {@code router.tsx} distinguishes the two routes.
    */
   private URI consoleLink(StackRef ref, StackUpdate update) {
-    String path =
-        String.join(
-            "/",
-            "",
-            "console",
-            ref.orgName(),
-            ref.projectName(),
-            ref.stackName(),
-            update.dryRun ? "previews" : "updates",
-            update.dryRun ? update.id.toString() : Integer.toString(update.version));
+    String path = workspaceRules.forStack(ref).runConsolePath(ref, update);
     try {
       // Building the URI with a null scheme and authority leaves `path` as a path component, so
       // resolving percent-encodes it: a stack name cannot walk out of its segment or add a query.

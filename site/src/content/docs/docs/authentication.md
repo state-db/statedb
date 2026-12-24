@@ -98,7 +98,10 @@ When you mint a token on the **Service tokens** page, choose:
 
 A pattern is a stack or workspace name such as `prod`, or `project/stack` such
 as `payments/*`. `*` matches any characters within a name, and matching is
-case-sensitive. Separate patterns with commas. Before you mint, the form shows
+case-sensitive. A Terraform workspace matches `project/name` through its HCP
+project, and a pattern names no tool, so `network/*` covers both the Pulumi
+project `network` and the Terraform project `network`. Separate patterns with
+commas. Before you mint, the form shows
 how many existing stacks and workspaces the token reaches and names some it
 leaves out.
 
@@ -114,7 +117,9 @@ Stacks outside a token's scope do not exist as far as the token can tell: they
 are missing from lists and return not found, so a pull request job cannot read
 their state or secrets, and a stack reference to one fails. A new stack whose
 name matches a pattern is covered as soon as it exists. Both settings are fixed
-when the token is minted; mint a replacement to change them. Tokens minted
+when the token is minted; mint a replacement to change them. A service token
+cannot rename or delete Terraform projects or move a workspace between them,
+and can create only projects its patterns cover. Tokens minted
 before these settings existed can deploy to every stack.
 
 ## Recovery access

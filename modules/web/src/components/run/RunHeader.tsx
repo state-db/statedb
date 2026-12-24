@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import {
   Menu,
   MenuContent,
@@ -34,7 +33,6 @@ import {
   resolveRunAttribution,
   resolveRunRuntimeInfo,
   resolveRunSummary,
-  runMenuItemLabel,
   runTitle,
   type RunEventFeedState,
 } from "@/components/run/run-model";
@@ -51,6 +49,7 @@ import {
   sdkTabsIndicatorClass,
   sdkTabsTabClass,
 } from "@/components/sdk/styles";
+import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import type { RunDetail, UpdateHistoryPage, UpdateHistoryRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -76,6 +75,7 @@ export function RunHeader({
   eventStatuses?: Map<string, ResourceEventStatus>;
 }) {
   const titleId = useId();
+  const workspaceKind = workspaceKindRules(run.workspaceKind);
   const live = run.status === "in-progress";
   const attribution = useMemo(() => resolveRunAttribution(run, history), [run, history]);
   const runtimeInfo = useMemo(() => resolveRunRuntimeInfo(run), [run]);
@@ -160,7 +160,7 @@ export function RunHeader({
                 <SdkStatusPill status={run.status} />
               </div>
               <p className="mt-0.5 font-mono text-xs text-muted-foreground wrap-anywhere">
-                {org} / {project} / {stack} · {runTitle(run)}
+                {workspaceKind.displayPath(org, project, stack)} · {runTitle(run)}
               </p>
             </div>
           </div>
@@ -168,16 +168,11 @@ export function RunHeader({
           <div className="flex flex-wrap items-center gap-1.5">
             <Toolbar aria-label="Run navigation" className="flex items-center gap-1.5">
               <ToolbarButton
-                render={
-                  <Link
-                    to="/console/$org/$project/$stack"
-                    params={{ org, project, stack }}
-                  />
-                }
+                render={workspaceKind.stackLink(org, project, stack)}
                 className={sdkButtonClass("outline", "sm")}
               >
                 <ArrowLeft size={14} aria-hidden="true" />
-                View stack
+                View {workspaceKind.noun}
               </ToolbarButton>
             </Toolbar>
 
@@ -192,19 +187,8 @@ export function RunHeader({
                 className={cn(sdkMenuContentClass, "w-80")}
               >
                 {recentRuns.map((item) => {
-                  const label = runMenuItemLabel(item, previewPrefixes);
-                  const targetLink =
-                    item.version === null ? (
-                      <Link
-                        to="/console/$org/$project/$stack/previews/$updateId"
-                        params={{ org, project, stack, updateId: item.id }}
-                      />
-                    ) : (
-                      <Link
-                        to="/console/$org/$project/$stack/updates/$version"
-                        params={{ org, project, stack, version: String(item.version) }}
-                      />
-                    );
+                  const label = workspaceKind.runMenuItemLabel(item, previewPrefixes);
+                  const targetLink = workspaceKind.runLink(org, project, stack, item);
                   return (
                     <MenuItem
                       key={item.id}
@@ -227,13 +211,7 @@ export function RunHeader({
                 {recentRuns.length > 0 && <MenuSeparator className={sdkMenuSeparatorClass} />}
                 <MenuItem
                   value="all-activity"
-                  render={
-                    <Link
-                      to="/console/$org/$project/$stack"
-                      params={{ org, project, stack }}
-                      search={{ tab: "activity" }}
-                    />
-                  }
+                  render={workspaceKind.stackLink(org, project, stack, "activity")}
                   className={cn(sdkMenuItemClass, "justify-between")}
                 >
                   <span>All activity</span>
@@ -278,7 +256,7 @@ export function RunHeader({
           </div>
 
           <div className="min-w-0">
-            <dt className="text-[11px] font-medium text-muted-foreground">Pulumi</dt>
+            <dt className="text-[11px] font-medium text-muted-foreground">{workspaceKind.clientLabel}</dt>
             <dd className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
               {runtimeInfo.pulumiVersion || runtimeInfo.runtime ? (
                 <>
@@ -346,12 +324,16 @@ export function RunHeader({
         className="relative flex flex-wrap items-center gap-0.5 border-t px-2 sm:px-4"
       >
         <SectionTab value="changes" label="Changes" count={changesBadgeCount} />
-        <SectionTab
-          value="log"
-          label="Log"
-          count={logBadgeCount > 0 ? logBadgeCount : undefined}
-        />
-        <SectionTab value="configuration" label="Configuration" />
+        {workspaceKind.runLog && (
+          <>
+            <SectionTab
+              value="log"
+              label="Log"
+              count={logBadgeCount > 0 ? logBadgeCount : undefined}
+            />
+            <SectionTab value="configuration" label="Configuration" />
+          </>
+        )}
         <TabsIndicator className={sdkTabsIndicatorClass} />
       </TabsList>
     </header>

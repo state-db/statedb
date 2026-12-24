@@ -13,6 +13,8 @@ import app.statedb.persistence.report.RunChangeDeriver;
 import app.statedb.persistence.report.RunChanges;
 import app.statedb.persistence.stack.StackDeleter;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.WorkspaceRules;
+import app.statedb.persistence.stack.WorkspaceRulesLookup;
 import app.statedb.persistence.update.ConsoleUpdateHistoryFinder;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -30,6 +32,7 @@ import jakarta.ws.rs.core.Response;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -48,6 +51,7 @@ public class ConsoleRunsResource {
   @Inject ConsoleUpdateHistoryFinder finder;
   @Inject UpdateEventReader eventReader;
   @Inject RunChangeDeriver changeDeriver;
+  @Inject WorkspaceRulesLookup workspaceRules;
   @Inject StackDeleter deleter;
 
   @DELETE
@@ -62,7 +66,8 @@ public class ConsoleRunsResource {
   @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
   public RunResponse update(@PathParam("version") int version) {
     StackRef ref = authorized.subject(StackRef.class);
-    return response(finder.findUpdate(ref.stackId(), version).orElseThrow(NotFoundException::new));
+    return response(
+        ref, finder.findUpdate(ref.stackId(), version).orElseThrow(NotFoundException::new));
   }
 
   @GET
@@ -71,6 +76,7 @@ public class ConsoleRunsResource {
   public RunResponse preview(@PathParam("updateId") String updateId) {
     StackRef ref = authorized.subject(StackRef.class);
     return response(
+        ref,
         finder.findPreview(ref.stackId(), parseUuid(updateId)).orElseThrow(NotFoundException::new));
   }
 
@@ -107,7 +113,13 @@ public class ConsoleRunsResource {
     return new EventsResponse(rows, nextAfter);
   }
 
-  private RunResponse response(StackUpdate update) {
+  private RunResponse response(StackRef ref, StackUpdate update) {
+    WorkspaceRules rules = workspaceRules.forStack(ref);
+    int maxSecretScanDepth = ReportLimits.defaults().maxSecretScanDepth();
+    Optional<RunChanges> fromState = rules.stateChanges(ref, update, maxSecretScanDepth);
+    if (fromState.isPresent()) {
+      return stateResponse(rules, update, fromState.get());
+    }
     JsonNode summary =
         UpdateEvent.<UpdateEvent>find("updateId = ?1 and kind = ?2", update.id, "summary")
             .firstResultOptional()
@@ -117,16 +129,14 @@ public class ConsoleRunsResource {
         eventReader.stream(update.stackId, update.id, MAX_CHANGE_EVENTS);
     RunChanges changes =
         changeDeriver.derive(
-            stream.events(),
-            ReportLimits.defaults().maxSecretScanDepth(),
-            update.kind == StackUpdate.Kind.REFRESH);
+            stream.events(), maxSecretScanDepth, update.kind == StackUpdate.Kind.REFRESH);
     return new RunResponse(
         update.id,
         update.dryRun ? null : update.version,
         update.kind.wireValue(),
         update.status.wireValue(),
         update.message != null ? update.message : update.description,
-        update.runtime,
+        rules.clientLabel(update.runtime),
         update.pulumiVersion,
         update.startedAt,
         update.endedAt,
@@ -135,7 +145,30 @@ public class ConsoleRunsResource {
         stream.truncated(),
         update.config == null ? Map.of() : update.config,
         update.options == null ? Map.of() : update.options,
-        update.metadata == null ? Map.of() : update.metadata);
+        rules.runMetadata(update),
+        rules.kind().name());
+  }
+
+  // A run read from its state has no events, engine summary, configuration, or options.
+  private static RunResponse stateResponse(
+      WorkspaceRules rules, StackUpdate update, RunChanges changes) {
+    return new RunResponse(
+        update.id,
+        update.version,
+        update.kind.wireValue(),
+        update.status.wireValue(),
+        update.message,
+        rules.clientLabel(update.runtime),
+        null,
+        update.startedAt,
+        update.endedAt,
+        null,
+        changes,
+        false,
+        Map.of(),
+        Map.of(),
+        rules.runMetadata(update),
+        rules.kind().name());
   }
 
   private static UUID parseUuid(String value) {
@@ -161,7 +194,8 @@ public class ConsoleRunsResource {
       boolean changesTruncated,
       Map<String, Object> config,
       Map<String, Object> options,
-      Map<String, Object> metadata) {}
+      Map<String, Object> metadata,
+      String workspaceKind) {}
 
   public record EventResponse(int sequence, String kind, String severity, JsonNode payload) {}
 

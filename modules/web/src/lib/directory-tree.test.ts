@@ -5,6 +5,10 @@ import {
   collectCollapsibleKeys,
   computeDefaultCollapsedFolders,
   filterDirectoryProjects,
+  hcpProjectsOf,
+  leafKey,
+  leafLabel,
+  leafProject,
   prioritizeInlineStacks,
   singleLeafProject,
 } from "@/lib/directory-tree";
@@ -54,6 +58,66 @@ describe("directory-tree", () => {
     expect(filterDirectoryProjects(projects, "network", "all").map((p) => p.project)).toEqual(["vpc-core"]);
     expect(filterDirectoryProjects(projects, "platform-infra", "failed").map((p) => p.project)).toEqual(["eks-clusters"]);
     expect(filterDirectoryProjects(projects, "", "running").map((p) => p.project)).toEqual(["vpc-core"]);
+  });
+
+  test("places a Terraform root module under its repository folder and an unlinked HCP project apart", () => {
+    const rootModule = entry("net", {
+      kind: "tofu",
+      vcsOwner: "acme",
+      vcsRepo: "infra",
+      vcsRoot: "envs/prod/net",
+      stackCount: 2,
+      hcpProjects: ["default", "platform"],
+      workspaceNames: ["net-prod", "net-dr"],
+    });
+    const unlinked = entry("platform", {
+      kind: "tofu",
+      hcpProjects: ["platform"],
+      workspaceNames: ["dns"],
+    });
+    const pulumiNamesake = entry("platform", {});
+
+    const groups = buildRepositoryTree([rootModule, unlinked, pulumiNamesake]);
+    expect(groups.map((g) => g.standalone)).toEqual([false, true]);
+    const leaf = singleLeafProject(groups[0].folders[0]);
+    expect(leaf?.project).toBe(rootModule);
+    expect(leaf?.pathPrefix).toBe("envs/prod/");
+    expect(groups[1].rootProjects).toHaveLength(2);
+
+    expect(leafKey(unlinked)).not.toBe(leafKey(pulumiNamesake));
+    expect(leafLabel(rootModule)).toBe("Terraform acme/acme/infra/envs/prod/net");
+    expect(leafLabel(unlinked)).toBe("Terraform project acme/platform");
+    expect(leafLabel(pulumiNamesake)).toBe("acme/platform");
+    expect(leafProject(rootModule)).toBeNull();
+    expect(leafProject(unlinked)).toBe("platform");
+    expect(leafProject(pulumiNamesake)).toBe("platform");
+  });
+
+  test("narrows Terraform leaves to an HCP project and searches workspace names", () => {
+    const rootModule = entry("net", {
+      kind: "tofu",
+      vcsOwner: "acme",
+      vcsRepo: "infra",
+      vcsRoot: "net",
+      hcpProjects: ["default", "platform"],
+      workspaceNames: ["net-prod", "net-dr"],
+    });
+    const other = entry("dns", {
+      kind: "tofu",
+      hcpProjects: ["default"],
+      workspaceNames: ["dns"],
+    });
+    const pulumi = entry("sandbox", {});
+    const projects = [rootModule, other, pulumi];
+
+    expect(hcpProjectsOf(projects)).toEqual([
+      { org: "acme", project: "default" },
+      { org: "acme", project: "platform" },
+    ]);
+    const platform = { org: "acme", project: "platform" };
+    expect(filterDirectoryProjects(projects, "", "all", platform)).toEqual([rootModule]);
+    expect(leafLabel({ ...pulumi, workspaceNames: [] })).toBe("acme/sandbox");
+    expect(filterDirectoryProjects(projects, "net-dr", "all")).toEqual([rootModule]);
   });
 
   test("collapses single-project leaf folders and omits redundant matching path prefix", () => {

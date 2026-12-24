@@ -10,6 +10,7 @@ import app.statedb.persistence.report.ChangeReport.Op;
 import app.statedb.persistence.report.ChangeReport.PropertyChange;
 import app.statedb.persistence.report.ChangeReport.ResourceChange;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.WorkspaceRules;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -37,8 +38,13 @@ public class ChangeReportDeriver {
     this.changeDeriver = changeDeriver;
   }
 
+  /** {@code rules} name the tool and run kind for the stack's workspace. */
   public ChangeReport derive(
-      StackRef ref, StackUpdate update, List<StoredEvent> events, ReportLimits limits) {
+      StackRef ref,
+      StackUpdate update,
+      List<StoredEvent> events,
+      ReportLimits limits,
+      WorkspaceRules rules) {
     Map<Op, Integer> counts = new EnumMap<>(Op.class);
     Map<DiagnosticSeverity, Integer> diagnostics = new EnumMap<>(DiagnosticSeverity.class);
     String result = null;
@@ -92,7 +98,8 @@ public class ChangeReportDeriver {
         update.id,
         update.dryRun ? null : Integer.valueOf(update.version),
         new Coordinates(org.value(), project.value(), stack.value()),
-        update.kind.wireValue(),
+        rules.reportTool(update),
+        rules.reportRunKind(update),
         update.status.wireValue(),
         update.dryRun,
         engineResult.isEmpty() ? null : engineResult.value(),

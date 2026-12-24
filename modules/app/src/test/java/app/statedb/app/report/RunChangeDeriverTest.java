@@ -230,6 +230,43 @@ class RunChangeDeriverTest {
   }
 
   @Test
+  void aUrnOutsideTheKnownSchemesNamesItsLastSegment() throws Exception {
+    JsonNode metadata =
+        mapper.readTree(
+            """
+            {"op":"update","urn":"custom::db","type":"pkg:index:Thing"}
+            """);
+
+    RunChanges changes = deriver.derive(List.of(event(1, "resourcePre", metadata)), 32, false);
+
+    assertEquals("db", changes.changed().getFirst().name());
+  }
+
+  @Test
+  void aResourceNameKeepsEveryColonPairAfterTheTypeSegment() throws Exception {
+    JsonNode tofu =
+        mapper.readTree(
+            """
+            {"op":"update","type":"aws:aws_instance",
+             "urn":"urn:tofu:prod::aws:aws_instance::aws_instance.node[\\"2001:db8::1\\"]"}
+            """);
+    JsonNode pulumi =
+        mapper.readTree(
+            """
+            {"op":"update","type":"pkg:index:Thing",
+             "urn":"urn:pulumi:dev::app::pkg:index:Thing::a::b"}
+            """);
+
+    RunChanges changes =
+        deriver.derive(
+            List.of(event(1, "resourcePre", tofu), event(2, "resourcePre", pulumi)), 32, false);
+
+    assertEquals(
+        List.of("aws_instance.node[\"2001:db8::1\"]", "a::b"),
+        changes.changed().stream().map(RunChanges.ResourceChange::name).toList());
+  }
+
+  @Test
   void foldsReplacementSubstepsAndKeepsThePreEventDiff() throws Exception {
     String urn = "urn:pulumi:dev::app::pkg:index:Thing::main";
     JsonNode create =

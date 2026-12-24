@@ -60,7 +60,12 @@ preview-only tokens only after every replica runs the new image.
 
 A pattern names no kind: `project/stack` matches a Pulumi stack through its
 project and a Terraform workspace through its HCP project, so `net/*` covers
-both `net` projects.
+both `net` projects. Moving a workspace to another project needs `stack:Rename`,
+and a scoped principal must reach the workspace under both its current and its
+target project, so a move cannot carry a workspace into or out of a scope.
+Scoped tokens cannot rename or delete Terraform projects (`TfeProjectAccess`),
+and may create one only when a pattern can match a workspace in it; otherwise
+the request returns 403 whether or not the project exists.
 
 ## Console sessions
 

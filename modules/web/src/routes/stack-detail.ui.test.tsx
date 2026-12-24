@@ -18,7 +18,8 @@ import { PULUMI_SECRET_SIG, PULUMI_SIG_KEY } from "@/components/console/SecretBa
 import { focusRing } from "@/components/sdk/styles";
 import { StackActivityView } from "@/components/stack/StackActivityPanel";
 import type { StackTab } from "@/components/stack/stack-model";
-import { api, type PulumiResource, type StackDetail, type UpdateHistoryPage, type Workspace } from "@/lib/api";
+import { workspaceKindRules } from "@/components/stack/workspace-kind";
+import { api, type PulumiResource, type RepositoryLink, type StackDetail, type UpdateHistoryPage, type Workspace } from "@/lib/api";
 import { StackDetailPage, StackDetailView } from "@/routes/stack-detail";
 import { assertNoLabelCollisions } from "@/test/agent";
 import { createTestRouter } from "@/test/dom";
@@ -55,6 +56,7 @@ function makeStackDetail(overrides: Partial<StackDetail> = {}): StackDetail {
     tags: { env: "prod", team: "core" },
     baseSnapshotVersion: 10,
     journalEntriesSinceCompaction: 12,
+    canRename: true,
     lock: null,
     lastUpdate: {
       id: "upd-14",
@@ -208,6 +210,7 @@ async function renderStack({
   onForceUnlock = mock(() => {}),
   onCompact = mock(() => {}),
   onDeleteStack = mock(() => {}),
+  onSetRepository,
   activity = SAMPLE_ACTIVITY.updates,
 }: {
   detail?: StackDetail;
@@ -220,6 +223,7 @@ async function renderStack({
   onForceUnlock?: () => void;
   onCompact?: () => void;
   onDeleteStack?: () => void;
+  onSetRepository?: (link: RepositoryLink) => Promise<unknown>;
 } = {}) {
   function Harness() {
     const [tab, setTab] = useState<StackTab>(initialTab);
@@ -244,11 +248,13 @@ async function renderStack({
         onForceUnlock={onForceUnlock}
         onCompact={onCompact}
         onDeleteStack={onDeleteStack}
+        onSetRepository={onSetRepository}
         activitySlot={
           <StackActivityView
             org={detail.org}
             project={detail.project}
             stack={detail.name}
+            workspaceKind={workspaceKindRules(detail.kind)}
             data={{ ...SAMPLE_ACTIVITY, updates: filteredUpdates, total: filteredUpdates.length }}
             isLoading={false}
             error={null}
@@ -607,6 +613,220 @@ describe("Stack detail workspace", () => {
     expect(screen.getByText(/Destroy the stack’s resources/)).toBeTruthy();
   });
 
+  test("shows a Terraform workspace with its outputs, connect block, and no Pulumi-only controls", async () => {
+    const root = "urn:tofu:prod::tofu:workspace::prod";
+    await renderStack({
+      initialTab: "settings",
+      detail: makeStackDetail({
+        kind: "tofu",
+        project: "default",
+        pulumiVersion: "OpenTofu 1.9.0",
+        resourceCount: 1,
+        resources: [
+          {
+            urn: root,
+            type: "tofu:workspace",
+            custom: false,
+            outputs: {
+              endpoint: "https://example.test",
+              token: { [PULUMI_SIG_KEY]: PULUMI_SECRET_SIG },
+            },
+          },
+          {
+            urn: "urn:tofu:prod::random:random_pet::random_pet.name",
+            type: "random:random_pet",
+            custom: true,
+            parent: root,
+            outputs: { id: "fond-cat" },
+          },
+        ],
+      }),
+    });
+
+    expect(screen.getByText("OpenTofu 1.9.0")).toBeTruthy();
+    expect(screen.getByText("State v14")).toBeTruthy();
+    expect(screen.getAllByText("Lock").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Update lock")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Compact now" })).toBeNull();
+    const labels = assertEveryControlNamed().map((entry) => entry.label);
+    expect(labels).toContain("Copy cloud block for prod");
+    expect(document.body.textContent).toContain('organization = "acme"');
+    expect(document.body.textContent).not.toContain("project =");
+
+    const outputs = await agentAct([{ ref: "Stack sections", action: "select", args: ["Outputs"] }]);
+    expect(outputs.ok, outputs.error?.message).toBe(true);
+    expect(screen.getByText("endpoint")).toBeTruthy();
+    expect(document.body.textContent).toContain("tofu output -json");
+    expect(document.body.textContent).not.toContain("pulumi stack output");
+
+    const resources = await agentAct([{ ref: "Stack sections", action: "select", args: ["Resources"] }]);
+    expect(resources.ok, resources.error?.message).toBe(true);
+    expect(document.body.textContent).toContain("1 resource");
+  });
+
+  test("lets a user who can rename the workspace edit its repository", async () => {
+    const onSetRepository = mock((link: RepositoryLink) => Promise.resolve(link));
+    await renderStack({
+      initialTab: "settings",
+      isAdmin: false,
+      detail: makeStackDetail({
+        kind: "tofu",
+        project: "default",
+        canRename: true,
+        tags: { "vcs:owner": "acme", "vcs:repo": "infra" },
+      }),
+      onSetRepository,
+    });
+    expect(document.body.textContent).toContain("at the repository root");
+    expect(JSON.stringify(agent.snapshot())).not.toContain("Delete stack");
+
+    const open = await agentAct([{ ref: "Edit repository of prod", action: "click" }]);
+    expect(open.ok, open.error?.message).toBe(true);
+    const invalid = await agentAct([
+      { ref: "GitHub repository", action: "setValue", args: ["not a repo"] },
+      { ref: "Save repository", action: "click" },
+    ]);
+    expect(invalid.ok, invalid.error?.message).toBe(true);
+    expect(screen.getByText("Use owner/name, such as acme/infra.")).toBeTruthy();
+    expect(onSetRepository).not.toHaveBeenCalled();
+
+    const saved = await agentAct([
+      { ref: "GitHub repository", action: "setValue", args: ["acme/network"] },
+      { ref: "Directory in the repository", action: "setValue", args: ["cloud/prod"] },
+      { ref: "Save repository", action: "click" },
+    ]);
+    expect(saved.ok, saved.error?.message).toBe(true);
+    await waitFor(() =>
+      expect(onSetRepository).toHaveBeenCalledWith({ repository: "acme/network", directory: "cloud/prod" }),
+    );
+  });
+
+  test("hides the repository editor from a user who cannot rename the workspace", async () => {
+    const onSetRepository = mock(async () => {});
+    await renderStack({
+      initialTab: "settings",
+      isAdmin: false,
+      detail: makeStackDetail({ kind: "tofu", project: "default", canRename: false }),
+      onSetRepository,
+    });
+    expect(document.body.textContent).toContain("Not linked.");
+    expect(JSON.stringify(agent.snapshot())).not.toContain("Edit repository of prod");
+    const refused = await agentAct([{ ref: "Edit repository of prod", action: "click" }]);
+    expect(refused.ok).toBe(false);
+    expect(onSetRepository).not.toHaveBeenCalled();
+  });
+
+  test("explains a Terraform workspace whose state is encrypted", async () => {
+    await renderStack({
+      initialTab: "resources",
+      detail: makeStackDetail({ kind: "tofu", project: "default", resourceCount: null, resources: [] }),
+    });
+
+    expect(screen.getByText("State is encrypted")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("pulumi up");
+  });
+
+  test("calls a Terraform workspace a workspace where it offers deletion", async () => {
+    await renderStack({
+      initialTab: "settings",
+      detail: makeStackDetail({ kind: "tofu", project: "default", resourceCount: 0, resources: [] }),
+    });
+
+    expect(screen.getByRole("button", { name: "Delete workspace" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByRole("button", { name: "Delete stack" })).toBeNull();
+    expect(document.body.textContent).toContain("Removes the workspace’s state and run history permanently.");
+  });
+
+  test("offers no deletion and no resource count for a workspace whose state is encrypted", async () => {
+    await renderStack({
+      initialTab: "settings",
+      detail: makeStackDetail({ kind: "tofu", project: "default", resourceCount: null, resources: [] }),
+    });
+
+    expect(screen.getByRole("button", { name: "Delete workspace" }).hasAttribute("disabled")).toBe(true);
+    expect(document.body.textContent).toContain("state is encrypted");
+    expect(screen.getByRole("tab", { name: /Resources/ }).textContent).toBe("Resources");
+  });
+
+  test("lists no resources for an encrypted workspace whose state carries a workspace entry", async () => {
+    const [entry] = makeStackDetail().resources;
+    await renderStack({
+      initialTab: "resources",
+      detail: makeStackDetail({
+        kind: "tofu",
+        project: "default",
+        resourceCount: null,
+        resources: [{ ...entry, type: "tofu:workspace", name: "prod", custom: false }],
+      }),
+    });
+
+    expect(screen.getByText("State is encrypted")).toBeTruthy();
+    expect(document.body.textContent).toContain("state-db cannot list its resources");
+    expect(document.body.textContent).not.toMatch(/\b0 resources?\b/);
+    expect(document.body.textContent).not.toContain("tofu:workspace");
+    expect(screen.getByRole("tab", { name: /Resources/ }).textContent).toBe("Resources");
+  });
+
+  test("calls a Terraform workspace a workspace in its identifiers and lock", async () => {
+    await renderStack({
+      initialTab: "settings",
+      detail: makeStackDetail({
+        kind: "tofu",
+        project: "default",
+        lock: { lockId: "lock-99", lockedBy: "user-1", lockedAt: "2026-12-01T00:00:00Z" },
+      }),
+    });
+
+    expect(screen.getByText("Workspace UUID")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy workspace UUID" })).toBeTruthy();
+    expect(screen.queryByText("Stack UUID")).toBeNull();
+    const confirm = screen.getByRole("button", { name: "Force unlock" });
+    await userEvent.click(confirm);
+    const sentence = screen
+      .getByRole("button", { name: "Confirm force unlock" })
+      .getAttribute("data-agent-confirm");
+    expect(sentence).toContain("workspace prod");
+    expect(sentence).not.toContain("stack");
+  });
+
+  test("tells an OpenTofu workspace to read secret outputs with tofu, and a Terraform one with terraform", async () => {
+    await renderStack({
+      initialTab: "outputs",
+      detail: makeStackDetail({ kind: "tofu", project: "default", pulumiVersion: "OpenTofu 1.9.0" }),
+    });
+    expect(document.body.textContent).toContain("tofu output -json");
+    expect(document.body.textContent).not.toContain("terraform output -json");
+
+    cleanup();
+    await renderStack({
+      initialTab: "outputs",
+      detail: makeStackDetail({ kind: "tofu", project: "default", pulumiVersion: "Terraform 1.10.5" }),
+    });
+    expect(document.body.textContent).toContain("terraform output -json");
+  });
+
+  test("calls a Terraform workspace a workspace when it has no outputs", async () => {
+    await renderStack({
+      initialTab: "outputs",
+      detail: makeStackDetail({ kind: "tofu", project: "default", resourceCount: 0, resources: [] }),
+    });
+
+    expect(screen.getByText("This workspace has no outputs")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("pulumi.export");
+  });
+
+  test("calls a Terraform workspace a workspace when it has no runs", async () => {
+    await renderStack({
+      initialTab: "activity",
+      detail: makeStackDetail({ kind: "tofu", project: "default" }),
+      activity: [],
+    });
+
+    await screen.findByText("No updates yet");
+    expect(document.body.textContent).toContain("for this workspace will appear here");
+    expect(document.body.textContent).not.toContain("this stack");
+  });
+
   test("summarizes each run in the activity list by what it changes", async () => {
     const [template] = SAMPLE_ACTIVITY.updates;
     const row = (id: string, summary: UpdateHistoryPage["updates"][number]["summary"]) => ({
@@ -618,7 +838,7 @@ describe("Stack detail workspace", () => {
     });
     await renderStack({
       initialTab: "activity",
-      detail: makeStackDetail(),
+      detail: makeStackDetail({ kind: "tofu", project: "default" }),
       activity: [
         row("pulumi-replacements", { resourceChanges: { replace: 2, same: 1 } }),
         row("plan", { resourceChanges: { delete: 1, replace: 1 } }),
@@ -638,6 +858,39 @@ describe("Stack detail workspace", () => {
     expect(rows[3].textContent).toContain("2 forgotten");
     expect(rows[3].textContent).not.toContain("No changes");
     expect(rows[4].textContent).toContain("No changes");
+  });
+
+  test("offers a state download only when the workspace has state to export", async () => {
+    await renderStack({
+      detail: makeStackDetail({ kind: "tofu", project: "default", stateExportable: false }),
+    });
+    expect(screen.queryByRole("button", { name: /Download state/ })).toBeNull();
+
+    cleanup();
+
+    await renderStack({
+      detail: makeStackDetail({ kind: "tofu", project: "default", stateExportable: true }),
+    });
+    expect(screen.getByRole("button", { name: /Download state/ })).toBeTruthy();
+  });
+
+  test("names the switcher for a Terraform workspace", async () => {
+    await renderStack({
+      detail: makeStackDetail({ kind: "tofu", project: "default" }),
+      siblingStacks: [{
+        id: "ws-2",
+        kind: "tofu",
+        org: "acme",
+        project: "default",
+        projectCreatedAt: "2026-06-01T10:00:00Z",
+        stack: "staging",
+        version: 9,
+        resourceCount: 3,
+        lastUpdate: null,
+        lock: null,
+      }],
+    });
+    expect(screen.getByRole("button", { name: "Switch workspace" })).toBeTruthy();
   });
 
   test("supports navigation to sibling stacks", async () => {
@@ -799,5 +1052,32 @@ describe("Stack detail workspace", () => {
     await waitFor(() => expect(client.getQueryData(["workspace", "acme", "platform", "prod"])).toBeUndefined());
     expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  test("downloads a Terraform workspace's state with sensitive values redacted", async () => {
+    const user = userEvent.setup();
+    spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+      version: 2,
+      deployment: {
+        version: 4,
+        outputs: { password: { value: { [PULUMI_SIG_KEY]: PULUMI_SECRET_SIG }, sensitive: true } },
+        resources: [{ type: "random_pet", name: "name", instances: [{ attributes: { id: "fond-cat" } }] }],
+      },
+    })));
+    const createUrl = spyOn(URL, "createObjectURL").mockReturnValue("blob:state");
+    spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const download = spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.download).toBe("default-prod.redacted.tfstate");
+    });
+
+    await renderStack({
+      detail: makeStackDetail({ kind: "tofu", project: "default", resources: [], stateExportable: true }),
+    });
+    await user.click(screen.getByRole("button", { name: "Download state" }));
+
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+    const state = await (createUrl.mock.calls[0][0] as Blob).text();
+    expect(state).toContain('"value": "[secret]"');
+    expect(state).toContain("fond-cat");
   });
 });

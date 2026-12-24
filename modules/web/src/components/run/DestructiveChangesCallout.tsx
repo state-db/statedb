@@ -6,11 +6,17 @@ import { SdkCallout, SdkToneBadge } from "@/components/sdk/controls";
 import type { RunResourceChange } from "@/lib/api";
 
 /** Names a preview's deletes and replacements before its change list; null when it has none. */
-export function DestructiveChangesCallout({ changed }: { changed: RunResourceChange[] }) {
+export function DestructiveChangesCallout({
+  changed,
+  tofu,
+}: {
+  changed: RunResourceChange[];
+  tofu: boolean;
+}) {
   const summary = destructiveSummary(changed);
   if (!summary) return null;
   const stateful = summary.stateful;
-  const noun = "preview";
+  const noun = tofu ? "plan" : "preview";
   const title =
     stateful > 0
       ? `This ${noun} deletes or replaces ${stateful} stateful ${stateful === 1 ? "resource" : "resources"}. Data in ${stateful === 1 ? "it" : "them"} can be lost; check backups before applying.`
