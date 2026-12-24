@@ -133,6 +133,9 @@ class StackLifecycleSmokeIT extends PulumiSmokeBase {
 
     JsonNode atVersionOne = execJson("pulumi stack export --version 1");
     requireResource(atVersionOne, PET_TYPE, "pet");
+    // The manifest names the CLI that wrote the state, not a version the server pins.
+    String cliVersion = execResult("pulumi version").getStdout().trim();
+    assertEquals(cliVersion, atVersionOne.at("/deployment/manifest/version").asText());
 
     execResult("pulumi destroy --yes --non-interactive --skip-preview");
 

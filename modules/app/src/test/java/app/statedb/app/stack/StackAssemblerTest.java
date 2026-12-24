@@ -11,13 +11,18 @@ import app.statedb.persistence.journal.JournalEntry;
 import app.statedb.persistence.stack.AssembledDeployment;
 import app.statedb.persistence.stack.Snapshot;
 import app.statedb.persistence.stack.StackAssembler;
+import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.testsupport.pulumi.PulumiDeploymentAssert;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +33,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 class StackAssemblerTest extends DatabaseTest {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String CLI_VERSION = "v3.250.1";
+  private static final String IMPORT_CLI_VERSION = "v3.251.0";
   private static final String ORG_NAME = "assembler-org";
 
   private enum JournalKind {
@@ -79,8 +86,107 @@ class StackAssemblerTest extends DatabaseTest {
     // Feature flags are only present when resources use v4-only fields.
     assertTrue(assembled.features().isEmpty());
     assertEquals(0, assembled.deployment().required("resources").size());
-    assertEquals(
-        "v3.242.0", assembled.deployment().required("manifest").required("version").asText());
+    // No CLI has written state, so the manifest names none; Pulumi accepts an empty version only
+    // with an empty magic.
+    assertManifest(assembled.deployment(), "");
+  }
+
+  // Manifest version
+
+  @Test
+  void manifestNamesTheCliOfTheLatestAppliedUpdate() throws Exception {
+    UUID first = update("v3.248.0");
+    success(first, 1L, res("a"));
+    long v1Boundary = boundaryAfterLastEntry();
+    UUID second = update("v3.250.1");
+    success(second, 1L, res("b"));
+
+    assertManifest(assemble().deployment(), "v3.250.1");
+    assertManifest(assembleAt(v1Boundary, 1).deployment(), "v3.248.0");
+  }
+
+  @Test
+  void manifestSkipsDryRunsRenamesAndUpdatesWithoutACliVersion() throws Exception {
+    UUID applied = update("v3.248.0");
+    success(applied, 1L, res("a"));
+    insertUpdate(0, true, StackUpdate.Kind.PREVIEW, "v3.252.0");
+    insertUpdate(2, false, StackUpdate.Kind.RENAME, "v3.253.0");
+    insertUpdate(3, false, StackUpdate.Kind.UPDATE, " \t");
+    insertUpdate(4, false, StackUpdate.Kind.UPDATE, null);
+
+    assertManifest(assemble().deployment(), "v3.248.0");
+  }
+
+  @Test
+  void manifestSkipsAnUpdateThatNeverWroteState() throws Exception {
+    UUID applied = update("v3.248.0");
+    success(applied, 1L, res("a"));
+    insertUpdate(2, false, StackUpdate.Kind.UPDATE, StackUpdate.Status.FAILED, "v3.252.0");
+
+    assertManifest(assemble().deployment(), "v3.248.0");
+  }
+
+  @Test
+  void manifestNamesTheCliOfAFailedUpdateThatWroteState() throws Exception {
+    UUID applied = update("v3.248.0");
+    success(applied, 1L, res("a"));
+    UUID failed =
+        insertUpdate(2, false, StackUpdate.Kind.UPDATE, StackUpdate.Status.FAILED, "v3.252.0");
+    success(failed, 2L, res("b"));
+
+    assertManifest(assemble().deployment(), "v3.252.0");
+  }
+
+  @Test
+  void manifestIgnoresTheVersionStoredInASnapshot() throws Exception {
+    installBase("[]", "v3.242.0");
+    assertManifest(assemble().deployment(), "");
+
+    UUID update = update("v3.250.1");
+    success(update, 1L, res("a"));
+
+    assertManifest(assemble().deployment(), "v3.250.1");
+  }
+
+  @Test
+  void manifestNamesTheCliBehindAnImportedCheckpoint() throws Exception {
+    UUID update = update("v3.250.1");
+    success(update, 1L, res("a"));
+    long v1Boundary = boundaryAfterLastEntry();
+    snapshotInstallingUpdate(v1Boundary, "[" + res("b") + "]", IMPORT_CLI_VERSION);
+
+    JsonNode imported = assemble().deployment();
+    assertManifest(imported, IMPORT_CLI_VERSION);
+    assertEquals(1, countUrn(imported.required("resources"), urn("b")));
+    assertManifest(assembleAt(v1Boundary, 1).deployment(), "v3.250.1");
+  }
+
+  @Test
+  void manifestIsEmptyWhenTheImportedCheckpointNamesNoCli() throws Exception {
+    UUID update = update("v3.250.1");
+    success(update, 1L, res("a"));
+    snapshotInstallingUpdate(boundaryAfterLastEntry(), "[" + res("b") + "]");
+
+    JsonNode imported = assemble().deployment();
+    assertManifest(imported, "");
+    assertEquals(1, countUrn(imported.required("resources"), urn("b")));
+  }
+
+  // Pulumi derives magic from the version, so the two must agree.
+  private static void assertManifest(JsonNode deployment, String version) {
+    JsonNode manifest = deployment.required("manifest");
+    assertEquals(version, manifest.required("version").asText());
+    assertEquals(version.isEmpty() ? "" : sha256Hex(version), manifest.required("magic").asText());
+  }
+
+  private static String sha256Hex(String value) {
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   // Basic resource journal replay
@@ -576,7 +682,7 @@ class StackAssemblerTest extends DatabaseTest {
     assertFalse(deployment.has("pending_operations"));
     assertEquals(1, countUrn(resources, urn("a")));
     assertEquals(1, countUrn(resources, urn("b")));
-    assertEquals("v3.242.0", deployment.required("manifest").required("version").asText());
+    assertManifest(deployment, CLI_VERSION);
   }
 
   // Dependency-only same changes are real checkpoint changes: each success replaces its old base
@@ -880,10 +986,40 @@ class StackAssemblerTest extends DatabaseTest {
   }
 
   private void persistSnapshot(long boundary, String resources) throws Exception {
-    JsonNode checkpoint = MAPPER.readTree("{\"resources\":" + resources + "}");
-    int version = ++snapshotVersion;
+    persistSnapshot(boundary, resources, null);
+  }
+
+  // Makes a snapshot the live base, as compaction and stack creation do.
+  private void installBase(String resources, String manifestVersion) throws Exception {
+    installBase(0L, resources, manifestVersion);
+  }
+
+  private void installBase(long boundary, String resources, String manifestVersion)
+      throws Exception {
+    UUID snapshotId = persistSnapshot(boundary, resources, manifestVersion);
+    int version = snapshotVersion;
     requiringNew()
         .run(
+            () -> {
+              StackState state = StackState.find("stackId", stackId).firstResult();
+              state.baseSnapshotId = snapshotId;
+              state.baseSnapshotVersion = version;
+              state.persistAndFlush();
+            });
+  }
+
+  private UUID persistSnapshot(long boundary, String resources, String manifestVersion)
+      throws Exception {
+    ObjectNode checkpoint = (ObjectNode) MAPPER.readTree("{\"resources\":" + resources + "}");
+    if (manifestVersion != null) {
+      checkpoint
+          .putObject("manifest")
+          .put("magic", sha256Hex(manifestVersion))
+          .put("version", manifestVersion);
+    }
+    int version = ++snapshotVersion;
+    return requiringNew()
+        .call(
             () -> {
               Snapshot snapshot = new Snapshot();
               snapshot.stackId = stackId;
@@ -892,13 +1028,19 @@ class StackAssemblerTest extends DatabaseTest {
               snapshot.compactedFromJournalSeq = boundary;
               snapshot.resourceCount = checkpoint.path("resources").size();
               snapshot.persistAndFlush();
+              return snapshot.id;
             });
   }
 
   // Mirrors StackImporter/StackRenamer: an applied version that installs a snapshot at the
   // current boundary without writing journal entries, stamping the baseSnapshotVersion fence.
   private void snapshotInstallingUpdate(long boundary, String resources) throws Exception {
-    persistSnapshot(boundary, resources);
+    snapshotInstallingUpdate(boundary, resources, null);
+  }
+
+  private void snapshotInstallingUpdate(long boundary, String resources, String manifestVersion)
+      throws Exception {
+    installBase(boundary, resources, manifestVersion);
     int version = ++updateVersion;
     int installedSnapshotVersion = snapshotVersion;
     requiringNew()
@@ -918,15 +1060,37 @@ class StackAssemblerTest extends DatabaseTest {
   }
 
   private UUID update() {
-    int version = ++updateVersion;
+    return update(CLI_VERSION);
+  }
+
+  private UUID update(String pulumiVersion) {
+    return insertUpdate(++updateVersion, false, StackUpdate.Kind.UPDATE, pulumiVersion);
+  }
+
+  private UUID insertUpdate(
+      int version, boolean dryRun, StackUpdate.Kind kind, String pulumiVersion) {
+    return insertUpdate(version, dryRun, kind, StackUpdate.Status.SUCCEEDED, pulumiVersion);
+  }
+
+  private UUID insertUpdate(
+      int version,
+      boolean dryRun,
+      StackUpdate.Kind kind,
+      StackUpdate.Status status,
+      String pulumiVersion) {
+    if (version > updateVersion) {
+      updateVersion = version;
+    }
     return requiringNew()
         .call(
             () -> {
               StackUpdate update = new StackUpdate();
               update.stackId = stackId;
               update.version = version;
-              update.kind = StackUpdate.Kind.UPDATE;
-              update.status = StackUpdate.Status.SUCCEEDED;
+              update.dryRun = dryRun;
+              update.kind = kind;
+              update.status = status;
+              update.pulumiVersion = pulumiVersion;
               update.startJournalSeq = sequence;
               update.startedAt = Instant.now();
               update.persistAndFlush();

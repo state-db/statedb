@@ -71,7 +71,8 @@ class StackImportContractTest extends DatabaseTest {
         .statusCode(200)
         .body("version", equalTo(3))
         .body("deployment.resources[0].urn", equalTo(ROOT_URN))
-        .body("deployment.resources[0].outputs.message", equalTo("imported"));
+        .body("deployment.resources[0].outputs.message", equalTo("imported"))
+        .body("deployment.manifest.version", equalTo("v3.234.0"));
 
     Object[] row =
         (Object[])
