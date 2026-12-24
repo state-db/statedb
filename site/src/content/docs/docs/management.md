@@ -95,6 +95,19 @@ Compaction folds journal entries into a new snapshot in the background. The
 table lists pending, active, completed, and failed jobs; a failed job shows its
 last error and retry count. Compaction does not block the CLI, so queued jobs are no reason to delay an update.
 
+## State history
+
+A stack or workspace's **History** tab lists its state versions newest first,
+with the run that wrote each one. Anyone who can read the stack can download a
+version, with secrets masked. Organization owners can restore an earlier
+version as the new current state; the dialog first shows the resources the
+restore adds, removes, and changes. A restore changes state only, not
+infrastructure, and is recorded in the audit log as `state.rollback`.
+
+A Pulumi stack cannot be restored while an update runs, to a version written
+before the stack was renamed, or to a version whose secrets provider differs
+from the current one.
+
 ## Audit log
 
 **Manage → Audit log** lists recorded sensitive actions, newest first.

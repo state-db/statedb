@@ -99,6 +99,48 @@ Each state write appears in the workspace's activity as a state version
 (`State v3`), labeled with the CLI and version that wrote it. Its page lists the
 resources and outputs that changed since the previous version.
 
+## State history and rollback
+
+The workspace's **History** tab lists every state version with its serial, the
+run that wrote it, who wrote it, and its resource count. **Download** saves a
+version with sensitive values masked; `terraform state pull` and the API return
+raw state.
+
+**Restore…** writes an earlier version as a new current version with the next
+serial and the same lineage, after showing the resources it adds, removes, and
+changes. Infrastructure changes only on the next `terraform apply`. The console
+locks the workspace for the restore, so it refuses while any lock is held,
+including your own, and while a newer version has been written since the
+dialog opened. Versions of another lineage cannot be restored, and nothing can
+be restored over or from client-side encrypted state. `tofu state push` cannot
+restore it either, so restore it through the API as described below.
+
+Scripts can list versions with `GET /state-versions`
+and roll back with HCP Terraform's `PATCH /workspaces/{id}/state-versions`
+while holding the workspace lock. Restoring needs the organization owner role.
+
+To restore encrypted state, or readable state over encrypted state, lock the
+workspace and write the old version's own bytes again; `tofu state push` cannot
+do it:
+
+1. Read the version's `serial`, `lineage` and `md5` from
+   `GET /state-versions/{id}`, and its raw bytes from
+   `GET /state-versions/{id}/download`.
+2. `POST /workspaces/{id}/state-versions` with `serial`, `lineage`, `md5`,
+   `force: true`, and `state` set to the base64 of the bytes. For encrypted
+   state, also set `json-state-outputs` to the base64 of a JSON object that maps
+   each output name from `GET /state-versions/{id}/outputs` (every page) to
+   `{"sensitive": ..., "value": ...}`, leaving out `value` for sensitive
+   outputs. Without it, `tofu output` reports no outputs through the `cloud`
+   block. The restored version has no resource listing until the next write.
+3. Unlock the workspace.
+
+Restoring readable state stores the workspace unencrypted, and the restored
+version stays readable in the history. With state encryption configured,
+OpenTofu reads it only when the `state` block has a fallback to the
+`unencrypted` method, and its next state write makes the current state
+encrypted again.
+
 ## Access
 
 Workspaces follow the same roles and grants as Pulumi stacks, and a service

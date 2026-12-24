@@ -1,12 +1,15 @@
 package app.statedb.persistence.tofu;
 
 import app.statedb.persistence.report.SecretSentinel;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -71,6 +74,65 @@ public final class TofuStateDocument {
       return Optional.empty();
     }
     return Optional.of(new Header(root.path("serial").asLong(), root.path("lineage").asText()));
+  }
+
+  /** The state format and Terraform version a state file declares; either may be null. */
+  public record Declared(Integer format, String terraformVersion) {}
+
+  /** The top-level {@code version} and {@code terraform_version} of a possibly cut-short file. */
+  public static Declared declared(byte[] prefix) {
+    Integer format = null;
+    String terraformVersion = null;
+    try (JsonParser parser = JSON.getFactory().createParser(prefix)) {
+      if (parser.nextToken() != JsonToken.START_OBJECT) {
+        return new Declared(null, null);
+      }
+      while (parser.nextToken() == JsonToken.FIELD_NAME) {
+        String name = parser.currentName();
+        JsonToken value = parser.nextToken();
+        if (value == JsonToken.START_OBJECT || value == JsonToken.START_ARRAY) {
+          break;
+        }
+        if ("version".equals(name) && value == JsonToken.VALUE_NUMBER_INT) {
+          format = parser.getIntValue();
+        } else if ("terraform_version".equals(name) && value == JsonToken.VALUE_STRING) {
+          terraformVersion = parser.getText();
+        }
+      }
+    } catch (IOException e) {
+      // The prefix ends mid-token; what was read before it stands.
+    }
+    return new Declared(format, terraformVersion);
+  }
+
+  /** A copy of a format-4 state with its top-level {@code serial} replaced. */
+  public static Optional<byte[]> withSerial(byte[] state, long serial) {
+    if (parse(state).isEmpty()) {
+      return Optional.empty();
+    }
+    try (JsonParser parser = JSON.getFactory().createParser(state)) {
+      if (parser.nextToken() != JsonToken.START_OBJECT) {
+        return Optional.empty();
+      }
+      while (parser.nextToken() == JsonToken.FIELD_NAME) {
+        String name = parser.currentName();
+        JsonToken value = parser.nextToken();
+        if ("serial".equals(name) && value == JsonToken.VALUE_NUMBER_INT) {
+          int start = (int) parser.currentTokenLocation().getByteOffset();
+          int end = start + parser.getText().getBytes(StandardCharsets.UTF_8).length;
+          byte[] replacement = Long.toString(serial).getBytes(StandardCharsets.UTF_8);
+          byte[] out = new byte[state.length - (end - start) + replacement.length];
+          System.arraycopy(state, 0, out, 0, start);
+          System.arraycopy(replacement, 0, out, start, replacement.length);
+          System.arraycopy(state, end, out, start + replacement.length, state.length - end);
+          return Optional.of(out);
+        }
+        parser.skipChildren();
+      }
+      return Optional.empty();
+    } catch (IOException e) {
+      return Optional.empty();
+    }
   }
 
   public String terraformVersion() {

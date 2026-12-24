@@ -10,6 +10,7 @@ import { StackHeader } from "@/components/stack/StackHeader";
 import { StackOutputsPanel } from "@/components/stack/StackOutputsPanel";
 import { StackResourcesPanel } from "@/components/stack/StackResourcesPanel";
 import { StackSettingsPanel } from "@/components/stack/StackSettingsPanel";
+import { StackStateHistoryPanel } from "@/components/stack/StackStateHistoryPanel";
 import {
   stackOutputs,
   type StackTab,
@@ -98,6 +99,7 @@ export function StackDetailView({
           value === "resources" ||
           value === "outputs" ||
           value === "activity" ||
+          value === "history" ||
           value === "settings"
         ) {
           onTabChange(value);
@@ -142,6 +144,10 @@ export function StackDetailView({
               workspaceKind={workspaceKind}
             />
           )}
+        </TabsPanel>
+
+        <TabsPanel value="history">
+          <StackStateHistoryPanel detail={detail} />
         </TabsPanel>
 
         <TabsPanel value="settings">

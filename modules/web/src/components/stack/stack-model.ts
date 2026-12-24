@@ -3,7 +3,7 @@ import type { TreeItemData } from "@ui-sdk/react/tree";
 import { isPulumiSecret } from "@/lib/pulumi-secrets";
 import type { PulumiResource, PulumiValue, WorkspaceLastUpdate } from "@/lib/api";
 
-export type StackTab = "resources" | "outputs" | "activity" | "settings";
+export type StackTab = "resources" | "outputs" | "activity" | "history" | "settings";
 export type ViewMode = "flat" | "tree";
 export type ResourceKindFilter = "all" | "custom" | "component";
 export type ResourceSortKey = "type" | "name" | "provider" | "kind" | "created" | "modified";

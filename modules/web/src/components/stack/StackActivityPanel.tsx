@@ -288,7 +288,7 @@ export function StackActivityView({
   );
 }
 
-function ActivityActorCell({ actor, runIdentity }: { actor: ActivityActor | null; runIdentity: string }) {
+export function ActivityActorCell({ actor, runIdentity }: { actor: ActivityActor | null; runIdentity: string }) {
   if (!actor) return <span className="text-muted-foreground">Unknown</span>;
   const label = lastUpdateActorLabel(actor);
   const hasDetails = Boolean(actor.principalId || actor.credentialId || actor.accessProfile);

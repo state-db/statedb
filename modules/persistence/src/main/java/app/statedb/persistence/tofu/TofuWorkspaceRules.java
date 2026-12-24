@@ -1,14 +1,20 @@
 package app.statedb.persistence.tofu;
 
 import app.statedb.persistence.lock.StackLock;
+import app.statedb.persistence.report.ChangeReport;
+import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.report.RunChanges;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.StateRollbackException;
 import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.stack.WorkspaceRules;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,6 +22,8 @@ import java.util.UUID;
 /** {@link WorkspaceRules} for a Terraform or OpenTofu workspace, whose state is its uploads. */
 @ApplicationScoped
 public class TofuWorkspaceRules implements WorkspaceRules {
+
+  @Inject TofuStateWriter writer;
 
   @Override
   public Workspace.Kind kind() {
@@ -56,7 +64,100 @@ public class TofuWorkspaceRules implements WorkspaceRules {
     Optional<TofuStateVersion> current = TofuStateVersion.current(stackId);
     return current
         .flatMap(TofuStateVersion::document)
-        .map(d -> new StateExport(current.get().version, d.redacted()));
+        .map(d -> new StateExport(current.get().version, current.get().serial, d.redacted()));
+  }
+
+  @Override
+  public StateHistory stateHistory(UUID stackId, int page, int pageSize) {
+    List<TofuStateVersion.Head> heads =
+        TofuStateVersion.heads(stackId, (page - 1) * pageSize, pageSize);
+    Map<UUID, Integer> restoredFrom = new HashMap<>();
+    if (!heads.isEmpty()) {
+      StackUpdate.<StackUpdate>list(
+              "id in ?1", heads.stream().map(TofuStateVersion.Head::updateId).toList())
+          .forEach(u -> restoredVersion(u).ifPresent(v -> restoredFrom.put(u.id, v)));
+    }
+    return new StateHistory(
+        heads.stream()
+            .map(
+                h ->
+                    new HistoryEntry(
+                        h.version(),
+                        h.serial(),
+                        h.createdAt(),
+                        h.updateId(),
+                        h.resourceCount(),
+                        restoredFrom.get(h.updateId()),
+                        h.resourceCount() != null || h.redacted()))
+            .toList(),
+        TofuStateVersion.count("stackId", stackId));
+  }
+
+  @Override
+  public Optional<StateExport> export(UUID stackId, int version) {
+    return TofuStateVersion.atVersion(stackId, version)
+        .flatMap(v -> v.document().map(d -> new StateExport(v.version, v.serial, d.redacted())));
+  }
+
+  @Override
+  public RestorePreview restorePreview(StackRef ref, int version) {
+    TofuStateVersion source = source(ref.stackId(), version);
+    TofuStateVersion current = TofuStateVersion.current(ref.stackId()).orElseThrow();
+    RunChanges changes =
+        TofuRunChanges.between(
+            current.document(),
+            source.document(),
+            ref.stackName(),
+            ReportLimits.defaults().maxSecretScanDepth());
+    TofuStateVersion.Head head = TofuStateVersion.currentHead(ref.stackId()).orElseThrow();
+    String refusal = TofuStateWriter.restoreRefusal(source, head, current).orElse(null);
+    return preview(changes, refusal, current.version, ref.stackId());
+  }
+
+  @Override
+  public int restore(StackRef ref, UUID userId, int version, String expectedState) {
+    UUID source = source(ref.stackId(), version).id;
+    return writer.restoreTakingLock(ref.stackId(), userId, source, expectedState).version;
+  }
+
+  private static TofuStateVersion source(UUID stackId, int version) {
+    return TofuStateVersion.atVersion(stackId, version)
+        .orElseThrow(
+            () ->
+                new StateRollbackException(
+                    StateRollbackException.Reason.NOT_FOUND, "no such state version"));
+  }
+
+  /** Counts the resources restoring would add, remove and change, by the run-change ops. */
+  public static RestorePreview preview(
+      RunChanges changes, String refusal, int currentVersion, UUID stackId) {
+    int added = 0;
+    int removed = 0;
+    int changed = 0;
+    for (RunChanges.ResourceChange change : changes.changed()) {
+      if (ChangeReport.Op.CREATE.wireValue().equals(change.op())) {
+        added++;
+      } else if (ChangeReport.Op.DELETE.wireValue().equals(change.op())) {
+        removed++;
+      } else {
+        changed++;
+      }
+    }
+    return new RestorePreview(
+        added,
+        removed,
+        changed,
+        refusal,
+        currentVersion,
+        TofuStateWriter.stateToken(stackId, currentVersion));
+  }
+
+  private static Optional<Integer> restoredVersion(StackUpdate update) {
+    return update.metadata != null
+            && update.metadata.get(TofuStateWriter.RESTORED_FROM) instanceof Map<?, ?> from
+            && from.get("version") instanceof Number number
+        ? Optional.of(number.intValue())
+        : Optional.empty();
   }
 
   // An applied run records no events; its changes are its state against the previous one.

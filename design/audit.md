@@ -13,6 +13,7 @@ up into 15-minute buckets.
 | `lock.force_unlock` | Console force-unlock (`StackLockCanceller#forceCancelLock`); TFE `actions/force-unlock` (`TofuWorkspaceLock#forceUnlock`) | `lockId`, `lockedBy`, `updateId` or `own` |
 | `update.cancel` | `pulumi cancel` (`StackLockCanceller#forceCancelUpdate`) | `updateId`, `kind`, `status` |
 | `state.import` | Pulumi `stack import` and the `state` commands built on it (`StackImporter`) | `updateId`, `version`, `resources` |
+| `state.rollback` | A restore of an earlier state version: `TofuStateWriter#restore` from the TFE rollback or the console, `StackImporter#restoreVersion` from the console | `version`, `fromVersion`, `toVersion`; `serial`, `fromSerial`, `toSerial` for Terraform; `updateId` for Pulumi |
 | `state.force_write` | A forced Terraform state write that lowers the serial, changes the lineage, or replaces the current serial (`TofuStateWriter`) | `serial`, `previousSerial`, `lineageChanged` |
 | `stack.delete` | `StackDeleter`, from the Pulumi API, the TFE API, or the console | `force` |
 | `stack.rename` | `StackRenamer` | `from`, `to` |
@@ -46,7 +47,7 @@ detail. The detail never holds secret values, token material, or state content.
 | Action | Recorded by | Items | Detail |
 | --- | --- | --- | --- |
 | `state.export` | Pulumi `GET .../export` and `.../export/{version}`; console export | 0 | `via` (`api` or `console`), `versions` |
-| `state.download` | TFE `state-versions/{id}/download` | 0 | `stateVersions`, `serials` |
+| `state.download` | TFE `state-versions/{id}/download`; console download of an earlier version | 0 | `stateVersions`, `serials`; from the console `via`, `versions`, and `serials` for Terraform |
 | `secrets.decrypt` | Pulumi `decrypt` (1) and `batch-decrypt` (values returned) | values decrypted | |
 | `output.read_sensitive` | TFE `state-version-outputs/{id}` for a sensitive output | 1 | `outputs`, `stateVersions` |
 

@@ -23,6 +23,13 @@ public final class StackRowLocks {
         .firstResultOptional();
   }
 
+  /** Share-locks {@code stack_state}, so a historical read waits out the writers it replays. */
+  public static Optional<StackState> shareState(UUID stackId) {
+    return StackState.<StackState>find("stackId", stackId)
+        .withLock(LockModeType.PESSIMISTIC_READ)
+        .firstResultOptional();
+  }
+
   /** Locks the {@code stack_state} row and returns its {@code journal_seq} without loading it. */
   public static long lockJournalSeq(UUID stackId) {
     // Native: journal appends are the hot path and update stack_state with native SQL afterwards.

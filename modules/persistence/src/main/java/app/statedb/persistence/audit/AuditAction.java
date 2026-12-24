@@ -4,7 +4,6 @@ package app.statedb.persistence.audit;
 public enum AuditAction {
   STATE_IMPORT("state.import"),
   STATE_FORCE_WRITE("state.force_write"),
-  /** Reserved for the state rollback operation; nothing records it yet. */
   STATE_ROLLBACK("state.rollback"),
   LOCK_FORCE_UNLOCK("lock.force_unlock"),
   UPDATE_CANCEL("update.cancel"),

@@ -10,6 +10,7 @@ import app.statedb.persistence.audit.AuditLog;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackRowLocks;
 import app.statedb.persistence.stack.StackState;
+import app.statedb.persistence.stack.StateRollbackException;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -21,6 +22,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -54,6 +56,18 @@ public class TofuStateWriter {
       Metadata metadata,
       byte[] state,
       JsonNode redacted) {
+    return write(stackId, userId, apiTokenId, versionId, metadata, state, redacted, null);
+  }
+
+  private TofuStateVersion write(
+      UUID stackId,
+      UUID userId,
+      UUID apiTokenId,
+      UUID versionId,
+      Metadata metadata,
+      byte[] state,
+      JsonNode redacted,
+      Map<String, Object> updateMetadata) {
     requireValid(metadata);
     if (!md5Hex(state).equals(metadata.md5())) {
       throw invalid("state does not match its md5");
@@ -88,6 +102,7 @@ public class TofuStateWriter {
     update.startJournalSeq = stackState.journalSeq;
     update.endJournalSeq = stackState.journalSeq;
     update.runtime = metadata.client();
+    update.metadata = updateMetadata;
     update.startedByUserId = userId;
     update.startedByApiTokenId = apiTokenId;
     update.startedAt = startedAt(stackId, head, now);
@@ -115,6 +130,117 @@ public class TofuStateWriter {
 
     Stack.<Stack>findById(stackId).version++;
     return version;
+  }
+
+  /** Writes state version {@code sourceId} again as current, with the next serial. */
+  @Transactional
+  public TofuStateVersion restore(
+      UUID stackId, UUID userId, UUID apiTokenId, UUID sourceId, String expectedState) {
+    lockForWrite(stackId);
+    TofuStateVersion source = TofuStateVersion.findById(sourceId);
+    if (source == null || !source.stackId.equals(stackId)) {
+      throw new StateRollbackException(
+          StateRollbackException.Reason.NOT_FOUND, "no such state version");
+    }
+    if (!locks.heldBy(stackId, userId)) {
+      throw new StateRollbackException(
+          StateRollbackException.Reason.BUSY,
+          "the workspace must be locked by the caller to restore a state version");
+    }
+    TofuStateVersion.Head current = TofuStateVersion.currentHead(stackId).orElseThrow();
+    if (expectedState != null) {
+      StateRollbackException.requireReviewed(
+          expectedState, stateToken(stackId, current.version()), current.version());
+    }
+    Optional<String> refusal =
+        restoreRefusal(source, current, TofuStateVersion.findById(current.id()));
+    if (refusal.isPresent()) {
+      throw refused(refusal.get());
+    }
+    long serial = current.serial() + 1;
+    byte[] state =
+        TofuStateDocument.withSerial(source.state, serial)
+            .orElseThrow(() -> refused(unreadable(source)));
+    StackUpdate sourceUpdate = StackUpdate.findById(source.updateId);
+    TofuStateVersion restored =
+        write(
+            stackId,
+            userId,
+            apiTokenId,
+            null,
+            new Metadata(serial, source.lineage, md5Hex(state), false, sourceUpdate.runtime),
+            state,
+            null,
+            Map.of(RESTORED_FROM, Map.of("version", source.version)));
+    ObjectNode detail = AuditDetail.of("version", restored.version, "serial", restored.serial);
+    detail.put("fromVersion", current.version()).put("fromSerial", current.serial());
+    detail.put("toVersion", source.version).put("toSerial", source.serial);
+    audit.record(AuditAction.STATE_ROLLBACK, audit.stack(stackId), detail);
+    return restored;
+  }
+
+  /** {@link #restore} on an unlocked workspace, locked within the transaction. */
+  @Transactional
+  public TofuStateVersion restoreTakingLock(
+      UUID stackId, UUID userId, UUID sourceId, String expectedState) {
+    lockForWrite(stackId);
+    if (!locks.lock(stackId, userId)) {
+      throw new StateRollbackException(
+          StateRollbackException.Reason.BUSY,
+          "the workspace is locked or an update is running; restore it after the lock is released");
+    }
+    TofuStateVersion restored = restore(stackId, userId, null, sourceId, expectedState);
+    locks.unlock(stackId, userId);
+    return restored;
+  }
+
+  /** Why {@code source} cannot be restored over {@code current}, if it cannot. */
+  public static Optional<String> restoreRefusal(
+      TofuStateVersion source, TofuStateVersion.Head current, TofuStateVersion currentState) {
+    if (current.id().equals(source.id)) {
+      return Optional.of("version " + source.version + " is already the current state");
+    }
+    if (!source.lineage.equals(current.lineage())) {
+      return Optional.of(
+          "version "
+              + source.version
+              + " has lineage "
+              + source.lineage
+              + " but the current state has lineage "
+              + current.lineage()
+              + "; state-db does not restore across lineages");
+    }
+    if (TofuStateDocument.parse(source.state).isEmpty()) {
+      return Optional.of(unreadable(source));
+    }
+    // Restoring readable state over encrypted state would store the workspace unencrypted.
+    if (TofuStateDocument.parse(currentState.state).isEmpty()) {
+      return Optional.of(
+          "the current state is encrypted or not readable, so restoring version "
+              + source.version
+              + " would store the workspace unencrypted; a forced state-versions upload does"
+              + " that until the next encrypted write");
+    }
+    return Optional.empty();
+  }
+
+  private static String unreadable(TofuStateVersion source) {
+    return "version "
+        + source.version
+        + " is encrypted or not readable, so state-db cannot set its serial;"
+        + " restore it with a forced state-versions upload instead";
+  }
+
+  /** Names the current state for a restore to confirm: the workspace and its version. */
+  public static String stateToken(UUID stackId, int currentVersion) {
+    return stackId + ":" + currentVersion;
+  }
+
+  /** Update metadata naming the state version a restore wrote again. */
+  public static final String RESTORED_FROM = "restoredFrom";
+
+  private static StateRollbackException refused(String message) {
+    return new StateRollbackException(StateRollbackException.Reason.REFUSED, message);
   }
 
   /** Adds a redacted rendering that arrived after its state. */

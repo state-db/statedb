@@ -58,6 +58,22 @@ class TofuStateDocumentTest {
       """;
 
   @Test
+  void withSerialChangesOnlyTheSerial() {
+    // A float that Jackson would rewrite, and a nested serial that must stay.
+    String state =
+        "{\"version\": 4, \"outputs\": {\"x\": {\"value\": 1.50, \"serial\": 3}},"
+            + " \"serial\": 12, \"lineage\": \"l\"}";
+    byte[] rewritten =
+        TofuStateDocument.withSerial(state.getBytes(StandardCharsets.UTF_8), 130).orElseThrow();
+    assertEquals(
+        state.replace("\"serial\": 12", "\"serial\": 130"),
+        new String(rewritten, StandardCharsets.UTF_8));
+    byte[] encrypted =
+        "{\"serial\": 1, \"encrypted_data\": \"AAAA\"}".getBytes(StandardCharsets.UTF_8);
+    assertTrue(TofuStateDocument.withSerial(encrypted, 2).isEmpty());
+  }
+
+  @Test
   void countsManagedInstancesOnly() {
     assertEquals(3, document().managedResourceCount());
   }

@@ -1,6 +1,7 @@
 package app.statedb.tofuapi;
 
 import app.statedb.persistence.auth.AuthenticatedPrincipal;
+import app.statedb.persistence.authz.AuthorizationDeniedException;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
@@ -10,6 +11,8 @@ import app.statedb.persistence.lock.StackLockedException;
 import app.statedb.persistence.stack.StackDeleter;
 import app.statedb.persistence.stack.StackNotEmptyException;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.StateRollbackException;
+import app.statedb.persistence.tofu.TofuIds;
 import app.statedb.persistence.tofu.TofuRedactedState;
 import app.statedb.persistence.tofu.TofuStateRejectedException;
 import app.statedb.persistence.tofu.TofuStateUploads;
@@ -33,6 +36,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.Base64;
+import java.util.UUID;
 
 /** Workspace routes addressed by workspace id: locking, state versions, and outputs. */
 @Path("/tfe/api/v2/workspaces/{workspaceId}")
@@ -196,6 +200,40 @@ public class TfeWorkspacesResource {
       return JsonApi.document(201, representations.stateVersion(version));
     } catch (TofuStateRejectedException e) {
       throw rejected(e);
+    }
+  }
+
+  /** HCP Terraform's rollback: writes the named state version again as the current state. */
+  @PATCH
+  @Path("state-versions")
+  @Consumes(MediaType.WILDCARD)
+  @Authorize(action = "stack:Rollback", loader = TofuWorkspaceEntityLoader.class)
+  public Response rollback(String body) {
+    StackRef ref = authorized.subject(StackRef.class);
+    AuthenticatedPrincipal principal = currentPrincipal.get();
+    if (!readAuthorizer.permits(ref, principal, "stack:Lock")) {
+      throw new AuthorizationDeniedException("stack:Lock");
+    }
+    JsonNode data = JsonApi.read(body).path("data");
+    String sourceId = data.at("/relationships/rollback-state-version/data/id").asText("");
+    if (!"state-versions".equals(data.path("type").asText()) || sourceId.isEmpty()) {
+      throw JsonApi.failure(
+          422, "invalid rollback", "data.relationships.rollback-state-version is required");
+    }
+    UUID source = TofuIds.parseStateVersion(sourceId).orElseThrow(NotFoundException::new);
+    try {
+      TofuStateVersion restored =
+          stateWriter.restore(
+              ref.stackId(), principal.userId(), principal.apiTokenId(), source, null);
+      ObjectNode node = representations.stateVersion(restored);
+      JsonApi.relate(node, "rollback-state-version", "state-versions", sourceId);
+      return JsonApi.document(201, node);
+    } catch (StateRollbackException e) {
+      throw switch (e.reason()) {
+        case NOT_FOUND -> new NotFoundException();
+        case BUSY -> JsonApi.failure(409, "conflict", e.getMessage());
+        case REFUSED -> JsonApi.failure(422, "rollback refused", e.getMessage());
+      };
     }
   }
 

@@ -53,6 +53,10 @@ export interface WorkspaceKindRules {
   stateUnreadable(detail: StackDetail): boolean;
   canDownloadState(detail: StackDetail): boolean;
   redactedExport(checkpoint: Checkpoint, project: string, stack: string): { json: string; filename: string };
+  /** State history shows each version's Terraform serial. */
+  showsSerial: boolean;
+  /** What restoring an earlier version does, for the confirmation dialog. */
+  restoreDescription(version: number): string;
 }
 
 export const PULUMI_WORKSPACE: WorkspaceKindRules = {
@@ -107,6 +111,9 @@ export const PULUMI_WORKSPACE: WorkspaceKindRules = {
       filename: `${project}-${stack}.redacted.json`,
     };
   },
+  showsSerial: false,
+  restoreDescription: (version) =>
+    `Writes checkpoint v${version} as a new version, the same way pulumi stack import does. Resources change only on the next pulumi up.`,
 };
 
 /** Terraform and OpenTofu: applies are state versions ("State vN") and CI plans are "Plan". */
@@ -163,6 +170,9 @@ export const TOFU_WORKSPACE: WorkspaceKindRules = {
     json: JSON.stringify(maskSecrets(checkpoint.deployment), null, 2),
     filename: `${project}-${stack}.redacted.tfstate`,
   }),
+  showsSerial: true,
+  restoreDescription: (version) =>
+    `Writes state v${version} as a new version with the next serial and the same lineage. Infrastructure changes only on the next terraform apply.`,
 };
 
 /** Rules for a workspace kind; responses that predate Terraform workspaces omit it. */

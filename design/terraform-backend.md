@@ -206,6 +206,69 @@ Writes take the `stack_state` and `stacks` row locks through `StackRowLocks`,
 in the same order as other state writers. Terraform workspaces have no journal, so `CompactionJobEnqueuer`
 never queues them.
 
+## State history and rollback
+
+`GET state-versions` lists a workspace's versions newest first: announced
+uploads whose state has not arrived (`pending`), then stored versions
+(`finalized`). It requires `filter[organization][name]` and
+`filter[workspace][name]` (422 without them), pages with `page[number]` and
+`page[size]` (default 20, at most 100), and filters by `filter[status]`; any
+other status lists nothing. A hidden workspace is a 404. One statement pages
+both tables, so an upload that finalizes during the read is listed once. Each
+item reads the state's size and its first kilobyte, which holds the format and
+Terraform versions, rather than the whole state.
+
+`PATCH workspaces/{id}/state-versions` with a `rollback-state-version`
+relationship is HCP Terraform's rollback. `TofuStateWriter#restore` writes the
+chosen version's state as a new version:
+
+- The caller must hold the workspace lock (409 otherwise).
+- The new serial is the current serial plus one; the lineage stays. The
+  top-level `serial` in the state bytes is rewritten and every other byte is
+  kept, then the MD5 and resource count are recomputed.
+- A version of another lineage, the current version, state that cannot be
+  parsed (client-side encrypted), and any version while the current state cannot
+  be parsed are refused with 422; the last would replace encrypted state with
+  plaintext. Those restore through a forced state upload, below.
+- An unknown version, or one of another workspace, is a 404.
+
+The new version's run records `restoredFrom` in its metadata, and the write
+records `state.rollback` in the same transaction. go-tfe and the CLIs do not
+call either endpoint; scripts can.
+
+Encrypted state, and readable state over encrypted state, is restored with a
+forced upload of the chosen version's own bytes. `tofu state push` cannot do it:
+it reads its input without the encryption config, refuses an older serial, and
+with `-force` uploads at the current serial, which state-db rejects; the failed
+push also leaves the workspace locked. With the workspace locked by the caller:
+
+1. `GET state-versions/{id}` gives the chosen version's `serial`, `lineage` and
+   `md5`; `GET state-versions/{id}/download` gives its raw bytes.
+2. `POST workspaces/{id}/state-versions` with those three attributes,
+   `force: true`, and `state` set to the base64 of the bytes. For encrypted
+   state, also set `json-state-outputs` to the base64 of a JSON object mapping
+   each output name from `GET state-versions/{id}/outputs` (every page) to
+   `{"sensitive": ..., "value": ...}`, leaving `value` out for sensitive
+   outputs. The API reads outputs from that rendering, not from ciphertext, and
+   without it `tofu output` reports none; with it, `tofu output -json` matches
+   what it printed when that version was current. The version has no resource
+   rendering, so its resource count is unknown until the next write.
+3. Unlock the workspace.
+
+Restoring readable state stores the workspace unencrypted, and the restored
+version stays readable in the history. With state encryption configured,
+OpenTofu reads it only when the `state` block has a fallback to the
+`unencrypted` method, and its next state write makes the current state
+encrypted again. Restoring encrypted state over readable state needs no
+fallback. A forced write that lowers the serial, changes the lineage, or
+replaces the state at the current serial is audited as `state.force_write`.
+
+The console's restore takes the lock and releases it in the same transaction.
+It refuses with 409 when anyone holds the lock, the caller included, since the
+caller's lock may be an apply whose next write the restore would overtake. It
+names the workspace and the current version the restore was reviewed against,
+and refuses with 409 when a newer version has been written since.
+
 ## Authorization
 
 | Route | Action |
@@ -214,10 +277,11 @@ never queues them.
 | Rename or delete a project | `stack:Create` on the organization; not a scoped token |
 | Move a workspace to another project | `stack:Rename`, reaching the workspace in both projects |
 | Set or clear a workspace's repository in the console | `stack:Rename` |
-| Read workspace, current state version, output list | `stack:Read` |
+| Read workspace, current or listed state versions, output list | `stack:Read` |
 | Download state, read a sensitive output | `stack:DecryptSecrets` |
 | Lock, unlock, upload state, update settings | `stack:Lock` |
 | Force-unlock another user's lock | `stack:Unlock` |
+| Roll back to an earlier state version | `stack:Rollback` and `stack:Lock` |
 | Delete workspace | `stack:Delete` |
 
 Deletion has four routes. `actions/safe-delete` by id or by organization and
@@ -258,6 +322,12 @@ resource instance. Values listed in `sensitive_attributes`, and sensitive
 outputs, are replaced with the secret sentinel before they leave the server.
 Export returns the current state masked the same way (`TofuStateDocument#redacted`).
 Compaction is not offered for Terraform workspaces.
+
+The History tab lists state versions with their serial, run, actor, and
+resource count. Downloads are masked like the export; a version with neither
+readable state nor a redacted rendering has no download. A restore first shows
+the resources it adds, removes, and changes against the current state, from
+the same comparison as applied runs.
 
 The home tree groups Terraform workspaces by root module: a leaf is a
 repository and directory from the `vcs:*` tags, and holds workspaces from any

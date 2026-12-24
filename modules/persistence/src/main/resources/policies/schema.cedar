@@ -117,6 +117,13 @@ action "stack:Preview" in ["stack:WriteAccess"] appliesTo {
   resource: [Stack]
 };
 
+// Restores an earlier state version as the current state. Outside the write bundle, so members,
+// write shares and service tokens lack it; owners hold it through `stack:*`.
+action "stack:Rollback" in ["stack:*"] appliesTo {
+  principal: [User],
+  resource: [Stack]
+};
+
 // Console-only operational actions. They are intentionally outside the write-access
 // bundle, so only the platform-admin policy's unrestricted permit grants them.
 action "stack:Unlock" appliesTo {

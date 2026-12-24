@@ -12,6 +12,7 @@ import app.statedb.persistence.tofu.TofuIds;
 import app.statedb.persistence.tofu.TofuStateDocument;
 import app.statedb.persistence.tofu.TofuStateUploads;
 import app.statedb.persistence.tofu.TofuStateVersion;
+import app.statedb.persistence.tofu.TofuStateVersionFinder;
 import app.statedb.persistence.tofu.TofuStateWriter;
 import app.statedb.persistence.tofu.TofuWorkspaceLock;
 import app.statedb.persistence.tofu.TofuWorkspaceRules;
@@ -19,9 +20,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /** Renders workspaces, state versions and outputs as the cloud and remote backends read. */
 @ApplicationScoped
@@ -140,27 +143,80 @@ public class TfeRepresentations {
   }
 
   public ObjectNode stateVersion(TofuStateVersion version) {
-    String id = TofuIds.stateVersion(version.id);
+    ObjectNode node =
+        finalized(
+            version.id,
+            version.stackId,
+            version.serial,
+            version.lineage,
+            version.md5,
+            version.state.length,
+            version.createdAt);
+    TofuStateDocument.parse(version.state)
+        .ifPresent(doc -> declare(node, 4, doc.terraformVersion()));
+    return node;
+  }
+
+  /** A listed state version, from the start of its state rather than the whole of it. */
+  public ObjectNode stateVersion(UUID stackId, TofuStateVersionFinder.Item item) {
+    if (item.pending()) {
+      // Upload URLs go only to the caller that announced the version.
+      ObjectNode node = JsonApi.resource("state-versions", TofuIds.stateVersion(item.id()));
+      ObjectNode a = JsonApi.attributes(node);
+      a.put("serial", item.serial());
+      a.put("lineage", item.lineage());
+      a.put("md5", item.md5());
+      a.put("status", "pending");
+      a.put("resources-processed", false);
+      JsonApi.timestamp(a, "created-at", item.createdAt());
+      JsonApi.relate(node, "workspace", "workspaces", TofuIds.workspace(stackId));
+      return node;
+    }
+    ObjectNode node =
+        finalized(
+            item.id(),
+            stackId,
+            item.serial(),
+            item.lineage(),
+            item.md5(),
+            item.size(),
+            item.createdAt());
+    TofuStateDocument.Declared declared = TofuStateDocument.declared(item.prefix());
+    if (Integer.valueOf(4).equals(declared.format())) {
+      declare(node, 4, declared.terraformVersion());
+    }
+    return node;
+  }
+
+  private static ObjectNode finalized(
+      UUID versionId,
+      UUID stackId,
+      long serial,
+      String lineage,
+      String md5,
+      int size,
+      Instant createdAt) {
+    String id = TofuIds.stateVersion(versionId);
     ObjectNode node = JsonApi.resource("state-versions", id);
     ObjectNode a = JsonApi.attributes(node);
-    a.put("serial", version.serial);
-    a.put("lineage", version.lineage);
-    a.put("md5", version.md5);
-    a.put("size", version.state.length);
+    a.put("serial", serial);
+    a.put("lineage", lineage);
+    a.put("md5", md5);
+    a.put("size", size);
     a.put("status", "finalized");
     a.put("resources-processed", true);
     a.put("hosted-state-download-url", API_PATH + "state-versions/" + id + "/download");
-    JsonApi.timestamp(a, "created-at", version.createdAt);
-    TofuStateDocument.parse(version.state)
-        .ifPresent(
-            doc -> {
-              a.put("state-version", 4);
-              if (doc.terraformVersion() != null) {
-                a.put("terraform-version", doc.terraformVersion());
-              }
-            });
-    JsonApi.relate(node, "workspace", "workspaces", TofuIds.workspace(version.stackId));
+    JsonApi.timestamp(a, "created-at", createdAt);
+    JsonApi.relate(node, "workspace", "workspaces", TofuIds.workspace(stackId));
     return node;
+  }
+
+  private static void declare(ObjectNode node, int format, String terraformVersion) {
+    ObjectNode a = JsonApi.attributes(node);
+    a.put("state-version", format);
+    if (terraformVersion != null) {
+      a.put("terraform-version", terraformVersion);
+    }
   }
 
   /** Outputs of a state version; sensitive values are only returned by id. */

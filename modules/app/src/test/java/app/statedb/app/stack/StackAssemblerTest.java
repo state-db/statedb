@@ -11,6 +11,7 @@ import app.statedb.persistence.journal.JournalEntry;
 import app.statedb.persistence.stack.AssembledDeployment;
 import app.statedb.persistence.stack.Snapshot;
 import app.statedb.persistence.stack.StackAssembler;
+import app.statedb.persistence.stack.StackImporter;
 import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.testsupport.pulumi.PulumiDeploymentAssert;
@@ -56,6 +57,7 @@ class StackAssemblerTest extends DatabaseTest {
   }
 
   @Inject StackAssembler assembler;
+  @Inject StackImporter importer;
 
   private UUID stackId;
   private int updateVersion;
@@ -159,6 +161,27 @@ class StackAssemblerTest extends DatabaseTest {
     assertManifest(imported, IMPORT_CLI_VERSION);
     assertEquals(1, countUrn(imported.required("resources"), urn("b")));
     assertManifest(assembleAt(v1Boundary, 1).deployment(), "v3.250.1");
+  }
+
+  @Test
+  void manifestNamesTheCliThatWroteTheRestoredVersion() throws Exception {
+    UUID first = runningUpdate("v3.248.0");
+    success(first, 1L, res("a"));
+    endUpdate(first, boundaryAfterLastEntry());
+    UUID second = runningUpdate("v3.250.1");
+    success(second, 1L, res("b"));
+    endUpdate(second, boundaryAfterLastEntry());
+    assertManifest(assemble().deployment(), "v3.250.1");
+
+    String reviewed =
+        requiringNew()
+            .call(() -> StackImporter.stateToken(stackId, 2, assembler.assemble(stackId)));
+    importer.restoreVersion(stackId, null, 1, reviewed);
+
+    JsonNode restored = assemble().deployment();
+    assertManifest(restored, "v3.248.0");
+    assertEquals(1, restored.required("resources").size());
+    assertEquals(1, countUrn(restored.required("resources"), urn("a")));
   }
 
   @Test
@@ -1056,6 +1079,28 @@ class StackAssemblerTest extends DatabaseTest {
               update.baseSnapshotVersion = installedSnapshotVersion;
               update.startedAt = Instant.now();
               update.persistAndFlush();
+            });
+  }
+
+  private UUID runningUpdate(String pulumiVersion) {
+    return insertUpdate(
+        ++updateVersion,
+        false,
+        StackUpdate.Kind.UPDATE,
+        StackUpdate.Status.IN_PROGRESS,
+        pulumiVersion);
+  }
+
+  // Ends an update at the journal position a restore reads, as the appender and lease do.
+  private void endUpdate(UUID updateId, long boundary) {
+    requiringNew()
+        .run(
+            () -> {
+              StackUpdate update = StackUpdate.findById(updateId);
+              update.status = StackUpdate.Status.SUCCEEDED;
+              update.endJournalSeq = boundary;
+              update.endedAt = Instant.now();
+              StackState.<StackState>find("stackId", stackId).firstResult().journalSeq = boundary;
             });
   }
 

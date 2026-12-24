@@ -3,6 +3,8 @@ package app.statedb.persistence.stack;
 import app.statedb.persistence.report.RunChanges;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +25,18 @@ public interface WorkspaceRules {
 
   /** The current state as the console downloads it; empty when there is none to export. */
   Optional<StateExport> export(UUID stackId);
+
+  /** A page of the stack's state versions, newest first. */
+  StateHistory stateHistory(UUID stackId, int page, int pageSize);
+
+  /** State version {@code version} as the console downloads it, secrets masked; empty if none. */
+  Optional<StateExport> export(UUID stackId, int version);
+
+  /** What restoring {@code version} would change, and why the restore would be refused. */
+  RestorePreview restorePreview(StackRef ref, int version);
+
+  /** Restores {@code version} as a new current version and returns it. */
+  int restore(StackRef ref, UUID userId, int version, String expectedState);
 
   /** The changes of a run that recorded no events, read from its state instead. */
   Optional<RunChanges> stateChanges(StackRef ref, StackUpdate update, int maxSecretScanDepth);
@@ -48,5 +62,27 @@ public interface WorkspaceRules {
   /** {@code exportable} is whether {@link #export(UUID)} has state to give. */
   record CurrentState(JsonNode resources, String toolVersion, boolean exportable) {}
 
-  record StateExport(int version, JsonNode deployment) {}
+  /** The downloadable state: Pulumi's export version, or a Terraform version and serial. */
+  record StateExport(int version, Long serial, JsonNode deployment) {}
+
+  /** One state version; {@code resourceCount} is null when unknown. */
+  record HistoryEntry(
+      int version,
+      Long serial,
+      Instant createdAt,
+      UUID updateId,
+      Integer resourceCount,
+      Integer restoredFrom,
+      boolean downloadable) {}
+
+  record StateHistory(List<HistoryEntry> versions, long total) {}
+
+  /** Resources restoring a version adds, removes and changes; {@code refusal} when refused. */
+  record RestorePreview(
+      int added,
+      int removed,
+      int changed,
+      String refusal,
+      int currentVersion,
+      String currentState) {}
 }
