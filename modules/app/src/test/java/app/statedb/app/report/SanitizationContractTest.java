@@ -3,6 +3,7 @@ package app.statedb.app.report;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -519,6 +520,70 @@ class SanitizationContractTest {
     @ValueSource(strings = {".leading", "a.", "a[", "a[\"unterminated", "a[nan]", "a[\"x\"", ""})
     void malformedPathsReturnNullRatherThanThrowing(String path) {
       assertNull(PropertyPath.parse(path));
+    }
+
+    @Test
+    void aPathIntoASecretWrappersFieldsNamesTheWrapper() throws Exception {
+      JsonNode root =
+          json(
+              """
+              {"config": {"4dabf18193072939515e22adb298388d": "1b47061264138c4ac30d75fd1eb44270",
+                          "value": "plain"},
+               "unknown": {"4dabf18193072939515e22adb298388d": "ffffffffffffffffffffffffffffffff",
+                           "items": ["plain"]},
+               "list": [{"4dabf18193072939515e22adb298388d": "1b47061264138c4ac30d75fd1eb44270",
+                         "value": "plain"}]}
+              """);
+      assertSame(root.get("config"), PropertyPath.parse("config.value").resolve(root));
+      assertSame(root.get("unknown"), PropertyPath.parse("unknown.items[0]").resolve(root));
+      assertSame(root.get("list").get(0), PropertyPath.parse("list[0].value").resolve(root));
+      assertSame(root.get("config"), PropertyPath.parse("config").resolve(root));
+    }
+
+    @Test
+    void aPathThatNamesNoFieldOfASecretWrapperIsAMiss() throws Exception {
+      JsonNode root =
+          json(
+              """
+              {"config": {"4dabf18193072939515e22adb298388d": "1b47061264138c4ac30d75fd1eb44270",
+                          "value": "plain"}}
+              """);
+      assertNull(PropertyPath.parse("config.token").resolve(root));
+      assertNull(PropertyPath.parse("config[0]").resolve(root));
+    }
+
+    @Test
+    void aWildcardNeverResolvesToASecretWrapperWithAFieldNamedStar() throws Exception {
+      JsonNode root =
+          json(
+              """
+              {"config": {"4dabf18193072939515e22adb298388d": "1b47061264138c4ac30d75fd1eb44270",
+                          "*": "plain"}}
+              """);
+      assertNull(PropertyPath.parse("config[*]").resolve(root));
+    }
+
+    @Test
+    void aPathStillWalksThroughANonSecretWrapper() throws Exception {
+      JsonNode root =
+          json(
+              """
+              {"asset": {"4dabf18193072939515e22adb298388d": "c44067f5952c0a294b673a41bacd8c17",
+                         "path": "a.txt"}}
+              """);
+      assertEquals("a.txt", PropertyPath.parse("asset.path").resolve(root).asText());
+    }
+
+    @Test
+    void aNonSecretWrapperHoldingASecretContainsOne() throws Exception {
+      JsonNode archive =
+          json(
+              """
+              {"4dabf18193072939515e22adb298388d": "0def7320c3a5731c473e5ecbe6d01bc7",
+               "assets": {"a": {"4dabf18193072939515e22adb298388d":
+                  "1b47061264138c4ac30d75fd1eb44270", "value": "plain"}}}
+              """);
+      assertTrue(SecretSentinel.containsSecret(archive, 32));
     }
 
     @Test

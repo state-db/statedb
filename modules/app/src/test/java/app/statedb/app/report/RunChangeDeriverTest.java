@@ -70,6 +70,60 @@ class RunChangeDeriverTest {
   }
 
   @Test
+  void aPathHiddenOnOneStepIsAbsentFromAnotherStepsDiff() throws Exception {
+    String urn = "urn:pulumi:dev::app::aws:rds/instance:Instance::db";
+    JsonNode create =
+        mapper.readTree(
+            """
+            {"op":"create-replacement","urn":"%s","type":"aws:rds/instance:Instance",
+             "old":{"inputs":{},"hideDiffs":["token"]},"new":{"inputs":{}}}
+            """
+                .formatted(urn));
+    JsonNode delete =
+        mapper.readTree(
+            """
+            {"op":"delete-replaced","urn":"%s","type":"aws:rds/instance:Instance",
+             "old":{"inputs":{"engine":1,"token":"t"}},
+             "detailedDiff":{"engine":{"diffKind":"update-replace","inputDiff":true},
+                             "token":{"diffKind":"update-replace","inputDiff":true}}}
+            """
+                .formatted(urn));
+
+    RunChanges.ResourceChange db =
+        deriver
+            .derive(
+                List.of(event(1, "resourcePre", create), event(2, "resourcePre", delete)),
+                32,
+                false)
+            .changed()
+            .getFirst();
+
+    assertEquals(
+        List.of("engine"), db.properties().stream().map(RunChanges.PropertyChange::path).toList());
+  }
+
+  @Test
+  void aHiddenPathCoversTheOtherSpellingsOfItsDescendants() throws Exception {
+    JsonNode metadata =
+        mapper.readTree(
+            """
+            {"op":"replace","urn":"urn:pulumi:dev::app::pkg:index:Thing::t","type":"pkg:index:Thing",
+             "old":{"inputs":{},"hideDiffs":["credentials.token","users[*].token"]},
+             "detailedDiff":{
+               "credentials[\\"token\\"]":{"diffKind":"update-replace","inputDiff":true},
+               "users[0].token":{"diffKind":"update-replace","inputDiff":true},
+               "users[0].name":{"diffKind":"update-replace","inputDiff":true}}}
+            """);
+
+    RunChanges.ResourceChange thing =
+        deriver.derive(List.of(event(1, "resourcePre", metadata)), 32, false).changed().getFirst();
+
+    assertEquals(
+        List.of("users[0].name"),
+        thing.properties().stream().map(RunChanges.PropertyChange::path).toList());
+  }
+
+  @Test
   void foldsReplacementSubstepsAndKeepsThePreEventDiff() throws Exception {
     String urn = "urn:pulumi:dev::app::pkg:index:Thing::main";
     JsonNode create =
@@ -245,5 +299,35 @@ class RunChangeDeriverTest {
         .filter(output -> key.equals(output.key()))
         .findFirst()
         .orElseThrow();
+  }
+
+  @Test
+  void aHiddenPathBelowASecretWrapperDoesNotUnwrapTheSecret() throws Exception {
+    String wrapper =
+        "{\""
+            + SecretSentinel.SIG_KEY
+            + "\":\""
+            + SecretSentinel.OUTPUT_VALUE
+            + "\",\"secret\":true,\"value\":\"do-not-render\"}";
+    JsonNode metadata =
+        mapper.readTree(
+            """
+            {
+              "op":"update",
+              "urn":"urn:pulumi:dev::app::pkg:index:Thing::main",
+              "type":"pkg:index:Thing",
+              "old":{"inputs":{"config":%s},"hideDiffs":["config.secret"]},
+              "new":{"inputs":{"config":%s}},
+              "detailedDiff":{"config":{"diffKind":"update","inputDiff":true}}
+            }
+            """
+                .formatted(wrapper, wrapper));
+
+    RunChanges changes = deriver.derive(List.of(event(1, "resourcePre", metadata)), 32, false);
+
+    RunChanges.PropertyChange property = changes.changed().getFirst().properties().getFirst();
+    assertTrue(property.secret());
+    assertEquals("[secret]", property.oldValue().asText());
+    assertEquals("[secret]", property.newValue().asText());
   }
 }

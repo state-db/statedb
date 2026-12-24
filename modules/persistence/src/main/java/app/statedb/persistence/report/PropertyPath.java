@@ -107,6 +107,11 @@ public final class PropertyPath {
    * Pulumi's {@code ["..."]} form, so a key cannot imitate the renderer's own annotations.
    */
   public String display() {
+    return format(segments);
+  }
+
+  /** Serializes keys (strings) and indexes (integers) the way {@link #display} does. */
+  public static String format(List<Object> segments) {
     StringBuilder out = new StringBuilder();
     for (Object segment : segments) {
       if (segment instanceof Integer index) {
@@ -125,18 +130,55 @@ public final class PropertyPath {
     return out.toString();
   }
 
+  /** Whether {@code other} is this path or beneath it; {@code [*]} on either side matches. */
+  public boolean covers(PropertyPath other) {
+    if (other.segments.size() < segments.size()) {
+      return false;
+    }
+    for (int i = 0; i < segments.size(); i++) {
+      Object mine = segments.get(i);
+      Object theirs = other.segments.get(i);
+      if (!"*".equals(mine) && !"*".equals(theirs) && !mine.equals(theirs)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The keys (strings) and indexes (integers) of this path, in order. */
+  public List<Object> segments() {
+    return List.copyOf(segments);
+  }
+
+  /** The segments of this path under {@code ancestor}, or null unless it lies strictly below. */
+  public List<Object> below(PropertyPath ancestor) {
+    if (segments.size() <= ancestor.segments.size() || !ancestor.covers(this)) {
+      return null;
+    }
+    return List.copyOf(segments.subList(ancestor.segments.size(), segments.size()));
+  }
+
   /**
    * The node this path names inside {@code root}, or null when any segment misses.
    *
    * <p>Mirrors {@code PropertyPath.Get}: a string segment indexes an object, an integer segment
    * indexes an array, and a mismatch between segment and container kind is a miss rather than a
    * coercion.
+   *
+   * <p>A path that steps into a secret wrapper's own fields before its last segment names the
+   * wrapper, never what it holds: the interior is the wrapper's encoding, not property structure.
    */
   public JsonNode resolve(JsonNode root) {
     JsonNode current = root;
     for (Object segment : segments) {
       if (current == null || current.isNull()) {
         return null;
+      }
+      if ("*".equals(segment)) {
+        return null;
+      }
+      if (segment instanceof String key && current.has(key) && SecretSentinel.isSecret(current)) {
+        return current;
       }
       if (segment instanceof Integer index) {
         if (!current.isArray() || index < 0 || index >= current.size()) {

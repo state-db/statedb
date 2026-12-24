@@ -108,12 +108,10 @@ public final class SecretSentinel {
    * itself.
    *
    * <p>Recursive because secrets nest: the recorded preview fixture carries them at {@code
-   * outputs.password} and at {@code outputs.__pulumi_raw_state_delta.obj.ps.keepers} alike. The
-   * walk normally stops descending at a signed wrapper — a wrapper's interior is its own encoding,
-   * not more property structure. Output values are the exception: Pulumi's own {@code
-   * PropertyValue.ContainsSecrets} considers both the output's {@code secret} flag and secrets
-   * nested inside its {@code value}, so a non-secret output wrapper must still have its element
-   * examined.
+   * outputs.password} and at {@code outputs.__pulumi_raw_state_delta.obj.ps.keepers} alike. A
+   * secret wrapper answers true without a look inside. A non-secret wrapper is walked like any
+   * object, as {@link #redact} walks it: Pulumi's own {@code PropertyValue.ContainsSecrets} also
+   * finds secrets nested inside an output value, and the flag must agree with what redaction masks.
    *
    * <p>{@code maxDepth} bounds a pathological or hostile nesting depth; exceeding it answers {@code
    * true}, because an unexamined subtree is an unknown one.
@@ -125,12 +123,8 @@ public final class SecretSentinel {
     if (maxDepth <= 0) {
       return true;
     }
-    String signature = signatureOf(node);
-    if (signature != null) {
-      if (isSecret(node)) {
-        return true;
-      }
-      return OUTPUT_VALUE.equals(signature) && containsSecret(node.get("value"), maxDepth - 1);
+    if (isSecret(node)) {
+      return true;
     }
     if (node.isObject() || node.isArray()) {
       for (JsonNode child : node) {
