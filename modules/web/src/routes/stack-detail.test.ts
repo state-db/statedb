@@ -108,14 +108,21 @@ describe("stack resource presentation", () => {
     expect(formatDuration("2026-07-18T10:00:00Z", null)).toBe("—");
   });
 
-  test("does not count a replacement again as an update", () => {
+  test("counts each replacement once", () => {
+    // Pulumi's summary counts only logical steps, so a replacement is `replace` alone.
+    expect(calculateChangeSummary({ replace: 2, same: 3 })).toEqual({
+      added: 0,
+      changed: 0,
+      replaced: 2,
+      deleted: 0,
+    });
+    // Reported as its substeps, or as all of them, a replacement still counts once.
     expect(
-      calculateChangeSummary({
-        "create-replacement": 1,
-        replace: 1,
-        "delete-replaced": 1,
-      }),
-    ).toEqual({ added: 1, changed: 0, deleted: 1 });
+      calculateChangeSummary({ "create-replacement": 1, replace: 1, "delete-replaced": 1 }),
+    ).toEqual({ added: 0, changed: 0, replaced: 1, deleted: 0 });
+    expect(
+      calculateChangeSummary({ create: 1, "create-replacement": 2, "delete-replaced": 2, delete: 1 }),
+    ).toEqual({ added: 1, changed: 0, replaced: 2, deleted: 1 });
   });
 
   test("sorts resources by type before name", () => {

@@ -1,4 +1,5 @@
 import type { ProjectDirectoryEntry, Workspace } from "@/lib/api";
+import { changeTotals } from "@/lib/change-counts";
 
 export type DirectoryStatusFilter = "all" | "running" | "failed";
 
@@ -222,6 +223,7 @@ function sum<T>(items: T[], selector: (item: T) => number): number {
 export interface ChangeCounts {
   creates: number;
   updates: number;
+  replaces: number;
   deletes: number;
 }
 
@@ -232,15 +234,14 @@ export function extractChangeCounts(
   if (!changes) {
     return null;
   }
-  const creates = (changes.create ?? 0) + (changes["create-replacement"] ?? 0);
-  // Matches stack-detail.tsx: a replacement already counts in create-replacement and
-  // delete-replaced, so the replace marker is not double-counted as an in-place update.
-  const updates = changes.update ?? 0;
-  const deletes = (changes.delete ?? 0) + (changes["delete-replaced"] ?? 0);
-  if (creates === 0 && updates === 0 && deletes === 0) {
-    return null;
-  }
-  return { creates, updates, deletes };
+  const totals = changeTotals(changes);
+  const counts = {
+    creates: totals.create,
+    updates: totals.update,
+    replaces: totals.replace,
+    deletes: totals.delete,
+  };
+  return Object.values(counts).every((count) => count === 0) ? null : counts;
 }
 
 export const AUTO_COLLAPSE_PROJECT_THRESHOLD = 12;

@@ -16,6 +16,7 @@ import type {
   UpdateHistoryPage,
   UpdateHistoryRow,
 } from "@/lib/api";
+import { changeTotals } from "@/lib/change-counts";
 import {
   jsonDiffLines as computeJsonDiffLines,
   type DiffOptions,
@@ -207,7 +208,7 @@ export function formatSeconds(seconds: number): string {
 }
 
 export function changeSummary(run: RunDetail): RunSummaryCounts {
-  const counts = conceptualSummaryCounts(run.summary?.resourceChanges ?? {});
+  const counts = changeTotals(run.summary?.resourceChanges ?? {});
   return {
     created: counts.create,
     updated: counts.update,
@@ -357,7 +358,7 @@ export function formatEventLine(
   if (event.kind === "prelude") return { marker: "›", text: "Preparing update" };
   if (event.kind === "summary") {
     const changes = isRecord(body.resourceChanges) ? body.resourceChanges : {};
-    const counts = conceptualSummaryCounts(changes);
+    const counts = changeTotals(changes);
     const pieces = Object.entries(counts)
       .filter(([, count]) => count > 0)
       .map(([op, count]) => `${count} ${summaryLabel(op, count, preview)}`);
@@ -682,21 +683,6 @@ function summaryLabel(op: string, count: number, preview: boolean): string {
   if (preview && op !== "same") return `to ${previewOperation(op)}`;
   const label = labels[op] ?? op.split("-").join(" ");
   return count === 1 && label.endsWith("s") ? label.slice(0, -1) : label;
-}
-
-function conceptualSummaryCounts(changes: Record<string, unknown>) {
-  const replacementSubsteps = Math.max(
-    Number(changes["create-replacement"] ?? 0),
-    Number(changes["delete-replaced"] ?? 0),
-    Number(changes["discard-replaced"] ?? 0),
-  );
-  return {
-    create: Number(changes.create ?? 0),
-    update: Number(changes.update ?? 0),
-    delete: Number(changes.delete ?? 0),
-    replace: Number(changes.replace ?? replacementSubsteps),
-    same: Number(changes.same ?? 0),
-  };
 }
 
 function isReadOperation(op: string): boolean {

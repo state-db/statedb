@@ -5,6 +5,7 @@
 import type { ResourceDisplayRow } from "@/components/run/run-model";
 import { isSecretConfig } from "@/components/run/run-values";
 import type { RunPropertyChange } from "@/lib/api";
+import { changeTotals } from "@/lib/change-counts";
 
 export type OpTone = "create" | "update" | "delete" | "replace" | "read" | "same";
 
@@ -220,9 +221,7 @@ export function summaryBlock(
   { preview, durationSeconds, errored }: { preview: boolean; durationSeconds?: number; errored: number },
 ): { lines: SummaryLine[]; duration: string | null } {
   const count = (op: string) => Number(resourceChanges[op] ?? 0) || 0;
-  const replaceCount =
-    count("replace") ||
-    Math.max(count("create-replacement"), count("delete-replaced"), count("discard-replaced"));
+  const replaceCount = changeTotals(resourceChanges).replace;
 
   const lines: SummaryLine[] = [];
   let changeCount = 0;

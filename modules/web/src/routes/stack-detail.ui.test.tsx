@@ -131,8 +131,19 @@ function makeStackDetail(overrides: Partial<StackDetail> = {}): StackDetail {
 const SAMPLE_ACTIVITY: UpdateHistoryPage = {
   page: 1,
   pageSize: 20,
-  total: 3,
+  total: 4,
   updates: [
+    {
+      id: "00000000-0000-0000-0000-0000000upd15",
+      version: 15,
+      kind: "update",
+      status: "succeeded",
+      message: "Rotate bucket suffix",
+      summary: { resourceChanges: { replace: 2, same: 3 } },
+      actor: null,
+      startedAt: "2026-12-01T09:00:00Z",
+      endedAt: "2026-12-01T09:00:05Z",
+    },
     {
       id: "00000000-0000-0000-0000-0000000upd14",
       version: 14,
@@ -457,6 +468,10 @@ describe("Stack detail workspace", () => {
     expect(labels).toContain("Open run Preview (#000prev2)");
     expect(labels).toContain("Actor details for Ada Lovelace on Update v14 (#000upd14)");
     expect(labels).toContain("Actor details for Ada Lovelace on Preview (#000prev1)");
+
+    // A run that only replaced resources shows the replacements, not "No changes".
+    expect(screen.getByText("±2")).toBeTruthy();
+    expect(screen.queryByText("No changes")).toBeNull();
 
     const updateLink = screen.getByRole("link", { name: "Open run Update v14 (#000upd14)" });
     expect(updateLink.getAttribute("href")).toBe("/console/acme/platform/prod/updates/14");

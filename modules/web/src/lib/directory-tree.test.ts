@@ -61,6 +61,7 @@ describe("directory-tree", () => {
     expect(extractChangeCounts({ resourceChanges: { create: 2, update: 1, same: 10 } })).toEqual({
       creates: 2,
       updates: 1,
+      replaces: 0,
       deletes: 0,
     });
     expect(
@@ -68,9 +69,16 @@ describe("directory-tree", () => {
         resourceChanges: { "create-replacement": 1, replace: 1, "delete-replaced": 1 },
       }),
     ).toEqual({
-      creates: 1,
+      creates: 0,
       updates: 0,
-      deletes: 1,
+      replaces: 1,
+      deletes: 0,
+    });
+    expect(extractChangeCounts({ resourceChanges: { replace: 2, same: 3 } })).toEqual({
+      creates: 0,
+      updates: 0,
+      replaces: 2,
+      deletes: 0,
     });
     expect(extractChangeCounts({ resourceChanges: { same: 5 } })).toBeNull();
     expect(extractChangeCounts(null)).toBeNull();

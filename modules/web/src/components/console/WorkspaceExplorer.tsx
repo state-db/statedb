@@ -1352,6 +1352,12 @@ function RecentUpdateItemRow({
           <span className="inline-flex items-center gap-1 font-mono">
             {counts.creates > 0 && <span className="text-success">+{counts.creates}</span>}
             {counts.updates > 0 && <span className="text-warning">~{counts.updates}</span>}
+            {counts.replaces > 0 && (
+              <span className="text-replace">
+                ±{counts.replaces}
+                <span className="sr-only"> replaced</span>
+              </span>
+            )}
             {counts.deletes > 0 && <span className="text-destructive">-{counts.deletes}</span>}
           </span>
         )}

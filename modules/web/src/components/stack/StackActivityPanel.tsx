@@ -318,14 +318,20 @@ function ActivityActorCell({ actor, runIdentity }: { actor: ActivityActor | null
 function ChangeSummary({ summary }: { summary: UpdateHistoryRow["summary"] }) {
   const changes = summary?.resourceChanges;
   if (!changes) return null;
-  const { added, changed, deleted } = calculateChangeSummary(changes);
-  if (added + changed + deleted === 0) {
+  const { added, changed, replaced, deleted } = calculateChangeSummary(changes);
+  if (added + changed + replaced + deleted === 0) {
     return <span className="text-xs text-muted-foreground">No changes</span>;
   }
   return (
     <span className="flex items-center gap-1 font-mono">
       {added > 0 && <SdkToneBadge tone="success">+{added}</SdkToneBadge>}
       {changed > 0 && <SdkToneBadge tone="warning">~{changed}</SdkToneBadge>}
+      {replaced > 0 && (
+        <SdkToneBadge tone="replace">
+          ±{replaced}
+          <span className="sr-only"> replaced</span>
+        </SdkToneBadge>
+      )}
       {deleted > 0 && <SdkToneBadge tone="destructive">-{deleted}</SdkToneBadge>}
     </span>
   );
