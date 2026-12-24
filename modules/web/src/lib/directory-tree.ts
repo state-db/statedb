@@ -1,5 +1,4 @@
 import type { ProjectDirectoryEntry, Workspace } from "@/lib/api";
-import { changeTotals } from "@/lib/change-counts";
 
 export type DirectoryStatusFilter = "all" | "running" | "failed";
 
@@ -218,30 +217,6 @@ function compareProjects(a: ProjectDirectoryEntry, b: ProjectDirectoryEntry): nu
 
 function sum<T>(items: T[], selector: (item: T) => number): number {
   return items.reduce((total, item) => total + selector(item), 0);
-}
-
-export interface ChangeCounts {
-  creates: number;
-  updates: number;
-  replaces: number;
-  deletes: number;
-}
-
-export function extractChangeCounts(
-  summary: { resourceChanges?: Record<string, number> } | null,
-): ChangeCounts | null {
-  const changes = summary?.resourceChanges;
-  if (!changes) {
-    return null;
-  }
-  const totals = changeTotals(changes);
-  const counts = {
-    creates: totals.create,
-    updates: totals.update,
-    replaces: totals.replace,
-    deletes: totals.delete,
-  };
-  return Object.values(counts).every((count) => count === 0) ? null : counts;
 }
 
 export const AUTO_COLLAPSE_PROJECT_THRESHOLD = 12;

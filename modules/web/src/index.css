@@ -267,11 +267,12 @@ html, body, #root {
 
 [data-slot="tabs-indicator"] {
   position: absolute;
-  bottom: -1px;
+  /* Anchored to the selected tab so a wrapped tab list keeps the line under it. */
+  top: calc(var(--active-tab-top) + var(--active-tab-height) - 1px);
   left: var(--active-tab-left);
   width: var(--active-tab-width);
   height: 2px;
-  transition: left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+  transition: top 180ms cubic-bezier(0.2, 0.8, 0.2, 1), left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
     width 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 

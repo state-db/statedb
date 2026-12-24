@@ -24,8 +24,10 @@ export interface RunFailureSummary {
   op: string;
 }
 
+/** A step is in flight only while its run is: a finished plan emits starts and no completions. */
 export function extractResourceEventStatuses(
   events: RunEvent[],
+  live = true,
 ): Map<string, ResourceEventStatus> {
   const map = new Map<string, ResourceEventStatus>();
   const ensure = (urn: string): ResourceEventStatus => {
@@ -49,7 +51,7 @@ export function extractResourceEventStatuses(
       if (!urn) continue;
       const entry = ensure(urn);
       if (event.kind === "resourcePre") {
-        entry.inFlight = true;
+        entry.inFlight = live;
       } else if (event.kind === "resOpFailed") {
         entry.inFlight = false;
         entry.failed = true;

@@ -1,3 +1,5 @@
+import type { RunChangeSummary } from "@/lib/api";
+
 // A type alias, not an interface, so Object.entries over it yields numbers.
 export type ChangeTotals = {
   create: number;
@@ -23,4 +25,37 @@ export function changeTotals(changes: Record<string, unknown>): ChangeTotals {
     replace: count("replace") || Math.max(0, ...REPLACEMENT_SUBSTEPS.map(count)),
     same: count("same"),
   };
+}
+
+export interface ChangeSummary {
+  created: number;
+  updated: number;
+  deleted: number;
+  replaced: number;
+  unchanged: number;
+  imported: number;
+  /** Resources dropped from state without being deleted. */
+  forgotten: number;
+}
+
+export function summarizeChanges(summary: RunChangeSummary | null | undefined): ChangeSummary | null {
+  const changes = summary?.resourceChanges;
+  if (!changes) return null;
+  const count = (op: string) => Number(changes?.[op] ?? 0) || 0;
+  const totals = changeTotals(changes);
+  return {
+    created: totals.create,
+    updated: totals.update,
+    deleted: totals.delete,
+    replaced: totals.replace,
+    unchanged: totals.same,
+    // Only the plain steps: a replacement's import-replacement and discard-replaced are its own.
+    imported: count("import"),
+    forgotten: count("discard"),
+  };
+}
+
+/** What a run changes: everything but the resources it leaves alone. */
+export function changeTotal(counts: ChangeSummary): number {
+  return counts.created + counts.updated + counts.deleted + counts.replaced + counts.imported + counts.forgotten;
 }

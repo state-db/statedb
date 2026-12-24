@@ -9,7 +9,7 @@ import {
   type PropertyTableItem,
 } from "@/components/run/PropertyDiffTable";
 import type { ResourceEventStatus } from "@/components/run/run-events";
-import { OP_TONE_CLASS, opPrefix, opTone, shortDiff } from "@/components/run/run-log-format";
+import { OP_TONE_CLASS, opName, opPrefix, opTone, shortDiff } from "@/components/run/run-log-format";
 import { canonicalOperationCategory } from "@/components/run/run-model";
 import { focusRing } from "@/components/sdk/styles";
 import type { RunResourceChange } from "@/lib/api";
@@ -189,7 +189,7 @@ function statusText({
           ? "delete"
           : category === "update" || category === "refresh"
             ? "update"
-            : op;
+            : opName(op);
 
   if (failed) return `${shortOp} failed`;
   if (inFlight) {
@@ -200,7 +200,9 @@ function statusText({
         ? "deleting"
         : shortOp === "replace"
           ? "replacing"
-          : "updating";
+          : shortOp === "forget"
+            ? "forgetting"
+            : "updating";
   }
   return shortOp;
 }

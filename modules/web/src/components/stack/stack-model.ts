@@ -1,6 +1,5 @@
 import type { TreeItemData } from "@ui-sdk/react/tree";
 
-import { changeTotals } from "@/lib/change-counts";
 import { isPulumiSecret } from "@/lib/pulumi-secrets";
 import type { PulumiResource, PulumiValue, WorkspaceLastUpdate } from "@/lib/api";
 
@@ -455,16 +454,6 @@ export function buildPropertyRows(
     const rankDiff = propertyPriorityRank(a.key) - propertyPriorityRank(b.key);
     return rankDiff !== 0 ? rankDiff : RESOURCE_COLLATOR.compare(a.key, b.key);
   });
-}
-
-export function calculateChangeSummary(changes: Record<string, number>) {
-  const totals = changeTotals(changes);
-  return {
-    added: totals.create,
-    changed: totals.update,
-    replaced: totals.replace,
-    deleted: totals.delete,
-  };
 }
 
 export function formatDuration(startedAt: string, endedAt: string | null): string {

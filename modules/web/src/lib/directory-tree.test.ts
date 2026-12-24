@@ -4,7 +4,6 @@ import {
   buildRepositoryTree,
   collectCollapsibleKeys,
   computeDefaultCollapsedFolders,
-  extractChangeCounts,
   filterDirectoryProjects,
   prioritizeInlineStacks,
   singleLeafProject,
@@ -55,33 +54,6 @@ describe("directory-tree", () => {
     expect(filterDirectoryProjects(projects, "network", "all").map((p) => p.project)).toEqual(["vpc-core"]);
     expect(filterDirectoryProjects(projects, "platform-infra", "failed").map((p) => p.project)).toEqual(["eks-clusters"]);
     expect(filterDirectoryProjects(projects, "", "running").map((p) => p.project)).toEqual(["vpc-core"]);
-  });
-
-  test("extracts compact change counts from summaryEvent without double-counting replacements", () => {
-    expect(extractChangeCounts({ resourceChanges: { create: 2, update: 1, same: 10 } })).toEqual({
-      creates: 2,
-      updates: 1,
-      replaces: 0,
-      deletes: 0,
-    });
-    expect(
-      extractChangeCounts({
-        resourceChanges: { "create-replacement": 1, replace: 1, "delete-replaced": 1 },
-      }),
-    ).toEqual({
-      creates: 0,
-      updates: 0,
-      replaces: 1,
-      deletes: 0,
-    });
-    expect(extractChangeCounts({ resourceChanges: { replace: 2, same: 3 } })).toEqual({
-      creates: 0,
-      updates: 0,
-      replaces: 2,
-      deletes: 0,
-    });
-    expect(extractChangeCounts({ resourceChanges: { same: 5 } })).toBeNull();
-    expect(extractChangeCounts(null)).toBeNull();
   });
 
   test("collapses single-project leaf folders and omits redundant matching path prefix", () => {

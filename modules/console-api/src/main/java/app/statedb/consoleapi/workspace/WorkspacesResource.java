@@ -1,7 +1,10 @@
 package app.statedb.consoleapi.workspace;
 
 import app.statedb.consoleapi.auth.SessionPrincipal;
+import app.statedb.persistence.auth.AuthenticatedPrincipal;
 import app.statedb.persistence.authz.CurrentPrincipal;
+import app.statedb.persistence.identity.AdminAllowList;
+import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.stack.AssembledDeployment;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackAssembler;
@@ -42,6 +45,8 @@ public class WorkspacesResource {
   @Inject WorkspaceListFinder workspaceListFinder;
 
   @Inject WorkspaceDirectoryFinder workspaceDirectoryFinder;
+
+  @Inject AdminAllowList adminAllowList;
 
   @Inject StackListFinder stackListFinder;
 
@@ -98,12 +103,19 @@ public class WorkspacesResource {
   @Path("/directory")
   @Produces(MediaType.APPLICATION_JSON)
   public WorkspaceDirectoryResponse directory(@QueryParam("org") String org) {
-    UUID userId = currentPrincipal.get().userId();
+    AuthenticatedPrincipal caller = currentPrincipal.get();
+    UUID userId = caller.userId();
     WorkspaceDirectoryFinder.DirectoryResult result = workspaceDirectoryFinder.find(userId, org);
+    boolean membershipRequired = false;
     if (org != null
         && result.projects().isEmpty()
         && !workspaceDirectoryFinder.isOrganizationVisible(userId, org)) {
-      throw new NotFoundException();
+      // Only a site admin learns that an organization exists without being a member.
+      if (!adminAllowList.isAdmin(caller.iss(), caller.sub())
+          || Organization.count("name", org) == 0) {
+        throw new NotFoundException();
+      }
+      membershipRequired = true;
     }
     List<ProjectDirectoryResponse> projects =
         result.projects().stream()
@@ -123,7 +135,8 @@ public class WorkspacesResource {
                         p.failedCount(),
                         p.lastActivityAt()))
             .toList();
-    return new WorkspaceDirectoryResponse(toSummaryResponse(result.overview()), projects);
+    return new WorkspaceDirectoryResponse(
+        toSummaryResponse(result.overview()), projects, membershipRequired);
   }
 
   @GET
@@ -405,7 +418,9 @@ public class WorkspacesResource {
       Instant lastActivityAt) {}
 
   public record WorkspaceDirectoryResponse(
-      WorkspaceSummaryResponse overview, List<ProjectDirectoryResponse> projects) {}
+      WorkspaceSummaryResponse overview,
+      List<ProjectDirectoryResponse> projects,
+      boolean membershipRequired) {}
 
   public record RecentUpdateRow(
       UUID id,

@@ -112,6 +112,36 @@ describe("AppShell", () => {
     expect(labels).toContain("Account: admin@example.com");
   });
 
+  test("keeps a deep breadcrumb on one line and shows only the last two crumbs on a phone", async () => {
+    renderShell({ user: ADMIN, desktop: false, path: "/console/acme/platform/prod/updates/12" });
+
+    const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    const list = within(crumbs).getByRole("list");
+    expect(list.className).not.toContain("flex-wrap");
+    const hiddenOnPhone = (text: string) =>
+      within(crumbs).getByText(text).closest("li")?.className.includes("max-sm:hidden");
+    for (const name of ["console", "acme", "platform", "prod"]) {
+      expect(hiddenOnPhone(name), name).toBe(true);
+    }
+    expect(hiddenOnPhone("updates")).toBe(false);
+    expect(hiddenOnPhone("12")).toBe(false);
+  });
+
+  test("shrinks the long names in a breadcrumb before the fixed words", async () => {
+    renderShell({ user: ADMIN, desktop: true, path: "/console/acme/platform/prod/updates/12" });
+
+    const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    const item = (text: string) => within(crumbs).getByText(text).closest("li");
+    for (const word of ["console", "updates"]) {
+      expect(item(word)?.className, word).toContain("shrink-0");
+      expect(item(word)?.className, word).not.toContain("min-w-0");
+    }
+    for (const name of ["acme", "platform", "prod", "12"]) {
+      expect(item(name)?.className, name).toContain("min-w-0");
+      expect(item(name)?.className, name).not.toContain("shrink-0");
+    }
+  });
+
   test("moves the navigation into a drawer on phones and closes it after navigating", async () => {
     const router = renderShell({ user: DEVELOPER, desktop: false });
 

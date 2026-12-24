@@ -5,9 +5,12 @@ import static app.statedb.app.console.LocalGlassTestSupport.PASSWORD;
 import static app.statedb.app.console.LocalGlassTestSupport.login;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import app.statedb.app.DatabaseTest;
 import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.http.Cookie;
+import io.restassured.response.Response;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -36,6 +39,43 @@ class AdminOrganizationsResourceTest extends DatabaseTest {
         .delete("/api/admin/orgs/" + emptyId)
         .then()
         .statusCode(200);
+  }
+
+  @Test
+  void aSiteAdminWhoIsNotAMemberSeesAnEmptyDirectoryThatSaysMembershipIsNeeded() {
+    String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
+    createOrg(cookie, "no-member-admin-org");
+
+    given()
+        .cookie(COOKIE, cookie)
+        .when()
+        .get("/api/workspaces/directory?org=no-member-admin-org")
+        .then()
+        .statusCode(200)
+        .body("membershipRequired", is(true))
+        .body("projects.size()", is(0));
+    given()
+        .cookie(COOKIE, cookie)
+        .when()
+        .get("/api/workspaces/directory?org=no-such-admin-org")
+        .then()
+        .statusCode(404);
+  }
+
+  @Test
+  void aNonAdminNonMemberGetsTheSame404ForAnExistingAndAMissingOrganization() {
+    String admin = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
+    createOrg(admin, "no-member-user-org");
+    OidcConsoleSessionFixture.seedProvider();
+    Cookie session = OidcConsoleSessionFixture.login();
+
+    Response existing =
+        given().cookie(session).when().get("/api/workspaces/directory?org=no-member-user-org");
+    Response missing =
+        given().cookie(session).when().get("/api/workspaces/directory?org=no-such-user-org");
+    existing.then().statusCode(404);
+    assertEquals(existing.statusCode(), missing.statusCode());
+    assertEquals(existing.asString(), missing.asString());
   }
 
   @Test

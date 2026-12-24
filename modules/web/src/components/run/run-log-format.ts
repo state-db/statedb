@@ -196,6 +196,7 @@ const SUMMARY_OPS = [
   "refresh",
   "import",
   "import-replacement",
+  "discard",
 ];
 
 const PAST_TENSE: Record<string, string> = {
@@ -206,7 +207,13 @@ const PAST_TENSE: Record<string, string> = {
   refresh: "refreshed",
   import: "imported",
   "import-replacement": "imported",
+  discard: "forgotten",
 };
+
+/** The console's word for an operation: a resource dropped from state is forgotten. */
+export function opName(op: string): string {
+  return op === "discard" ? "forget" : op;
+}
 
 export interface SummaryLine {
   prefix: string;
@@ -231,7 +238,7 @@ export function summaryBlock(
     if (c <= 0) continue;
     changeCount += c;
     kinds += 1;
-    const description = preview ? `to ${op}` : PAST_TENSE[op];
+    const description = preview ? `to ${opName(op)}` : PAST_TENSE[op];
     lines.push({ prefix: opPrefix(op), text: `${c} ${description}`, op });
   }
 

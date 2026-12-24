@@ -17,10 +17,10 @@ import {
 } from "@/components/sdk/controls";
 import { focusRing, sdkButtonClass } from "@/components/sdk/styles";
 import {
-  calculateChangeSummary,
   formatDuration,
   lastUpdateActorLabel,
 } from "@/components/stack/stack-model";
+import { changeTotal, summarizeChanges } from "@/lib/change-counts";
 import {
   api,
   type ActivityActor,
@@ -316,23 +316,32 @@ function ActivityActorCell({ actor, runIdentity }: { actor: ActivityActor | null
 }
 
 function ChangeSummary({ summary }: { summary: UpdateHistoryRow["summary"] }) {
-  const changes = summary?.resourceChanges;
-  if (!changes) return null;
-  const { added, changed, replaced, deleted } = calculateChangeSummary(changes);
-  if (added + changed + replaced + deleted === 0) {
+  const counts = summarizeChanges(summary);
+  if (!counts) return null;
+  if (changeTotal(counts) === 0) {
     return <span className="text-xs text-muted-foreground">No changes</span>;
   }
   return (
     <span className="flex items-center gap-1 font-mono">
-      {added > 0 && <SdkToneBadge tone="success">+{added}</SdkToneBadge>}
-      {changed > 0 && <SdkToneBadge tone="warning">~{changed}</SdkToneBadge>}
-      {replaced > 0 && (
+      {counts.created > 0 && <SdkToneBadge tone="success">+{counts.created}</SdkToneBadge>}
+      {counts.updated > 0 && <SdkToneBadge tone="warning">~{counts.updated}</SdkToneBadge>}
+      {counts.replaced > 0 && (
         <SdkToneBadge tone="replace">
-          ±{replaced}
+          ±{counts.replaced}
           <span className="sr-only"> replaced</span>
         </SdkToneBadge>
       )}
-      {deleted > 0 && <SdkToneBadge tone="destructive">-{deleted}</SdkToneBadge>}
+      {counts.deleted > 0 && <SdkToneBadge tone="destructive">-{counts.deleted}</SdkToneBadge>}
+      {counts.imported > 0 && (
+        <SdkToneBadge tone="muted" className="font-sans">
+          {counts.imported} imported
+        </SdkToneBadge>
+      )}
+      {counts.forgotten > 0 && (
+        <SdkToneBadge tone="muted" className="font-sans">
+          {counts.forgotten} forgotten
+        </SdkToneBadge>
+      )}
     </span>
   );
 }

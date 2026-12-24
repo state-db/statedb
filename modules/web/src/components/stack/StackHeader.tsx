@@ -1,9 +1,9 @@
-import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { TabsIndicator, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { ArrowUpRight, ChevronDown, Download, Layers, Lock, RefreshCw } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
 
@@ -72,41 +72,43 @@ export function StackHeader({
     <header aria-labelledby={titleId} className="overflow-clip rounded-t-xl border border-b-0 bg-card">
       <div className="bg-linear-to-br from-primary/9 via-transparent to-transparent px-4 pt-3.5 sm:px-6 sm:pt-4">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/12 text-primary">
               <Layers size={18} aria-hidden="true" />
             </span>
-            <h1 id={titleId} className="min-w-0 wrap-anywhere text-2xl leading-tight font-semibold tracking-tight">
-              {name}
-            </h1>
-            {onSelectStack && (
-              <Menu>
-                <MenuTrigger aria-label="Switch stack" className={sdkButtonClass("ghost", "icon")}>
-                  <ChevronDown size={16} aria-hidden="true" />
-                </MenuTrigger>
-                <MenuContent align="start" sideOffset={6} className={sdkMenuContentClass}>
-                  {siblings.map((sibling) => (
+            <div className="flex min-w-0 items-center gap-x-1.5">
+              <h1 id={titleId} className="min-w-0 wrap-anywhere text-2xl leading-tight font-semibold tracking-tight">
+                {name}
+              </h1>
+              {onSelectStack && (
+                <Menu>
+                  <MenuTrigger aria-label="Switch stack" className={sdkButtonClass("ghost", "icon")}>
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </MenuTrigger>
+                  <MenuContent align="start" sideOffset={6} className={sdkMenuContentClass}>
+                    {siblings.map((sibling) => (
+                      <MenuItem
+                        key={sibling.id}
+                        value={sibling.stack}
+                        onSelect={() => onSelectStack(sibling.stack)}
+                        className={sdkMenuItemClass}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{sibling.stack}</span>
+                        <span aria-hidden="true" className="font-mono text-muted-foreground">v{sibling.version}</span>
+                      </MenuItem>
+                    ))}
+                    {siblings.length > 0 && <MenuSeparator className={sdkMenuSeparatorClass} />}
                     <MenuItem
-                      key={sibling.id}
-                      value={sibling.stack}
-                      onSelect={() => onSelectStack(sibling.stack)}
+                      value="project"
+                      render={<Link to="/console/$org/$project" params={{ org, project }} />}
                       className={sdkMenuItemClass}
                     >
-                      <span className="min-w-0 flex-1 truncate">{sibling.stack}</span>
-                      <span aria-hidden="true" className="font-mono text-muted-foreground">v{sibling.version}</span>
+                      Browse project stacks <ArrowUpRight size={13} aria-hidden="true" />
                     </MenuItem>
-                  ))}
-                  {siblings.length > 0 && <MenuSeparator className={sdkMenuSeparatorClass} />}
-                  <MenuItem
-                    value="project"
-                    render={<Link to="/console/$org/$project" params={{ org, project }} />}
-                    className={sdkMenuItemClass}
-                  >
-                    Browse project stacks <ArrowUpRight size={13} aria-hidden="true" />
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
-            )}
+                  </MenuContent>
+                </Menu>
+              )}
+            </div>
           </div>
 
           <Toolbar aria-label="Stack actions" className="flex items-center gap-1.5">

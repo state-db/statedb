@@ -23,7 +23,6 @@ export {
   buildPropertyRows,
   buildResourceRows,
   buildResourceTree,
-  calculateChangeSummary,
   containsSecret,
   defaultTreeBranchOpen,
   filterAndSortResources,

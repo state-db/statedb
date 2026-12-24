@@ -942,7 +942,8 @@ export function SdkFormDialog({
         )}
         <form noValidate className="mt-4 flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
           {children}
-          <div className="mt-1 flex flex-wrap justify-end gap-2">
+          {/* Sticky so the actions stay reachable when a long form scrolls inside the dialog. */}
+          <div className="sticky -bottom-5 -mx-5 -mb-5 flex flex-wrap justify-end gap-2 bg-card px-5 pt-1 pb-5">
             <DialogClose className={sdkButtonClass("outline", "md")}>Cancel</DialogClose>
             <Button type="submit" disabled={pending} className={sdkButtonClass("primary", "md")}>
               {submitLabel}

@@ -5,6 +5,7 @@ import {
   SECRET,
 } from "@/components/run/run-values";
 import { lastUpdateActorLabel } from "@/components/stack/stack-model";
+import { type ChangeSummary, summarizeChanges } from "@/lib/change-counts";
 import type {
   ActivityActor,
   RunChanges,
@@ -16,7 +17,6 @@ import type {
   UpdateHistoryPage,
   UpdateHistoryRow,
 } from "@/lib/api";
-import { changeTotals } from "@/lib/change-counts";
 import {
   jsonDiffLines as computeJsonDiffLines,
   type DiffOptions,
@@ -70,13 +70,7 @@ export interface RunAttribution {
   actor: ActivityActor | null;
 }
 
-export interface RunSummaryCounts {
-  created: number;
-  updated: number;
-  deleted: number;
-  replaced: number;
-  unchanged: number;
-}
+export type RunSummaryCounts = ChangeSummary;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -208,14 +202,17 @@ export function formatSeconds(seconds: number): string {
 }
 
 export function changeSummary(run: RunDetail): RunSummaryCounts {
-  const counts = changeTotals(run.summary?.resourceChanges ?? {});
-  return {
-    created: counts.create,
-    updated: counts.update,
-    deleted: counts.delete,
-    replaced: counts.replace,
-    unchanged: counts.same,
-  };
+  return (
+    summarizeChanges(run.summary) ?? {
+      created: 0,
+      updated: 0,
+      deleted: 0,
+      replaced: 0,
+      unchanged: 0,
+      imported: 0,
+      forgotten: 0,
+    }
+  );
 }
 
 export function resolveRunSummary(run: RunDetail): {
@@ -234,6 +231,8 @@ export function resolveRunSummary(run: RunDetail): {
     deleted: 0,
     replaced: 0,
     unchanged: run.changes.unchanged.length,
+    imported: 0,
+    forgotten: 0,
   };
   for (const item of run.changes.changed) {
     const category = canonicalOperationCategory(item.op);
@@ -241,6 +240,8 @@ export function resolveRunSummary(run: RunDetail): {
     else if (category === "update" || category === "refresh") counts.updated += 1;
     else if (category === "delete") counts.deleted += 1;
     else if (category === "replace") counts.replaced += 1;
+    else if (item.op === "import") counts.imported += 1;
+    else if (item.op === "discard") counts.forgotten += 1;
   }
   const baseLabel = run.status === "in-progress" ? "Recorded so far" : "Recorded totals";
   return {
@@ -358,7 +359,7 @@ export function formatEventLine(
   if (event.kind === "prelude") return { marker: "›", text: "Preparing update" };
   if (event.kind === "summary") {
     const changes = isRecord(body.resourceChanges) ? body.resourceChanges : {};
-    const counts = changeTotals(changes);
+    const counts = conceptualSummaryCounts(changes);
     const pieces = Object.entries(counts)
       .filter(([, count]) => count > 0)
       .map(([op, count]) => `${count} ${summaryLabel(op, count, preview)}`);
@@ -652,6 +653,7 @@ function operationVerb(op: string, complete: boolean): string {
     read: ["reading", "read"],
     refresh: ["refreshing", "refreshed"],
     import: ["importing", "imported"],
+    discard: ["forgetting", "forgotten"],
     same: ["unchanged", "unchanged"],
   };
   return (verbs[op] ?? [op, op])[complete ? 1 : 0];
@@ -668,6 +670,7 @@ function previewOperation(op: string): string {
     read: "read",
     refresh: "refresh",
     import: "import",
+    discard: "forget",
   };
   return operations[op] ?? op.split("-").join(" ");
 }
@@ -679,10 +682,25 @@ function summaryLabel(op: string, count: number, preview: boolean): string {
     delete: "deleted",
     same: "unchanged",
     replace: "replaced",
+    import: "imported",
+    discard: "forgotten",
   };
   if (preview && op !== "same") return `to ${previewOperation(op)}`;
   const label = labels[op] ?? op.split("-").join(" ");
   return count === 1 && label.endsWith("s") ? label.slice(0, -1) : label;
+}
+
+function conceptualSummaryCounts(changes: Record<string, unknown>) {
+  const counts = summarizeChanges({ resourceChanges: changes as Record<string, number> })!;
+  return {
+    create: counts.created,
+    update: counts.updated,
+    delete: counts.deleted,
+    replace: counts.replaced,
+    same: counts.unchanged,
+    import: counts.imported,
+    discard: counts.forgotten,
+  };
 }
 
 function isReadOperation(op: string): boolean {

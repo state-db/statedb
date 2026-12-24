@@ -14,6 +14,7 @@ import {
   cliValue,
   infoCounts,
   OP_TONE_CLASS,
+  opName,
   opPrefix,
   opTone,
   shortDiff,
@@ -483,7 +484,7 @@ function TraceDetail({ row }: { row: ResourceDisplayRow }) {
   return (
     <div className="pb-1 text-haze-lit">
       <div className={OP_TONE_CLASS[opTone(row.op)]}>
-        {`${opPrefix(row.op)}${row.type}: (${row.op})`}
+        {`${opPrefix(row.op)}${row.type}: (${opName(row.op)})`}
       </div>
       {id && <div>{`    [id=${id}]`}</div>}
       <div>{`    [urn=${row.urn}]`}</div>

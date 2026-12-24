@@ -207,8 +207,10 @@ async function renderStack({
   onForceUnlock = mock(() => {}),
   onCompact = mock(() => {}),
   onDeleteStack = mock(() => {}),
+  activity = SAMPLE_ACTIVITY.updates,
 }: {
   detail?: StackDetail;
+  activity?: UpdateHistoryPage["updates"];
   initialTab?: StackTab;
   isAdmin?: boolean;
   siblingStacks?: Workspace[];
@@ -223,7 +225,7 @@ async function renderStack({
     const [status, setStatus] = useState("all");
     const [page, setPage] = useState(1);
 
-    const filteredUpdates = SAMPLE_ACTIVITY.updates.filter(
+    const filteredUpdates = activity.filter(
       (u) => (kind === "all" || u.kind === kind) && (status === "all" || u.status === status),
     );
 
@@ -276,6 +278,14 @@ async function agentAct(steps: Parameters<typeof agent.act>[0]["steps"]) {
 }
 
 describe("Stack detail workspace", () => {
+  test("lets the workspace title row wrap so a long name keeps its width on a phone", async () => {
+    await renderStack();
+
+    const title = await screen.findByRole("heading", { level: 1 });
+    // The title and its switcher form one unit that wraps as a whole among the badges.
+    expect(title.parentElement?.parentElement?.className).toContain("flex-wrap");
+  });
+
   test("names controls and lets an agent filter inventory, switch to hierarchy, and open outputs", async () => {
     await renderStack();
 
@@ -579,6 +589,39 @@ describe("Stack detail workspace", () => {
     expect(screen.getByText(/Destroy the stack’s resources/)).toBeTruthy();
   });
 
+  test("summarizes each run in the activity list by what it changes", async () => {
+    const [template] = SAMPLE_ACTIVITY.updates;
+    const row = (id: string, summary: UpdateHistoryPage["updates"][number]["summary"]) => ({
+      ...template,
+      id,
+      version: null,
+      kind: "preview",
+      summary,
+    });
+    await renderStack({
+      initialTab: "activity",
+      detail: makeStackDetail(),
+      activity: [
+        row("pulumi-replacements", { resourceChanges: { replace: 2, same: 1 } }),
+        row("plan", { resourceChanges: { delete: 1, replace: 1 } }),
+        row("import", { resourceChanges: { import: 1, same: 2 } }),
+        row("forget", { resourceChanges: { discard: 2 } }),
+        row("nothing", { resourceChanges: { same: 3 } }),
+      ],
+    });
+
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows[0].textContent).toContain("±2");
+    expect(rows[0].textContent).not.toContain("No changes");
+    expect(rows[1].textContent).toContain("-1");
+    expect(rows[1].textContent).toContain("±1");
+    expect(rows[2].textContent).toContain("1 imported");
+    expect(rows[2].textContent).not.toContain("No changes");
+    expect(rows[3].textContent).toContain("2 forgotten");
+    expect(rows[3].textContent).not.toContain("No changes");
+    expect(rows[4].textContent).toContain("No changes");
+  });
+
   test("supports navigation to sibling stacks", async () => {
     const user = userEvent.setup();
     const { onSelectStack } = await renderStack({
@@ -596,7 +639,11 @@ describe("Stack detail workspace", () => {
       }],
     });
 
-    await user.click(screen.getByRole("button", { name: "Switch stack" }));
+    // The chevron shares a row with the title, so it never wraps onto a line of its own.
+    const switcher = screen.getByRole("button", { name: "Switch stack" });
+    expect(switcher.parentElement).toBe(screen.getByRole("heading", { level: 1 }).parentElement);
+
+    await user.click(switcher);
     await user.click(await screen.findByRole("menuitem", { name: /staging/ }));
     expect(onSelectStack).toHaveBeenCalledWith("staging");
   });
