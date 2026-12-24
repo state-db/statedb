@@ -5,7 +5,7 @@ import app.statedb.persistence.auth.AuthenticatedPrincipal;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
-import app.statedb.persistence.authz.StackEntityLoader;
+import app.statedb.persistence.authz.PulumiStackEntityLoader;
 import app.statedb.persistence.stack.StackDeleter;
 import app.statedb.persistence.stack.StackHead;
 import app.statedb.persistence.stack.StackHeadFinder;
@@ -51,7 +51,7 @@ public class StackResource {
   @Inject CurrentPrincipal currentPrincipal;
 
   @GET
-  @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Read", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public StackDto get() {
     StackRef ref = authorized.subject(StackRef.class);
@@ -71,7 +71,7 @@ public class StackResource {
   }
 
   @DELETE
-  @Authorize(action = "stack:Delete", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Delete", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public Response delete(@QueryParam("force") @DefaultValue("false") boolean force) {
     StackRef ref = authorized.subject(StackRef.class);
@@ -82,7 +82,7 @@ public class StackResource {
 
   @POST
   @Path("/import")
-  @Authorize(action = "stack:Lock", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Lock", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public ImportStackResponse importStack(ImportStackRequest body) {
@@ -108,7 +108,7 @@ public class StackResource {
   // `stack tag set`/`rm` PATCH the full desired tag map (not a delta), so replace wholesale.
   @PATCH
   @Path("/tags")
-  @Authorize(action = "stack:SetTags", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:SetTags", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public Response setTags(Map<String, String> tags) {
@@ -124,7 +124,7 @@ public class StackResource {
   // documented shape keeps other clients able to decode it.
   @POST
   @Path("/rename")
-  @Authorize(action = "stack:Rename", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Rename", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public ImportStackResponse rename(AppStackRenameRequest body) {

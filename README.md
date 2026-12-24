@@ -25,7 +25,7 @@ Pulumi still runs your program and calls providers on your machine or CI runner.
 - **Pull request reports.** An optional GitHub App posts preview and update results on the pull request that triggered them.
 - **One container.** A native executable with the console built in. It needs PostgreSQL and nothing else.
 
-OpenTofu and Terraform state are not supported.
+Terraform and OpenTofu store state in statedb through the `cloud` block. Their workspaces share organizations, tokens, and access rules with Pulumi stacks; plans and applies run locally. See [Terraform and OpenTofu](site/src/content/docs/docs/terraform.md).
 
 statedb is at version 0.x. A minor release can include breaking changes; the [changelog](CHANGELOG.md) states each one.
 

@@ -2,19 +2,23 @@ package app.statedb.persistence.audit;
 
 import app.statedb.persistence.audit.AuditEvent.TargetKind;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.Workspace;
 import java.util.UUID;
 
 /** What an event acted on, and the organization it belongs to. */
 public record AuditTarget(TargetKind kind, UUID id, String name, UUID orgId, String orgName) {
 
-  /** A stack as {@code project/stack}. */
+  /** A Pulumi stack as {@code project/stack}, or a Terraform workspace by its name. */
   public static AuditTarget stack(StackRef ref) {
-    return new AuditTarget(
-        TargetKind.stack,
-        ref.stackId(),
-        ref.projectName() + "/" + ref.stackName(),
-        ref.orgId(),
-        ref.orgName());
+    return ref.kind() == Workspace.Kind.tofu
+        ? new AuditTarget(
+            TargetKind.workspace, ref.stackId(), ref.stackName(), ref.orgId(), ref.orgName())
+        : new AuditTarget(
+            TargetKind.stack,
+            ref.stackId(),
+            ref.projectName() + "/" + ref.stackName(),
+            ref.orgId(),
+            ref.orgName());
   }
 
   public static AuditTarget project(UUID orgId, UUID projectId, String name) {

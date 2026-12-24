@@ -30,6 +30,12 @@ public class OrgEntityLoader implements EntityLoader<Organization> {
     if (org == null) {
       return Optional.empty();
     }
+    return load(org, principal, org);
+  }
+
+  /** The organization as the Cedar resource, with {@code subject} as what the route acts on. */
+  public Optional<LoadedResource> load(
+      Organization org, AuthenticatedPrincipal principal, Object subject) {
     Optional<OrgMember.Role> role = roleResolver.resolve(principal, org.id);
     if (role.isEmpty() && !adminAllowList.isAdmin(principal.iss(), principal.sub())) {
       return Optional.empty();
@@ -39,7 +45,7 @@ public class OrgEntityLoader implements EntityLoader<Organization> {
     Entity entity =
         new Entity(uid, Map.of("id", new PrimString(ResourceName.org(org.name))), Set.of());
     return Optional.of(
-        new LoadedResource(new CedarResource(uid, Set.of(entity)), role.orElse(null), org));
+        new LoadedResource(new CedarResource(uid, Set.of(entity)), role.orElse(null), subject));
   }
 
   private static Organization findOrg(String ref) {

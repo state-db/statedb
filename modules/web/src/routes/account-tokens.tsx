@@ -16,6 +16,7 @@ import {
   type SdkColumn,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
+import { terraformCredentialsBlock, terraformTokenVariable } from "@/components/stack/stack-model";
 import { api, type ApiToken } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -112,7 +113,7 @@ export function AccountTokensPage() {
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Personal access tokens</h1>
-        <p className="text-muted-foreground">Create and revoke credentials for the Pulumi CLI.</p>
+        <p className="text-muted-foreground">Create and revoke credentials for the Pulumi, Terraform and OpenTofu CLIs.</p>
       </div>
 
       <section aria-labelledby="cli-token-create" className={cn(sdkCardClass, "flex flex-col gap-4 p-6")}>
@@ -123,7 +124,8 @@ export function AccountTokensPage() {
           </p>
         </div>
         <p className="text-sm">
-          Use it with <code className="font-mono">pulumi login</code> from your terminal.
+          Use it with <code className="font-mono">pulumi login</code>, <code className="font-mono">terraform login</code> or{" "}
+          <code className="font-mono">tofu login</code> from your terminal.
         </p>
         <div>
           <Button
@@ -149,6 +151,24 @@ export function AccountTokensPage() {
           <Command value="export PULUMI_ACCESS_TOKEN=<your-token>" />
           <Command value={`pulumi login ${window.location.origin}/pulumi`} />
           <Command value={`export PULUMI_CONSOLE_DOMAIN=${window.location.host}`} />
+        </div>
+      </section>
+
+      <section aria-labelledby="tf-token-use" className={cn(sdkCardClass, "flex flex-col gap-4 p-6")}>
+        <div className="flex flex-col gap-1">
+          <h2 id="tf-token-use" className="font-semibold">Use a token with Terraform or OpenTofu</h2>
+          <p className="text-sm text-muted-foreground">
+            Pulumi, Terraform and OpenTofu share one token. Log in, or export it for the host.
+          </p>
+        </div>
+        <div className="flex flex-col gap-3">
+          <Command value={`terraform login ${window.location.host}`} />
+          <Command value={`tofu login ${window.location.host}`} />
+          {terraformTokenVariable(window.location.host) ? (
+            <Command value={`export ${terraformTokenVariable(window.location.host)}=<your-token>`} />
+          ) : (
+            <Command value={terraformCredentialsBlock(window.location.host)} />
+          )}
         </div>
       </section>
 

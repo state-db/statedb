@@ -123,6 +123,37 @@ public class TestDb {
             });
   }
 
+  /** Adds a user with {@code role} to an existing org and returns their CLI token's user id. */
+  public UUID seedMember(String orgName, String sub, OrgMember.Role role, String rawToken) {
+    requireNoActiveTransaction();
+    return requiringNew()
+        .call(
+            () -> {
+              Organization org = Organization.<Organization>find("name", orgName).firstResult();
+              User user = new User();
+              user.iss = TEST_ISS;
+              user.sub = sub;
+              user.email = sub + "@example.com";
+              user.displayName = sub;
+              user.persistAndFlush();
+
+              OrgMember member = new OrgMember();
+              member.orgId = org.id;
+              member.userId = user.id;
+              member.role = role;
+              member.persistAndFlush();
+
+              ApiToken token = new ApiToken();
+              token.tokenHash = tokenHasher.hash(rawToken);
+              token.userId = user.id;
+              token.kind = ApiToken.Kind.oidc;
+              token.expiresAt = Instant.now().plusSeconds(3600);
+              token.description = sub;
+              token.persistAndFlush();
+              return user.id;
+            });
+  }
+
   public StackRef seedStack(String orgName) {
     return seedStack(orgName, "proj", "dev", Map.of());
   }

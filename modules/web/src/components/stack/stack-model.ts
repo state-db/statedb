@@ -486,3 +486,19 @@ export function activeRunActorLabel(update: WorkspaceLastUpdate): string | null 
 export function pluralize(noun: string, count: number): string {
   return count === 1 ? noun : `${noun}s`;
 }
+
+/**
+ * Terraform and OpenTofu read a host's token from TF_TOKEN_ with dots as _ and dashes as __. A
+ * host with a port has no variable form; its token goes in a CLI configuration credentials block.
+ */
+export function terraformTokenVariable(host: string): string | null {
+  if (/:\d+$/.test(host)) return null;
+  return `TF_TOKEN_${host.replace(/-/g, "__").replace(/\./g, "_")}`;
+}
+
+/** The CLI configuration block that stores a token for `host`. */
+export function terraformCredentialsBlock(host: string): string {
+  return `credentials "${host}" {
+  token = "<API token>"
+}`;
+}

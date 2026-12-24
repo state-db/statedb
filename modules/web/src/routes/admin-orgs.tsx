@@ -21,7 +21,7 @@ import { api, type AdminOrganization } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const KEY = ["admin", "orgs"] as const;
-const RESERVED = new Set(["api", "pulumi", "tofu", "console", "assets", "cli-login", "welcome", "account", "user", "favicon.ico"]);
+const RESERVED = new Set(["api", "pulumi", "tofu", "tfe", "app", "console", "assets", "cli-login", "welcome", "account", "user", "favicon.ico"]);
 const GRAMMAR = /^[A-Za-z0-9._-]{1,100}$/;
 
 export function orgNameError(name: string): string | undefined {

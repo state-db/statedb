@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { PULUMI_SECRET_SIG, PULUMI_SIG_KEY } from "@/components/console/SecretBadge";
+import { terraformCredentialsBlock, terraformTokenVariable } from "@/components/stack/stack-model";
 import {
   buildPropertyRows,
   buildResourceRows,
@@ -308,3 +309,14 @@ describe("stack resource presentation", () => {
 function resource(urn: string, overrides: Record<string, unknown> = {}) {
   return { urn, ...overrides };
 }
+
+describe("Terraform workspaces", () => {
+  test("renders the token variable for a host", () => {
+    expect(terraformTokenVariable("state-db.example.com")).toBe("TF_TOKEN_state__db_example_com");
+  });
+
+  test("uses a credentials block for a host with a port", () => {
+    expect(terraformTokenVariable("state-db.example.com:8443")).toBeNull();
+    expect(terraformCredentialsBlock("state-db.example.com:8443")).toContain('credentials "state-db.example.com:8443"');
+  });
+});

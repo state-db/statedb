@@ -19,11 +19,14 @@ import app.statedb.persistence.audit.AuditEvent;
 import app.statedb.persistence.audit.DataAccess;
 import app.statedb.persistence.audit.DataAccessAction;
 import app.statedb.persistence.auth.CliTokenMinter;
+import app.statedb.persistence.auth.StackScope;
 import app.statedb.persistence.bootstrap.BootstrapProvisioner;
 import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.User;
 import app.statedb.persistence.stack.StackImporter;
+import app.statedb.persistence.tofu.TofuWorkspaceCreator;
+import app.statedb.persistence.tofu.TofuWorkspaceLock;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkus.test.junit.QuarkusTest;
@@ -40,6 +43,8 @@ class ConsoleAuditTest extends DatabaseTest {
 
   private static final String ORG = "audit-console";
 
+  @Inject TofuWorkspaceCreator workspaces;
+  @Inject TofuWorkspaceLock locks;
   @Inject StackImporter importer;
   @Inject CliTokenMinter minter;
 
@@ -60,7 +65,7 @@ class ConsoleAuditTest extends DatabaseTest {
   }
 
   @Test
-  void consoleExportIsRecorded() {
+  void consoleExportAndLockBreakAreRecorded() {
     RequestSpecification admin = admin();
     UUID exported = db.seedStack(ORG, "app", "dev").stackId();
     ObjectNode deployment = JsonNodeFactory.instance.objectNode();
@@ -88,6 +93,22 @@ class ConsoleAuditTest extends DatabaseTest {
     assertEquals("console", export.detail.path("via").path(0).asText());
     assertEquals("break_glass", export.actorCredential);
     assertNull(export.actorTokenId);
+
+    UUID holder = requiringNew().call(() -> user("tf-holder").id);
+    UUID stackId =
+        requiringNew()
+            .call(() -> workspaces.create(orgId(), ORG, null, "net", StackScope.ALL).stackId());
+    locks.lock(stackId, holder);
+    String lockId =
+        admin().get("/api/admin/locks").then().statusCode(200).extract().path("[0].lockId");
+    admin()
+        .queryParam("lockId", lockId)
+        .delete("/api/admin/stacks/" + ORG + "/-/net/lock")
+        .then()
+        .statusCode(204);
+    AuditEvent unlock = AuditEvents.only(AuditAction.LOCK_FORCE_UNLOCK);
+    assertEquals(stackId, unlock.targetId);
+    assertEquals(TofuWorkspaceLock.holder(holder), unlock.detail.path("lockedBy").asText());
   }
 
   @Test

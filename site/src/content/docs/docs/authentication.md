@@ -93,22 +93,22 @@ When you mint a token on the **Service tokens** page, choose:
 
 | Setting | Options |
 | --- | --- |
-| Can | **Preview only**: `pulumi preview` and reading outputs and stack references. It cannot lock, apply, refresh, destroy, import, or create stacks. **Deploy**: everything a deployment pipeline runs; optionally also creating and deleting stacks. |
+| Can | **Preview only**: `pulumi preview`, `terraform plan -lock=false`, and reading outputs and stack references. It cannot lock, apply, refresh, destroy, import, or create stacks. **Deploy**: everything a deployment pipeline runs; optionally also creating and deleting stacks. |
 | Stacks | **All stacks** in the organization, **All except** stacks matching your patterns, or **Only** those stacks. |
 
-A pattern is a stack name such as `prod`, or `project/stack` such
+A pattern is a stack or workspace name such as `prod`, or `project/stack` such
 as `payments/*`. `*` matches any characters within a name, and matching is
 case-sensitive. Separate patterns with commas. Before you mint, the form shows
-how many existing stacks the token reaches and names some it
+how many existing stacks and workspaces the token reaches and names some it
 leaves out.
 
 Common combinations:
 
 | Goal | Can | Stacks |
 | --- | --- | --- |
-| Pull request previews, kept off production | Preview only | All except `prod, *-prod` |
+| Pull request previews and plans, kept off production | Preview only | All except `prod, *-prod` |
 | Deploy anything except production | Deploy | All except `prod, *-prod` |
-| Release pipeline for one stack | Deploy | Only `network-prod` |
+| Release pipeline for one workspace | Deploy | Only `network-prod` |
 
 Stacks outside a token's scope do not exist as far as the token can tell: they
 are missing from lists and return not found, so a pull request job cannot read

@@ -73,7 +73,10 @@ public class StackLockCanceller {
         AuditAction.LOCK_FORCE_UNLOCK,
         audit.stack(stackId),
         AuditDetail.of("lockId", lockId, "lockedBy", lock.lockedBy, "updateId", updateId));
-    markCancelled(stackId, updateId);
+    // A Terraform workspace lock has no update to cancel.
+    if (updateId != null) {
+      markCancelled(stackId, updateId);
+    }
     return true;
   }
 

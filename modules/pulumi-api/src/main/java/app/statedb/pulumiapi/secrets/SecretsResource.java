@@ -6,7 +6,7 @@ import app.statedb.persistence.audit.DataAccessAction;
 import app.statedb.persistence.audit.DataAccessLog;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
-import app.statedb.persistence.authz.StackEntityLoader;
+import app.statedb.persistence.authz.PulumiStackEntityLoader;
 import app.statedb.persistence.secrets.ServiceSecretsAead;
 import app.statedb.persistence.stack.StackRef;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -47,7 +47,7 @@ public class SecretsResource {
 
   @POST
   @Path("encrypt")
-  @Authorize(action = "stack:EncryptSecrets", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:EncryptSecrets", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public EncryptResponse encrypt(EncryptRequest request) {
     byte[] aad = aad();
@@ -66,7 +66,7 @@ public class SecretsResource {
 
   @POST
   @Path("decrypt")
-  @Authorize(action = "stack:DecryptSecrets", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:DecryptSecrets", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public DecryptResponse decrypt(DecryptRequest request) {
     byte[] aad = aad();
@@ -84,7 +84,7 @@ public class SecretsResource {
 
   @POST
   @Path("batch-decrypt")
-  @Authorize(action = "stack:DecryptSecrets", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:DecryptSecrets", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public BatchDecryptResponse batchDecrypt(BatchDecryptRequest request) {
     byte[] aad = aad();
@@ -127,7 +127,7 @@ public class SecretsResource {
     }
   }
 
-  // The @Authorize(StackEntityLoader) interceptor resolved this exact org/project/stack and
+  // The @Authorize(PulumiStackEntityLoader) interceptor resolved this exact org/project/stack and
   // enforced the org boundary before the handler runs; reuse its StackRef for the AAD rather than
   // re-comparing against the token's org — which would be wrong for account-scoped tokens whose
   // orgId is null.

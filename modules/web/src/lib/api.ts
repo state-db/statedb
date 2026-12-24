@@ -49,7 +49,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     if (!res.ok) {
       const body: unknown = await res.json().catch(() => ({ error: res.statusText }));
-      throw new Error((body as { error?: string }).error ?? res.statusText);
+      // The console API reports `error`; routes shared with the Pulumi CLI report `message`.
+      const { error, message } = body as { error?: string; message?: string };
+      throw new Error(error ?? message ?? res.statusText);
     }
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
@@ -285,16 +287,18 @@ export interface AdminLock {
   org: string;
   project: string;
   stack: string;
+  kind?: string;
   holder: AdminLockHolder;
   acquiredAt: string;
   heartbeatAt: string;
   expiresAt: string;
+  /** Null for a Terraform workspace lock, which belongs to no update. */
   update: {
     id: string;
     kind: string;
     version: number | null;
     preview: boolean;
-  };
+  } | null;
 }
 
 export interface AdminCompactionJob {

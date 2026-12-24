@@ -9,11 +9,14 @@ import static io.restassured.http.ContentType.JSON;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import app.statedb.app.DatabaseTest;
+import app.statedb.persistence.auth.StackScope;
 import app.statedb.persistence.bootstrap.BootstrapProvisioner;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.ServiceAccountCreator;
@@ -23,6 +26,8 @@ import app.statedb.persistence.stack.CompactionJob;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackCreator;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.tofu.TofuWorkspaceCreator;
+import app.statedb.persistence.tofu.TofuWorkspaceLock;
 import app.statedb.persistence.update.StackUpdate;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
@@ -39,6 +44,8 @@ class AdminOperationsResourceTest extends DatabaseTest {
   private static final String STACK = "production";
 
   @Inject StackCreator stackCreator;
+  @Inject TofuWorkspaceCreator tofuWorkspaceCreator;
+  @Inject TofuWorkspaceLock tofuLocks;
 
   @Test
   void invalidLockIdsReturnConsoleErrorBodies() {
@@ -129,6 +136,61 @@ class AdminOperationsResourceTest extends DatabaseTest {
               assertNotNull(update.endedAt);
               assertNull(Stack.<Stack>findById(seed.stackId()).activeUpdateId);
             });
+  }
+
+  @Test
+  void listsAndBreaksATerraformWorkspaceLock() {
+    String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
+    UUID holderId =
+        requiringNew()
+            .call(
+                () -> {
+                  Organization org = new Organization();
+                  org.name = ORG;
+                  org.displayName = "S14 operations";
+                  org.persist();
+                  User user = new User();
+                  user.iss = "https://tf.example";
+                  user.sub = UUID.randomUUID().toString();
+                  user.displayName = "tf-user";
+                  user.persist();
+                  return user.id;
+                });
+    UUID stackId =
+        requiringNew()
+            .call(
+                () -> {
+                  Organization org = Organization.<Organization>find("name", ORG).singleResult();
+                  return tofuWorkspaceCreator
+                      .create(org.id, ORG, null, STACK, StackScope.ALL)
+                      .stackId();
+                });
+    tofuLocks.lock(stackId, holderId);
+
+    String lockId =
+        given()
+            .cookie(COOKIE, cookie)
+            .when()
+            .get("/api/admin/locks")
+            .then()
+            .statusCode(200)
+            .body("$", hasSize(1))
+            .body("[0].stack", is(STACK))
+            .body("[0].project", is("default"))
+            .body("[0].kind", is("tofu"))
+            .body("[0].holder.displayName", is("tf-user"))
+            .body("[0].update", nullValue())
+            .extract()
+            .path("[0].lockId");
+
+    given()
+        .cookie(COOKIE, cookie)
+        .queryParam("lockId", lockId)
+        .when()
+        .delete("/api/admin/stacks/" + ORG + "/-/" + STACK + "/lock")
+        .then()
+        .statusCode(204);
+    assertFalse(tofuLocks.isLocked(stackId));
   }
 
   private Seed seed() {

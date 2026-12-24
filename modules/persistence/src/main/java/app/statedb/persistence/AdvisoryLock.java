@@ -44,6 +44,9 @@ public class AdvisoryLock {
   /** Two-int advisory lock namespace for optional report publication by stack. */
   public static final int REPORT_STACK_NAMESPACE = 0x52505453;
 
+  /** Two-int advisory lock namespace serializing Terraform project and workspace writes. */
+  public static final int TOFU_WORKSPACE_NAMESPACE = 0x54465753;
+
   @Inject EntityManager em;
 
   /** Acquires {@code key} for the caller's current transaction. */

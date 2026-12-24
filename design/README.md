@@ -1,6 +1,7 @@
 # Design
 
-state-db is a Pulumi state backend and web console backed by PostgreSQL.
+state-db is a Pulumi, Terraform, and OpenTofu state backend and web console
+backed by PostgreSQL.
 These documents explain the implementation, its boundaries, and the decisions
 that matter when changing it. Installation and operator instructions live in
 the [user documentation](../site/src/content/docs/docs/).
@@ -10,7 +11,7 @@ you want to understand:
 
 | Area | Reference |
 | --- | --- |
-| State storage | [Database model](db-schema.md), [Pulumi state lifecycle](pulumi-state-lifecycle.md) |
+| State storage | [Database model](db-schema.md), [Pulumi state lifecycle](pulumi-state-lifecycle.md), [Terraform and OpenTofu backend](terraform-backend.md) |
 | Access control | [Authentication and authorization](auth.md), [Stack visibility and grants](stack-sharing.md), [Audit log](audit.md) |
 | Encryption | [Service secrets](secrets.md) |
 | Browser and reports | [Console](console-ux.md), [GitHub PR reports](pr-enrichment.md) |
@@ -22,5 +23,5 @@ define the schema. [schema.sql](schema.sql) is its generated reference.
 The [CLI smoke suite](../modules/pulumi-cli-smoke/README.md) explains how the
 project verifies Pulumi compatibility.
 
-OpenTofu support is not implemented. The database reserves a workspace kind
-for it, but the application has no OpenTofu backend.
+Terraform and OpenTofu use the `cloud` block against an HCP Terraform-compatible
+API. Their workspaces are stacks of the `tofu` workspace kind.

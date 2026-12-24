@@ -436,7 +436,7 @@ function MintDialog({
       }
       triggerDisabled={organizations.length === 0}
       title="Mint a service token"
-      description="Creates an org-scoped CI identity. Choose what it can do and which stacks it reaches; both are fixed once it is minted."
+      description="Creates an org-scoped CI identity. Choose what it can do and which stacks and workspaces it reaches; both are fixed once it is minted."
       submitLabel={`Mint token for ${org || "organization"}`}
       pending={mint.isPending}
       onOpenChange={(open) => {
@@ -527,7 +527,7 @@ function MintDialog({
           required
           placeholder="prod, *-prod"
           error={submitted && patterns.length === 0 ? "Add at least one pattern." : undefined}
-          description="Stack names, or project/stack. * matches any characters. Separate with commas."
+          description="Stack or workspace names, or project/stack. * matches any characters. Separate with commas."
         />
       )}
       {org && <ReachSummary scope={scope} reach={reach.data} error={reach.error} loading={reach.isFetching} />}
@@ -558,7 +558,7 @@ function ReachSummary({
   }
   return (
     <p aria-live="polite" className="text-xs text-muted-foreground">
-      Reaches {reach.reached} of {reach.total} stacks today; new stacks follow the same patterns.
+      Reaches {reach.reached} of {reach.total} stacks and workspaces today; new stacks follow the same patterns.
       {scope !== "all" && reach.excluded.length > 0 && (
         <>
           {" "}

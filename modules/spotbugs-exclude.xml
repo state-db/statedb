@@ -116,4 +116,15 @@
         <Class name="~app\.statedb\.testsupport\.pulumi\.PulumiDeploymentAssert(\$.*)?"/>
     </Match>
 
+    <!--
+      The Terraform API carries an MD5 of each uploaded state file, and the CLI
+      computes it. Comparing it detects a corrupted upload; it authenticates
+      nothing, and the protocol fixes the algorithm.
+    -->
+    <Match>
+        <Bug pattern="WEAK_MESSAGE_DIGEST_MD5"/>
+        <Class name="app.statedb.persistence.tofu.TofuStateWriter"/>
+        <Method name="md5Hex"/>
+    </Match>
+
 </FindBugsFilter>

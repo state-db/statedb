@@ -6,7 +6,6 @@ import app.statedb.persistence.audit.AuditLog;
 import app.statedb.persistence.audit.AuditTarget;
 import app.statedb.persistence.lock.StackLockedException;
 import app.statedb.persistence.policy.PolicySetCache;
-import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -17,11 +16,9 @@ import java.util.UUID;
 @ApplicationScoped
 public class StackDeleter {
 
-  private static final String ROOT_STACK_TYPE = "pulumi:pulumi:Stack";
-
-  @Inject StackAssembler assembler;
   @Inject EntityManager em;
   @Inject PolicySetCache policySetCache;
+  @Inject WorkspaceRulesLookup workspaceRules;
   @Inject AuditLog audit;
 
   @Transactional
@@ -42,26 +39,18 @@ public class StackDeleter {
     // Pulumi's forced removal is the explicit escape hatch for abandoning managed resources and
     // an active operation. The state-row lock still serializes its cascading delete with lease
     // acquisition and compaction.
-    if (!force && activeUpdateId != null) {
+    WorkspaceRules rules = workspaceRules.forStack(ref);
+    if (!force && rules.lockedForDelete(ref, activeUpdateId)) {
       throw new StackLockedException(ref.stackId());
     }
 
-    if (!force && hasResources(ref)) {
-      throw new StackNotEmptyException(ref.orgName(), ref.projectName(), ref.stackName());
+    if (!force && rules.hasResources(ref)) {
+      throw new StackNotEmptyException(
+          ref.orgName(), ref.projectName(), ref.stackName(), rules.kind());
     }
 
     policySetCache.reloadAfterCommit();
     Workspace.deleteById(ref.workspaceId());
     audit.record(AuditAction.STACK_DELETE, AuditTarget.stack(ref), AuditDetail.of("force", force));
-  }
-
-  private boolean hasResources(StackRef ref) {
-    JsonNode resources = assembler.assemble(ref.stackId()).deployment().required("resources");
-    for (JsonNode resource : resources) {
-      if (!ROOT_STACK_TYPE.equals(resource.path("type").asText())) {
-        return true;
-      }
-    }
-    return false;
   }
 }

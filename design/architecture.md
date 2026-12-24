@@ -27,6 +27,8 @@ caller established when it acquired the lease. The
 | Surface | Purpose |
 | --- | --- |
 | `/pulumi/api/*` | Pulumi protocol: stacks, updates, leases, events, and service secrets |
+| `/.well-known/terraform.json` | Terraform service discovery |
+| `/tfe/api/v2/*` | HCP Terraform-compatible API for Terraform and OpenTofu state |
 | `/api/*` | Session-authenticated console API, plus a few public authentication routes |
 | `/console/*` | Browser routes served by the SPA fallback |
 | `/cli-login` | Browser entry point for `pulumi login` |
@@ -45,6 +47,7 @@ Pulumi protocol endpoints.
 | --- | --- |
 | `persistence` | Entities, migrations, Cedar policies, state reconstruction, background workers, and transactional services |
 | `pulumi-api` | Pulumi routes, token and lease filters, wire types, and protocol errors |
+| `tofu-api` | Terraform and OpenTofu routes, bearer token filter, and JSON:API documents |
 | `console-api` | Browser authentication, console queries, and administration endpoints |
 | `vcs` | GitHub App authentication and report publication |
 | `app` | Quarkus assembly, runtime configuration, health, database credentials, and static delivery |
@@ -138,6 +141,8 @@ recovery scenarios. When prose, fixtures, and CLI behavior disagree, the Pulumi
 source and real-CLI tests decide; fixtures are recorded evidence and need
 re-recording when the CLI changes.
 
-The application does not implement OpenTofu state storage, deployment runners,
-Pulumi ESC, or the full Pulumi Cloud API. Unsupported protocol surfaces have
+Terraform and OpenTofu run against the subset of the HCP Terraform API that the
+`cloud` block uses for state; [Terraform and OpenTofu backend](terraform-backend.md)
+describes it. The application does not implement deployment runners, Pulumi ESC,
+or the full Pulumi Cloud API. Unsupported protocol surfaces have
 explicit handlers in `pulumi-api`.

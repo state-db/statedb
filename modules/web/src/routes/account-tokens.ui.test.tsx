@@ -105,6 +105,20 @@ describe("Account tokens page", () => {
     expect(descriptions()).toEqual(["deploy prod", "deploy", "CLI token", "CLI token"]);
   });
 
+  test("covers logging in with Terraform and OpenTofu as well as Pulumi", async () => {
+    renderPage([]);
+    await screen.findByRole("heading", { name: "Personal access tokens" });
+
+    const host = window.location.host;
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Pulumi, Terraform and OpenTofu");
+    expect(text).toContain(`pulumi login ${window.location.origin}/pulumi`);
+    expect(text).toContain(`terraform login ${host}`);
+    expect(text).toContain(`tofu login ${host}`);
+    expect(text).toMatch(/TF_TOKEN_|credentials "/);
+    namedControls();
+  });
+
   test("revokes a token only after the person approves the confirmation", async () => {
     const revoke = spyOn(api.tokens, "revoke").mockImplementation(() => Promise.resolve());
     renderPage([token("7f000001-0000-0000-0000-0000cccccccc", "build laptop")]);
