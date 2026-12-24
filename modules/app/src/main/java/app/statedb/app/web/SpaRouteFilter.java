@@ -27,6 +27,10 @@ public class SpaRouteFilter {
     router.route().order(Integer.MAX_VALUE).handler(this::fallbackToIndex);
   }
 
+  static boolean isServerPath(String path) {
+    return path.startsWith("/api") || path.startsWith("/pulumi") || path.startsWith("/q/");
+  }
+
   private void fallbackToIndex(RoutingContext rc) {
     if (rc.request().method() != HttpMethod.GET) {
       rc.next();
@@ -34,7 +38,7 @@ public class SpaRouteFilter {
     }
 
     String path = rc.normalizedPath();
-    if (path.startsWith("/api") || path.startsWith("/pulumi") || path.startsWith("/q/")) {
+    if (isServerPath(path)) {
       rc.next();
       return;
     }

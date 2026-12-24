@@ -8,6 +8,9 @@ body.
 
 ### Fixed
 
+- A browser reloads the console shell on every visit instead of reusing a cached copy for up to
+  24 hours after an upgrade. Content-hashed JavaScript and CSS stay cached.
+
 - Deleting a stack from the console works. The request returned 404 for every stack.
 
 - `pulumi stack select --create` creates a missing stack instead of failing with `[0] stack not
