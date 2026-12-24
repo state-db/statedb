@@ -79,7 +79,7 @@ const FILTERS: { value: ServiceAccountFilter; label: string }[] = [
 type TokenCan = "preview" | "deploy";
 
 const CAN_OPTIONS: { value: TokenCan; label: string }[] = [
-  { value: "preview", label: "Preview only" },
+  { value: "preview", label: "Preview and plan only" },
   { value: "deploy", label: "Deploy" },
 ];
 
@@ -167,7 +167,7 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
         cell: (account) => (
           <div className="flex flex-wrap items-center gap-1.5">
             {account.accessProfile === "preview" ? (
-              <SdkToneBadge tone="outline">Preview only</SdkToneBadge>
+              <SdkToneBadge tone="outline">Preview &amp; plan</SdkToneBadge>
             ) : (
               <SdkToneBadge tone="secondary">Deploy</SdkToneBadge>
             )}
@@ -493,8 +493,8 @@ function MintDialog({
         <SdkSegmentedTabs label="Choose what the token can do" options={CAN_OPTIONS} value={can} onValueChange={setCan} />
         <p className="text-xs text-muted-foreground">
           {can === "preview"
-            ? "Runs pulumi preview, reading state and secrets. It cannot lock, apply, or write state."
-            : "Runs previews and deployments."}
+            ? "Runs pulumi preview and terraform plan -lock=false, reading state and secrets. It cannot lock, apply, or write state."
+            : "Runs previews, plans, and deployments."}
         </p>
       </div>
       {can === "deploy" && (

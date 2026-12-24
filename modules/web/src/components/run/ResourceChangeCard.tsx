@@ -10,7 +10,7 @@ import {
 } from "@/components/run/PropertyDiffTable";
 import type { ResourceEventStatus } from "@/components/run/run-events";
 import { OP_TONE_CLASS, opName, opPrefix, opTone, shortDiff } from "@/components/run/run-log-format";
-import { canonicalOperationCategory } from "@/components/run/run-model";
+import { canonicalOperationCategory, movedFromName } from "@/components/run/run-model";
 import { focusRing } from "@/components/sdk/styles";
 import type { RunResourceChange } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -78,11 +78,13 @@ export function ResourceChangeCard({
   const status = statusText({ op: change.op, category, failed, inFlight, preview });
   const tone = OP_TONE_CLASS[opTone(change.op)];
   const diff = shortDiff(change.op, change.properties);
-  const info = diff
+  const movedFrom = movedFromName(change);
+  const changeInfo = diff
     ? `[${diff}]`
     : items.length > 0
       ? `${items.length} ${items.length === 1 ? "property" : "properties"}`
       : "";
+  const info = [movedFrom ? `moved from ${movedFrom}` : "", changeInfo].filter(Boolean).join(" · ");
 
   return (
     <Collapsible
@@ -107,7 +109,7 @@ export function ResourceChangeCard({
         <span>{change.name}</span>
         <span
           className={cn(
-            failed ? "text-coral-lit" : inFlight ? "animate-pulse text-(--tide-lit)" : tone,
+            failed ? "text-coral-lit" : inFlight && change.op !== "move" ? "animate-pulse text-(--tide-lit)" : tone,
           )}
         >
           {failed ? `**${status}**` : status}
@@ -118,6 +120,7 @@ export function ResourceChangeCard({
       <CollapsiblePanel className="col-span-5 col-start-2">
         <div className="pb-3">
           <div className="text-haze-lit">{`    [urn=${change.urn}]`}</div>
+          {movedFrom && <div className="text-haze-lit">{`    moved from ${movedFrom}`}</div>}
 
           {diagnostics.map((diag) => {
             const prefix = `${diag.severity}: `;
@@ -151,7 +154,7 @@ export function ResourceChangeCard({
                 Show all internal properties
               </Button>
             </div>
-          ) : (
+          ) : change.op === "move" ? null : (
             <div className="text-haze-lit">
               {"    "}
               {refresh
@@ -192,6 +195,8 @@ function statusText({
             : opName(op);
 
   if (failed) return `${shortOp} failed`;
+  // A planned move is known when the plan is read; it has no check to wait for.
+  if (op === "move") return inFlight && !preview ? "moving" : "move";
   if (inFlight) {
     if (preview) return "checking";
     return shortOp === "create"

@@ -82,9 +82,9 @@ public class ReportDeliveryWorker {
   }
 
   /** Called in the transaction that ends a run; the tags are the ones refreshed at lease time. */
-  public void enqueue(StackUpdate update) {
+  public boolean enqueue(StackUpdate update) {
     if (!enabled || update.tags == null) {
-      return;
+      return false;
     }
     Map<?, ?> env =
         update.metadata != null && update.metadata.get("environment") instanceof Map<?, ?> map
@@ -98,7 +98,20 @@ public class ReportDeliveryWorker {
       head = sha(env.get("git.head"));
     }
     if (host == null || owner == null || repo == null || head == null) {
-      return;
+      return false;
+    }
+    String lowerHost = host.toLowerCase(java.util.Locale.ROOT);
+    // A report no publisher can deliver is left to the CI client instead of failing in the queue.
+    boolean publishable =
+        VcsConnection.<VcsConnection>find(
+                "host = ?1 and enabled and orgId = (select s.orgId from Stack s where s.id = ?2)",
+                lowerHost,
+                update.stackId)
+            .firstResultOptional()
+            .filter(c -> publishers.stream().anyMatch(p -> p.supports(c.kind, c.host)))
+            .isPresent();
+    if (!publishable) {
+      return false;
     }
     long pr;
     try {
@@ -108,22 +121,23 @@ public class ReportDeliveryWorker {
     }
     // One native statement so an optional add-on cannot fail the run's commit: the join skips
     // orgs without a connection and ON CONFLICT absorbs a repeated enqueue.
-    em.createNativeQuery(
-            "INSERT INTO report_deliveries (id, update_id, stack_id, connection_id,"
-                + " repository_owner, repository_name, head_sha, pr_number)"
-                + " SELECT gen_random_uuid(), ?1, s.id, c.id, ?2, ?3, ?4, NULLIF(?5, 0)"
-                + " FROM stacks s JOIN vcs_connections c"
-                + " ON c.org_id = s.org_id AND c.host = ?6 AND c.enabled"
-                + " WHERE s.id = ?7"
-                + " ON CONFLICT (update_id) DO NOTHING")
-        .setParameter(1, update.id)
-        .setParameter(2, owner)
-        .setParameter(3, repo)
-        .setParameter(4, head)
-        .setParameter(5, pr)
-        .setParameter(6, host.toLowerCase(java.util.Locale.ROOT))
-        .setParameter(7, update.stackId)
-        .executeUpdate();
+    return em.createNativeQuery(
+                "INSERT INTO report_deliveries (id, update_id, stack_id, connection_id,"
+                    + " repository_owner, repository_name, head_sha, pr_number)"
+                    + " SELECT gen_random_uuid(), ?1, s.id, c.id, ?2, ?3, ?4, NULLIF(?5, 0)"
+                    + " FROM stacks s JOIN vcs_connections c"
+                    + " ON c.org_id = s.org_id AND c.host = ?6 AND c.enabled"
+                    + " WHERE s.id = ?7"
+                    + " ON CONFLICT (update_id) DO NOTHING")
+            .setParameter(1, update.id)
+            .setParameter(2, owner)
+            .setParameter(3, repo)
+            .setParameter(4, head)
+            .setParameter(5, pr)
+            .setParameter(6, lowerHost)
+            .setParameter(7, update.stackId)
+            .executeUpdate()
+        > 0;
   }
 
   @Scheduled(
@@ -291,6 +305,7 @@ public class ReportDeliveryWorker {
                     .derive(ref, update, stream.events(), limits, rules)
                     .withTruncated(stream.truncated()),
                 link,
+                rules.ciRun(ref, update).map(run -> URI.create(run.url())).orElse(null),
                 limits)
             .body();
     d.targetRepositoryId = target.repositoryId();

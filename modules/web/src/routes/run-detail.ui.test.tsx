@@ -1004,6 +1004,77 @@ describe("Run detail workspace", () => {
     assertEveryControlNamed();
   });
 
+  test("links a Terraform apply to the plan it applied", async () => {
+    await renderRun({
+      run: makeRun({
+        workspaceKind: "tofu",
+        version: 5,
+        message: null,
+        runtime: "OpenTofu 1.9.0",
+        pulumiVersion: null,
+        config: {},
+        options: {},
+        metadata: {
+          environment: { "git.head": "b".repeat(40), "ci.pr.number": "7" },
+          plan: { applied: "11111111-2222-3333-4444-555555555555", matches: true },
+        },
+      }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    expect(screen.getByText("PR #7")).toBeTruthy();
+    expect(screen.getByText("bbbbbbb")).toBeTruthy();
+    expect(screen.getByText("Matches review")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Open applied plan" });
+    expect(link.getAttribute("href")).toBe(
+      "/console/acme/-/workspaces/prod/plans/11111111-2222-3333-4444-555555555555",
+    );
+    assertEveryControlNamed();
+  });
+
+  test("links a Terraform plan to the CI run that recorded it", async () => {
+    const url = "https://github.com/acme/infra/actions/runs/42/attempts/2";
+    await renderRun({
+      run: makeRun({
+        workspaceKind: "tofu",
+        kind: "preview",
+        version: null,
+        message: null,
+        runtime: "Terraform 1.10.5",
+        pulumiVersion: null,
+        config: {},
+        options: {},
+        metadata: {},
+        ciRun: { url, system: null, workflow: "deploy", job: "plan" },
+      }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    expect(screen.getByText("deploy / plan")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Open CI run" });
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("rel")).toBe("noreferrer");
+    assertEveryControlNamed();
+  });
+
+  test("links a Pulumi run to the CI run the CLI reported", async () => {
+    const url = "https://github.com/acme/app/actions/runs/7";
+    await renderRun({
+      run: makeRun({ ciRun: { url, system: "GitHub Actions", workflow: null, job: null } }),
+    });
+
+    expect(screen.getByText("GitHub Actions")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open CI run" }).getAttribute("href")).toBe(url);
+    assertEveryControlNamed();
+  });
+
+  test("shows no CI run link for a run without one", async () => {
+    await renderRun({ run: makeRun({ ciRun: null }) });
+    expect(screen.queryByRole("link", { name: "Open CI run" })).toBeNull();
+  });
+
   test("titles a Terraform plan from CI as a plan", async () => {
     await renderRun({
       run: makeRun({
@@ -1038,6 +1109,26 @@ describe("Run detail workspace", () => {
     assertEveryControlNamed();
   });
 
+  test("counts the outputs a refresh-only plan changes in the run header", async () => {
+    await renderRun({
+      run: makeRun({
+        workspaceKind: "tofu",
+        kind: "refresh",
+        version: null,
+        message: null,
+        summary: { resourceChanges: {}, outputChanges: 1 },
+        changes: { changed: [], unchanged: [], activity: [], outputs: [] },
+      }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    const changes = screen.getByText("Changes", { selector: "dt" }).parentElement!;
+    expect(changes.textContent).toContain("1output changed");
+    expect(changes.textContent).not.toContain("unchanged");
+    assertEveryControlNamed();
+  });
+
   test("counts an import in the run header", async () => {
     await renderRun({
       run: makeRun({
@@ -1055,6 +1146,45 @@ describe("Run detail workspace", () => {
     const changes = screen.getByText("Changes", { selector: "dt" }).parentElement!;
     expect(changes.textContent).toContain("1imported");
     expect(changes.textContent).toContain("2unchanged");
+  });
+
+  test("counts each applied action in the header: replace, import, forget and delete", async () => {
+    const change = (sequence: number, name: string, op: string) => ({
+      sequence,
+      urn: `urn:tofu:prod::terraform:terraform_data::${name}`,
+      type: "terraform:terraform_data",
+      name,
+      op,
+      stateful: false,
+      replaceReasons: [],
+      properties: [],
+    });
+    await renderRun({
+      run: makeRun({
+        workspaceKind: "tofu",
+        summary: null,
+        changes: {
+          changed: [
+            change(1, "terraform_data.legacy", "discard"),
+            change(2, "terraform_data.gone", "delete"),
+            change(3, "terraform_data.swap", "replace"),
+            change(4, "terraform_data.adopted", "import"),
+          ],
+          unchanged: [],
+          activity: [],
+          outputs: [],
+        },
+      }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    const changes = screen.getByText("Changes", { selector: "dt" }).parentElement!;
+    expect(changes.textContent).toContain("1deleted");
+    expect(changes.textContent).toContain("1forgotten");
+    expect(changes.textContent).toContain("1replaced");
+    expect(changes.textContent).toContain("1imported");
+    expect(changes.textContent).not.toContain("other");
   });
 
   test("labels the rows of a finished plan by what they do, and those of a live one as checking", async () => {
@@ -1109,6 +1239,80 @@ describe("Run detail workspace", () => {
     cleanup();
     await renderRun({ run: plan("in-progress"), history: null, eventFeed });
     expect(within(card("terraform_data.old")).getByText("checking")).toBeTruthy();
+  });
+
+  test("labels a moved Terraform resource as a move from its previous address", async () => {
+    const moved = (sequence: number, name: string, movedFrom: string, op: string, properties: RunDetail["changes"]["changed"][number]["properties"] = []) => ({
+      sequence,
+      urn: `urn:tofu:prod::terraform:terraform_data::${name}`,
+      type: "terraform:terraform_data",
+      name,
+      op,
+      stateful: false,
+      replaceReasons: [],
+      movedFrom: `urn:tofu:prod::terraform:terraform_data::${movedFrom}`,
+      properties,
+    });
+    const preEvent = (sequence: number, name: string, op: string): RunEvent => ({
+      sequence,
+      kind: "resourcePre",
+      severity: null,
+      payload: {
+        timestamp: 1000 + sequence,
+        resourcePreEvent: {
+          metadata: { op, urn: `urn:tofu:prod::terraform:terraform_data::${name}`, type: "terraform:terraform_data" },
+        },
+      },
+    });
+    await renderRun({
+      run: makeRun({
+        workspaceKind: "tofu",
+        kind: "preview",
+        version: null,
+        message: null,
+        summary: null,
+        changes: {
+          changed: [
+            moved(1, "terraform_data.subnet_a", "terraform_data.subnet", "move"),
+            moved(2, "terraform_data.cache_b", "terraform_data.cache", "update", [
+              {
+                path: "input",
+                kind: "update",
+                internal: false,
+                secret: false,
+                oldPresent: true,
+                oldValue: "x",
+                newPresent: true,
+                newValue: "y",
+              },
+            ]),
+          ],
+          unchanged: [],
+          activity: [],
+          outputs: [],
+        },
+      }),
+      history: null,
+      eventFeed: {
+        events: [preEvent(1, "terraform_data.subnet_a", "move"), preEvent(2, "terraform_data.cache_b", "update")],
+        phase: "ready",
+        error: null,
+      },
+    });
+
+    const toggle = (name: string) =>
+      screen.getByRole("button", { name: `Toggle ${name} (terraform:terraform_data) changes` });
+    const moveCard = toggle("terraform_data.subnet_a");
+    expect(within(moveCard).getByText("move")).toBeTruthy();
+    expect(moveCard.textContent).not.toContain("checking");
+    expect(screen.getAllByText("moved from terraform_data.subnet")).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("No property changes recorded.");
+
+    const changedCard = toggle("terraform_data.cache_b");
+    expect(changedCard.textContent).toContain("moved from terraform_data.cache");
+    expect(screen.getAllByText("moved from terraform_data.cache")).toHaveLength(1);
+    expect(document.body.textContent).toContain("input");
+    assertEveryControlNamed();
   });
 
   test("opens a preview with a callout naming its deletes and replacements, stateful ones first", async () => {

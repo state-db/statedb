@@ -3,6 +3,7 @@ package app.statedb.persistence.report;
 import app.statedb.persistence.events.StoredEvent;
 import app.statedb.persistence.report.ChangeReport.DiffKind;
 import app.statedb.persistence.report.ChangeReport.Op;
+import app.statedb.persistence.tofu.TofuStateDocument;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -43,9 +44,13 @@ public class RunChangeDeriver {
       }
       JsonNode metadata = event.payload().path(event.kind() + "Event").path("metadata");
       if (metadata.isObject()) {
-        accept(steps, event.sequence(), metadata, standaloneRefresh);
+        String type = textOrNull(metadata.path("type"));
+        // A Terraform plan's workspace entry carries only its outputs.
+        if (!TofuStateDocument.ROOT_TYPE.equals(type)) {
+          accept(steps, event.sequence(), metadata, standaloneRefresh);
+        }
         if ("resOutputs".equals(event.kind())
-            && "pulumi:pulumi:Stack".equals(textOrNull(metadata.path("type")))) {
+            && ("pulumi:pulumi:Stack".equals(type) || TofuStateDocument.ROOT_TYPE.equals(type))) {
           stackMetadata = metadata;
         }
       }
@@ -111,6 +116,7 @@ public class RunChangeDeriver {
     if (SecretSentinel.isSecret(oldOutputs) || SecretSentinel.isSecret(newOutputs)) {
       return List.of();
     }
+    JsonNode declared = metadata.path("outputDiffs");
     boolean hadPriorOutputs = oldOutputs.isObject() && !oldOutputs.isEmpty();
     Set<String> keys = new TreeSet<>();
     if (oldOutputs.isObject()) {
@@ -124,7 +130,10 @@ public class RunChangeDeriver {
       JsonNode before = oldOutputs.get(key);
       JsonNode after = newOutputs.get(key);
       String kind;
-      if (!hadPriorOutputs || java.util.Objects.equals(before, after)) {
+      if (declared.path(key).isTextual()) {
+        // A plan states each output's action; masked values cannot show a sensitive change.
+        kind = declared.path(key).asText();
+      } else if (!hadPriorOutputs || java.util.Objects.equals(before, after)) {
         kind = "same";
       } else if (before == null) {
         kind = "add";
@@ -178,6 +187,7 @@ public class RunChangeDeriver {
     // A path hidden on any step of the resource stays hidden, whichever step carries the diff.
     List<String> hidden = new ArrayList<>(existing == null ? List.of() : existing.hidden);
     hidden.addAll(hiddenPaths(metadata));
+    String movedFrom = textOrNull(metadata.path("movedFrom"));
     steps.put(
         urn,
         new StepRow(
@@ -187,7 +197,8 @@ public class RunChangeDeriver {
             op,
             diff == null ? metadata : diff,
             keys,
-            hidden));
+            hidden,
+            movedFrom == null && existing != null ? existing.movedFrom : movedFrom));
   }
 
   private static RunChanges.ResourceChange build(StepRow row, int maxSecretScanDepth) {
@@ -204,7 +215,8 @@ public class RunChangeDeriver {
         row.op.wireValue(),
         properties,
         StatefulTypes.matches(row.type),
-        row.op == Op.REPLACE ? replaceReasons(row) : List.of());
+        row.op == Op.REPLACE ? replaceReasons(row) : List.of(),
+        row.movedFrom);
   }
 
   /** The replacement keys the engine named, plus every path a step's diff marks as forcing one. */
@@ -448,7 +460,8 @@ public class RunChangeDeriver {
       Op op,
       JsonNode diff,
       Set<String> keys,
-      List<String> hidden) {}
+      List<String> hidden,
+      String movedFrom) {}
 
   private record RawProperty(String path, DiffKind kind, boolean inputDiff, boolean detailed) {}
 }

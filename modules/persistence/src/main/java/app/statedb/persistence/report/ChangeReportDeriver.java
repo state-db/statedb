@@ -131,6 +131,12 @@ public class ChangeReportDeriver {
     ReportText.Text type = ReportText.neutralize(raw.type(), limits.maxFieldCodePoints());
     ReportText.Text name = ReportText.neutralize(raw.name(), limits.maxFieldCodePoints());
     boolean truncated = urn.truncated() || type.truncated() || name.truncated();
+    ReportText.Text movedFrom =
+        raw.movedFrom() == null
+            ? null
+            : ReportText.neutralize(
+                RunChangeDeriver.resourceName(raw.movedFrom()), limits.maxFieldCodePoints());
+    truncated |= movedFrom != null && movedFrom.truncated();
     List<PropertyChange> properties = new ArrayList<>();
     boolean propertiesTruncated = false;
     for (RunChanges.PropertyChange rawProperty : raw.properties()) {
@@ -154,7 +160,8 @@ public class ChangeReportDeriver {
             name.value(),
             Op.fromWire(raw.op()),
             properties,
-            propertiesTruncated),
+            propertiesTruncated,
+            movedFrom == null ? null : movedFrom.value()),
         truncated || propertiesTruncated);
   }
 

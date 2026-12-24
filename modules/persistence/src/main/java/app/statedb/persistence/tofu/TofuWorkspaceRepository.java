@@ -37,16 +37,16 @@ public class TofuWorkspaceRepository {
     return repository != null && REPOSITORY.matcher(repository).matches();
   }
 
-  /** Links the workspace to {@code owner/name} on GitHub at {@code root}. */
+  /** Links the workspace to {@code owner/name} on {@code host} at {@code root}. */
   @Transactional
-  public void link(UUID stackId, String repository, String root) {
+  public void link(UUID stackId, String host, String repository, String root) {
     if (!isRepository(repository)) {
       throw new IllegalArgumentException("repository must be owner/name");
     }
     String[] parts = repository.split("/", 2);
     Stack stack = workspace(stackId);
     Map<String, String> tags = tagsOf(stack);
-    tags.put(KIND, GITHUB);
+    tags.put(KIND, host != null ? host : tags.getOrDefault(KIND, GITHUB));
     tags.put(OWNER, parts[0]);
     tags.put(REPO, parts[1]);
     String normalized = WorkspaceDirectoryFinder.normalizeVcsRoot(root);

@@ -184,14 +184,14 @@ describe("Home page", () => {
     await screen.findByText("No stacks or projects match");
   });
 
-  test("summarizes a recent update by what it replaces and deletes", async () => {
+  test("summarizes a recent update by what it replaces, deletes and moves", async () => {
     mockApi({
       recent: {
         running: [],
         recent: [
           {
             ...RECENT.recent[0],
-            summary: { resourceChanges: { replace: 2, delete: 1, same: 4 } },
+            summary: { resourceChanges: { replace: 2, delete: 1, move: 1, same: 4 } },
           },
         ],
       },
@@ -201,6 +201,7 @@ describe("Home page", () => {
 
     expect(update.textContent).toContain("±2");
     expect(update.textContent).toContain("-1");
+    expect(update.textContent).toContain("→1");
   });
 
   test("counts an imported or forgotten resource in a recent update", async () => {

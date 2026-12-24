@@ -355,9 +355,10 @@ export interface WorkspaceOverview {
   running: number;
 }
 
-/** The engine's summary of a run. */
+/** The engine's summary of a run; Terraform plans also count the outputs they change. */
 export interface RunChangeSummary {
   resourceChanges?: Record<string, number>;
+  outputChanges?: number;
 }
 
 export interface ProjectDirectoryEntry {
@@ -541,8 +542,18 @@ export interface RunDetail {
   config: Record<string, unknown>;
   options: Record<string, unknown>;
   metadata: Record<string, unknown>;
+  /** The CI run that recorded the run; null when it sent no link the server accepts. */
+  ciRun?: CiRun | null;
   /** "tofu" for a Terraform workspace, whose runs carry no events, config, or options. */
   workspaceKind?: string;
+}
+
+/** A GitHub Actions run link, rebuilt by the server from the URL the client sent. */
+export interface CiRun {
+  url: string;
+  system: string | null;
+  workflow: string | null;
+  job: string | null;
 }
 
 export interface RunChanges {
@@ -563,6 +574,8 @@ export interface RunResourceChange {
   stateful: boolean;
   /** For a replacement, the properties that force it. */
   replaceReasons: string[];
+  /** The URN the resource had before a planned move. */
+  movedFrom?: string | null;
 }
 
 export interface RunPropertyChange {

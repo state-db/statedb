@@ -367,7 +367,7 @@ public class WorkspacesResource {
     } else if (!TofuWorkspaceRepository.isRepository(repository)) {
       throw new BadRequestException("repository must be owner/name");
     } else {
-      repositories.link(ref.stackId(), repository, body.directory());
+      repositories.link(ref.stackId(), null, repository, body.directory());
     }
     return Response.noContent().build();
   }

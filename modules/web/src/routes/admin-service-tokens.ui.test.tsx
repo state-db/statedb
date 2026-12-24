@@ -254,7 +254,7 @@ describe("Service tokens page", () => {
       steps: [
         { ref: "Token description", action: "setValue", args: ["github-actions/pr"] },
         { ref: "Organization for the token", action: "setValue", args: ["acme"] },
-        { ref: "Choose what the token can do", action: "setValue", args: ["Preview only"] },
+        { ref: "Choose what the token can do", action: "setValue", args: ["Preview and plan only"] },
         { ref: "Choose which stacks the token reaches", action: "setValue", args: ["All except"] },
       ],
     });
@@ -302,7 +302,7 @@ describe("Service tokens page", () => {
     });
     const table = await screen.findByRole("table", { name: "Service tokens" });
     const [, preview, release] = within(table).getAllByRole("row");
-    expect(preview.textContent).toContain("Preview only");
+    expect(preview.textContent).toContain("Preview & plan");
     expect(preview.textContent).toContain("All except prod, *-prod");
     expect(release.textContent).toContain("Deploy");
     expect(release.textContent).toContain("All stacks");

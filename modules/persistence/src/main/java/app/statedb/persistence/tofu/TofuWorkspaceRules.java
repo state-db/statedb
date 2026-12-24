@@ -1,5 +1,7 @@
 package app.statedb.persistence.tofu;
 
+import app.statedb.persistence.events.StoredEvent;
+import app.statedb.persistence.events.UpdateEventReader;
 import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.report.ChangeReport;
 import app.statedb.persistence.report.ReportLimits;
@@ -9,14 +11,18 @@ import app.statedb.persistence.stack.StateRollbackException;
 import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.stack.WorkspaceRules;
 import app.statedb.persistence.update.StackUpdate;
+import app.statedb.persistence.vcs.CiRunLinks;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** {@link WorkspaceRules} for a Terraform or OpenTofu workspace, whose state is its uploads. */
@@ -24,6 +30,9 @@ import java.util.UUID;
 public class TofuWorkspaceRules implements WorkspaceRules {
 
   @Inject TofuStateWriter writer;
+  @Inject CiRunLinks ciRuns;
+  @Inject UpdateEventReader events;
+  @Inject TofuPlanRecorder recorder;
 
   @Override
   public Workspace.Kind kind() {
@@ -164,6 +173,9 @@ public class TofuWorkspaceRules implements WorkspaceRules {
   @Override
   public Optional<RunChanges> stateChanges(
       StackRef ref, StackUpdate update, int maxSecretScanDepth) {
+    if (update.dryRun) {
+      return Optional.empty();
+    }
     Optional<TofuStateVersion> version =
         TofuStateVersion.<TofuStateVersion>find("updateId", update.id).firstResultOptional();
     Optional<TofuStateVersion> previous =
@@ -177,7 +189,57 @@ public class TofuWorkspaceRules implements WorkspaceRules {
             previous.flatMap(TofuStateVersion::document),
             version.flatMap(TofuStateVersion::document),
             ref.stackName(),
-            maxSecretScanDepth));
+            maxSecretScanDepth,
+            plannedChanges(update)));
+  }
+
+  private static final int PLAN_EVENT_PAGE = 10_000;
+
+  // The state alone cannot tell a move, import, forget, read or replace from its plain look-alike.
+  private Map<String, TofuRunChanges.Planned> plannedChanges(StackUpdate apply) {
+    Optional<UUID> plan = recorder.linkedPlan(apply);
+    if (plan.isEmpty()) {
+      return Map.of();
+    }
+    Map<String, TofuRunChanges.Planned> planned = new HashMap<>();
+    // Paged so a large plan never hides an action; only the ones the state cannot tell are kept.
+    int after = -1;
+    List<StoredEvent> page;
+    do {
+      page = events.page(apply.stackId, plan.get(), after, PLAN_EVENT_PAGE).events();
+      for (StoredEvent event : page) {
+        JsonNode metadata = event.payload().path("resourcePreEvent").path("metadata");
+        ChangeReport.Op op = ChangeReport.Op.fromWire(metadata.path("op").asText());
+        String movedFrom = metadata.path("movedFrom").asText(null);
+        if (movedFrom != null
+            || op == ChangeReport.Op.REPLACE
+            || op == ChangeReport.Op.IMPORT
+            || op == ChangeReport.Op.DISCARD) {
+          planned.put(
+              metadata.path("urn").asText(),
+              new TofuRunChanges.Planned(op, movedFrom, replacing(metadata.path("detailedDiff"))));
+        }
+        after = event.sequence();
+      }
+    } while (page.size() == PLAN_EVENT_PAGE);
+    return planned;
+  }
+
+  // Top-level attributes only: the property rows list no nested path to mark.
+  static Set<String> replacing(JsonNode detailedDiff) {
+    Set<String> keys = new HashSet<>();
+    detailedDiff
+        .properties()
+        .forEach(
+            entry -> {
+              if (ChangeReport.DiffKind.fromWire(entry.getValue().path("diffKind").asText())
+                      .forcesReplacement()
+                  && !entry.getKey().contains(".")
+                  && !entry.getKey().contains("[")) {
+                keys.add(entry.getKey());
+              }
+            });
+    return keys;
   }
 
   /** "OpenTofu 1.9.0" or "Terraform 1.10.5", from the runtime the state upload recorded. */
@@ -191,9 +253,30 @@ public class TofuWorkspaceRules implements WorkspaceRules {
     return parts.length > 1 ? name + " " + parts[1] : name;
   }
 
+  // Commit, pull request and plan links; the plan digest only compares plans and is not shown.
   @Override
   public Map<String, Object> runMetadata(StackUpdate update) {
-    return update.metadata == null ? Map.of() : update.metadata;
+    if (update.metadata == null) {
+      return Map.of();
+    }
+    Map<String, Object> metadata = new LinkedHashMap<>(update.metadata);
+    metadata.remove(TofuStateWriter.WRITE_LOCK);
+    Map<String, Object> plan = new LinkedHashMap<>(TofuPlanRecorder.planDetails(update));
+    plan.remove("digest");
+    if (plan.isEmpty()) {
+      metadata.remove("plan");
+    } else {
+      metadata.put("plan", plan);
+    }
+    return metadata;
+  }
+
+  // The Action sends the run link with its workflow and job; the CLIs send none.
+  @Override
+  public Optional<CiRunLinks.CiRun> ciRun(StackRef ref, StackUpdate update) {
+    return ciRuns
+        .read(ref.orgId(), TofuPlanRecorder.environmentOf(update))
+        .map(run -> new CiRunLinks.CiRun(run.url(), null, run.workflow(), run.job()));
   }
 
   @Override
@@ -205,7 +288,7 @@ public class TofuWorkspaceRules implements WorkspaceRules {
 
   @Override
   public String reportRunKind(StackUpdate update) {
-    return update.kind.wireValue();
+    return update.dryRun ? "plan" : update.kind.wireValue();
   }
 
   @Override

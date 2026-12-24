@@ -2,6 +2,7 @@ package app.statedb.persistence.stack;
 
 import app.statedb.persistence.report.RunChanges;
 import app.statedb.persistence.update.StackUpdate;
+import app.statedb.persistence.vcs.CiRunLinks;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
 import java.util.List;
@@ -46,6 +47,9 @@ public interface WorkspaceRules {
 
   /** The run metadata the console may show. */
   Map<String, Object> runMetadata(StackUpdate update);
+
+  /** The CI run that recorded the run, when it sent an acceptable link. */
+  Optional<CiRunLinks.CiRun> ciRun(StackRef ref, StackUpdate update);
 
   /** The tool a change report names: Pulumi, Terraform or OpenTofu. */
   String reportTool(StackUpdate update);

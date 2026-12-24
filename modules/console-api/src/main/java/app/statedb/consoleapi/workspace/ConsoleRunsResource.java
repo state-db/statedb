@@ -17,6 +17,7 @@ import app.statedb.persistence.stack.WorkspaceRules;
 import app.statedb.persistence.stack.WorkspaceRulesLookup;
 import app.statedb.persistence.update.ConsoleUpdateHistoryFinder;
 import app.statedb.persistence.update.StackUpdate;
+import app.statedb.persistence.vcs.CiRunLinks;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
@@ -118,7 +119,7 @@ public class ConsoleRunsResource {
     int maxSecretScanDepth = ReportLimits.defaults().maxSecretScanDepth();
     Optional<RunChanges> fromState = rules.stateChanges(ref, update, maxSecretScanDepth);
     if (fromState.isPresent()) {
-      return stateResponse(rules, update, fromState.get());
+      return stateResponse(ref, rules, update, fromState.get());
     }
     JsonNode summary =
         UpdateEvent.<UpdateEvent>find("updateId = ?1 and kind = ?2", update.id, "summary")
@@ -146,12 +147,13 @@ public class ConsoleRunsResource {
         update.config == null ? Map.of() : update.config,
         update.options == null ? Map.of() : update.options,
         rules.runMetadata(update),
+        rules.ciRun(ref, update).orElse(null),
         rules.kind().name());
   }
 
   // A run read from its state has no events, engine summary, configuration, or options.
   private static RunResponse stateResponse(
-      WorkspaceRules rules, StackUpdate update, RunChanges changes) {
+      StackRef ref, WorkspaceRules rules, StackUpdate update, RunChanges changes) {
     return new RunResponse(
         update.id,
         update.version,
@@ -168,6 +170,7 @@ public class ConsoleRunsResource {
         Map.of(),
         Map.of(),
         rules.runMetadata(update),
+        rules.ciRun(ref, update).orElse(null),
         rules.kind().name());
   }
 
@@ -195,6 +198,7 @@ public class ConsoleRunsResource {
       Map<String, Object> config,
       Map<String, Object> options,
       Map<String, Object> metadata,
+      CiRunLinks.CiRun ciRun,
       String workspaceKind) {}
 
   public record EventResponse(int sequence, String kind, String severity, JsonNode payload) {}

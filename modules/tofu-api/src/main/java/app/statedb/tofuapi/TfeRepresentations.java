@@ -6,6 +6,10 @@ import app.statedb.persistence.authz.Authorizer;
 import app.statedb.persistence.authz.CurrentPrincipal;
 import app.statedb.persistence.authz.LoadedResource;
 import app.statedb.persistence.authz.StackReadAuthorizer;
+import app.statedb.persistence.events.UpdateEventReader;
+import app.statedb.persistence.report.ChangeReportDeriver;
+import app.statedb.persistence.report.MarkdownReportRenderer;
+import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.tofu.TofuIds;
@@ -16,10 +20,13 @@ import app.statedb.persistence.tofu.TofuStateVersionFinder;
 import app.statedb.persistence.tofu.TofuStateWriter;
 import app.statedb.persistence.tofu.TofuWorkspaceLock;
 import app.statedb.persistence.tofu.TofuWorkspaceRules;
+import app.statedb.persistence.update.StackUpdate;
+import app.statedb.persistence.vcs.VcsPublicUrl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +57,10 @@ public class TfeRepresentations {
   @Inject StackReadAuthorizer readAuthorizer;
   @Inject Authorizer authorizer;
   @Inject TofuWorkspaceRules rules;
+  @Inject UpdateEventReader eventReader;
+  @Inject ChangeReportDeriver deriver;
+  @Inject MarkdownReportRenderer renderer;
+  @Inject VcsPublicUrl publicUrl;
 
   public ObjectNode workspace(StackRef ref) {
     Stack stack = Stack.findById(ref.stackId());
@@ -264,5 +275,24 @@ public class TfeRepresentations {
     }
     String kind = type.path(0).asText();
     return kind.equals("map") || kind.equals("object") ? "hash" : "array";
+  }
+
+  /** The run's report as Markdown, for CI to post when the GitHub App does not. */
+  public String report(StackRef ref, StackUpdate update) {
+    ReportLimits limits = ReportLimits.defaults();
+    UpdateEventReader.EventStream stream = eventReader.stream(ref.stackId(), update.id, 50_000);
+    URI link =
+        publicUrl.enabled()
+            ? publicUrl.resolve(rules.runConsolePath(ref, update).substring(1))
+            : null;
+    return renderer
+        .render(
+            deriver
+                .derive(ref, update, stream.events(), limits, rules)
+                .withTruncated(stream.truncated()),
+            link,
+            rules.ciRun(ref, update).map(run -> URI.create(run.url())).orElse(null),
+            limits)
+        .body();
   }
 }

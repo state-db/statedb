@@ -17,6 +17,10 @@ body.
   stack can download a version with secrets masked, and organization owners can restore an earlier
   one after reviewing the resources it adds, removes, and changes.
 
+- A GitHub Action, `state-db/statedb/actions/terraform`, records Terraform and OpenTofu plans and
+  comments them on pull requests. On merge it applies only when a new plan makes the same changes as
+  the reviewed one. Sensitive values are masked and the plan itself is not kept.
+
 - An audit log for organization owners and site administrators, under **Manage → Audit log**: who
   force-unlocked, imported, renamed, or deleted a stack, changed tokens or members, signed in,
   exported state, or decrypted secrets. Management events are kept for 365 days and state and secret
@@ -27,7 +31,9 @@ body.
   `payments/*`. Stacks outside a token's scope do not exist as far as the token can tell.
 
 - Service tokens can be minted as preview-only, with any stack scope: they run `pulumi preview`
-  but cannot lock, apply, or write state. Existing tokens keep deploy access to every stack.
+  and `terraform plan` and upload plans for review, but cannot lock, apply, or write state. The
+  GitHub Action's `lock: false` input plans pull requests with such a token. Existing tokens keep
+  deploy access to every stack.
 
 ### Changed
 

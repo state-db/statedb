@@ -239,6 +239,16 @@ class ReportDeliveryLifecycleTest extends DatabaseTest {
   }
 
   @Test
+  void connectionWithoutPublisherCompletesWithoutQueueing() {
+    requiringNew()
+        .run(() -> VcsConnection.update("kind = 'unpublished' where orgId = ?1", stack.orgId()));
+    Running run = running("no-publisher", HEAD_1);
+    complete(run);
+    assertEquals(StackUpdate.Status.SUCCEEDED, status(run.update().updateId()));
+    assertEquals(0, ReportDelivery.count("updateId", run.update().updateId()));
+  }
+
+  @Test
   void leaseTagsAreReadAtCompletionAndEnqueueIsIdempotent() {
     StartedUpdate run =
         starter.start(

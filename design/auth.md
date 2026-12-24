@@ -42,8 +42,8 @@ deactivated, and both rows stay so past updates remain attributable.
 The access profile selects the token's Cedar role. `deploy` and
 `stack_lifecycle` hold `service`; `stack_lifecycle` adds
 `service_stack_lifecycle` for stack create and delete. `preview` holds
-`service_preview` instead, which grants read, `stack:EncryptSecrets`, and
-`stack:Preview` but never `stack:Lock`, so the token
+`service_preview` instead, which grants read, `stack:EncryptSecrets`,
+`stack:Preview`, and `stack:RecordPlan` but never `stack:Lock`, so the token
 cannot write state. `stack:Preview` starts a Pulumi preview and leases it; the lease route accepts it only for a
 preview the caller started, and every other update still needs `stack:Lock`.
 A preview lease writes nothing but events.

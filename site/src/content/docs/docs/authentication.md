@@ -93,7 +93,7 @@ When you mint a token on the **Service tokens** page, choose:
 
 | Setting | Options |
 | --- | --- |
-| Can | **Preview only**: `pulumi preview`, `terraform plan -lock=false`, and reading outputs and stack references. It cannot lock, apply, refresh, destroy, import, or create stacks. **Deploy**: everything a deployment pipeline runs; optionally also creating and deleting stacks. |
+| Can | **Preview and plan only**: `pulumi preview`, `terraform plan -lock=false`, reading outputs and stack references, and uploading plans for review. It cannot lock, apply, refresh, destroy, import, or create stacks. **Deploy**: everything a deployment pipeline runs; optionally also creating and deleting stacks. |
 | Stacks | **All stacks** in the organization, **All except** stacks matching your patterns, or **Only** those stacks. |
 
 A pattern is a stack or workspace name such as `prod`, or `project/stack` such
@@ -109,7 +109,7 @@ Common combinations:
 
 | Goal | Can | Stacks |
 | --- | --- | --- |
-| Pull request previews and plans, kept off production | Preview only | All except `prod, *-prod` |
+| Pull request previews and plans, kept off production | Preview and plan only | All except `prod, *-prod` |
 | Deploy anything except production | Deploy | All except `prod, *-prod` |
 | Release pipeline for one workspace | Deploy | Only `network-prod` |
 

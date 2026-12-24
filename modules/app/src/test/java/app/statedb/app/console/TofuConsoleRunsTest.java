@@ -22,10 +22,15 @@ import app.statedb.persistence.identity.User;
 import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.report.SecretSentinel;
 import app.statedb.persistence.tofu.TofuIds;
+import app.statedb.persistence.tofu.TofuPlanTest;
 import app.statedb.persistence.tofu.TofuStateVersion;
+import app.statedb.persistence.vcs.ReportDeliveryWorker;
+import app.statedb.persistence.vcs.VcsConnection;
+import app.statedb.testsupport.InMemoryVcs;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.path.json.JsonPath;
 import io.restassured.specification.RequestSpecification;
+import jakarta.inject.Inject;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -44,6 +49,10 @@ class TofuConsoleRunsTest extends DatabaseTest {
   private static final String API = "/tfe/api/v2/";
   private static final String RUNS = "/api/pulumi/stacks/" + ORG + "/-/net/updates/";
   private static final String LINEAGE = "0b7a8c4e-2f1d-4e5a-9c3b-7d6e5f4a3b2c";
+  private static final String COMMIT = "3333333333333333333333333333333333333333";
+
+  @Inject InMemoryVcs vcs;
+  @Inject ReportDeliveryWorker reports;
 
   private String cookie;
 
@@ -169,6 +178,105 @@ class TofuConsoleRunsTest extends DatabaseTest {
   }
 
   @Test
+  void aPlanFromCiShowsAsAPreviewAndReportsToItsPullRequest() {
+    createWorkspace();
+    vcs.reset();
+    vcs.addPullRequest("repo-1", 7, COMMIT, true);
+    requiringNew()
+        .run(
+            () -> {
+              VcsConnection connection = new VcsConnection();
+              connection.orgId = Organization.<Organization>find("name", ORG).singleResult().id;
+              connection.kind = "memory";
+              connection.host = "github.com";
+              connection.persistAndFlush();
+            });
+
+    JsonPath uploaded = uploadPlan(TofuPlanTest.PLAN, 201);
+    String id = uploaded.getString("data.id");
+    assertEquals(
+        "/console/" + ORG + "/-/workspaces/net/plans/" + id,
+        uploaded.getString("data.links.console"));
+    // CI retries the same upload.
+    assertEquals(id, uploadPlan(TofuPlanTest.PLAN, 201).getString("data.id"));
+
+    String body =
+        console()
+            .get(RUNS.replace("/updates/", "/previews/") + id)
+            .then()
+            .statusCode(200)
+            .extract()
+            .asString();
+    JsonPath preview = JsonPath.from(body);
+    assertEquals("preview", preview.getString("kind"));
+    assertNull(preview.get("version"));
+    assertEquals("tofu", preview.getString("workspaceKind"));
+    assertEquals("OpenTofu 1.9.0", preview.getString("runtime"));
+    assertEquals(
+        List.of("replace", "update", "create", "delete"), preview.getList("changes.changed.op"));
+    assertFalse(body.contains("plaintext"), body);
+
+    assertEquals(1, reports.deliverOnce());
+    String comment = vcs.comments().getFirst().body;
+    assertTrue(comment.contains("OpenTofu `plan`"), comment);
+    assertTrue(comment.contains("random_pet.name"), comment);
+    assertFalse(comment.contains("plaintext"), comment);
+    vcs.reset();
+  }
+
+  @Test
+  void aMergePlanMustMatchTheReviewedPlanIncludingSensitiveValues() {
+    createWorkspace();
+    JsonPath reviewed = uploadPlan(TofuPlanTest.PLAN, 201);
+    assertTrue(reviewed.getString("data.attributes.report").contains("OpenTofu `plan`"));
+    assertFalse(reviewed.getString("data.attributes.report").contains("plaintext"));
+
+    JsonPath same = verify(TofuPlanTest.PLAN, 201);
+    assertTrue(same.getBoolean("data.attributes.matches"));
+    assertEquals(
+        "/console/" + ORG + "/-/workspaces/net/plans/" + reviewed.getString("data.id"),
+        same.getString("data.links.reviewed"));
+
+    // Only the sensitive password differs, and it is masked in both plans.
+    JsonPath rotated =
+        verify(TofuPlanTest.PLAN.replace("\"new-plaintext\"", "\"other-plaintext\""), 409);
+    assertEquals(
+        "the plan differs from the plan reviewed on pull request #7",
+        rotated.getString("errors[0].detail"));
+    assertFalse(rotated.getBoolean("data.attributes.matches"));
+
+    api()
+        .contentType("application/json")
+        .body(TofuPlanTest.PLAN)
+        .post(API + "organizations/" + ORG + "/workspaces/net/plans?verify=true&pull-request=8")
+        .then()
+        .statusCode(409);
+    // No apply was made after the plan, so there is none to link.
+    api()
+        .post(
+            API
+                + "organizations/"
+                + ORG
+                + "/workspaces/net/plans/"
+                + same.getString("data.id")
+                + "/apply?prior-state-version=none")
+        .then()
+        .statusCode(409);
+  }
+
+  @Test
+  void anUploadMustBeAPlan() {
+    createWorkspace();
+    uploadPlan("{\"version\": 4}", 422);
+    api()
+        .contentType("application/json")
+        .body(TofuPlanTest.PLAN)
+        .post(API + "organizations/" + ORG + "/workspaces/net/plans?commit=abc")
+        .then()
+        .statusCode(422);
+  }
+
+  @Test
   void theConsoleAddressesAWorkspaceByTheDashSegment() {
     createWorkspace();
     console()
@@ -236,8 +344,9 @@ class TofuConsoleRunsTest extends DatabaseTest {
   }
 
   @Test
-  void aWorkspaceWithNoStateHasNothingToExport() {
+  void aWorkspaceWithOnlyPlansHasNoStateToExport() {
     createWorkspace();
+    uploadPlan(TofuPlanTest.PLAN, 201);
 
     console()
         .get("/api/workspaces/" + ORG + "/-/net")
@@ -281,6 +390,22 @@ class TofuConsoleRunsTest extends DatabaseTest {
         export.getString("deployment.outputs.password.value." + SecretSentinel.SIG_KEY));
     assertFalse(body.contains("hunter"), body);
     assertFalse(body.contains("old-key"), body);
+  }
+
+  @Test
+  void aRecordedApplyLinksTheWorkspaceToItsRepositoryButAPlanDoesNot() throws Exception {
+    String workspace = createWorkspace();
+    String plan = uploadPlan(TofuPlanTest.PLAN, 201).getString("data.id");
+    assertNull(tag("vcs:repo"), "a plan must not place the workspace in the tree");
+
+    write(workspace, state(1, "fond-cat", "old-key", "hunter1", false));
+    api().post(applyPath(plan) + "&repository=not-a-repo").then().statusCode(422);
+    api().post(applyPath(plan) + "&repository=Acme/infra&root=cloud/net/").then().statusCode(201);
+
+    assertEquals("github.com", tag("vcs:kind"));
+    assertEquals("Acme", tag("vcs:owner"));
+    assertEquals("infra", tag("vcs:repo"));
+    assertEquals("cloud/net", tag("vcs:root"));
   }
 
   @Test
@@ -405,6 +530,15 @@ class TofuConsoleRunsTest extends DatabaseTest {
         .path("tags['" + key + "']");
   }
 
+  private static String applyPath(String plan) {
+    return API
+        + "organizations/"
+        + ORG
+        + "/workspaces/net/plans/"
+        + plan
+        + "/apply?pull-request=7&prior-state-version=none";
+  }
+
   @Test
   void loginReadsTheTokensUser() {
     JsonPath account =
@@ -425,6 +559,42 @@ class TofuConsoleRunsTest extends DatabaseTest {
         .get(API + "account/details")
         .then()
         .statusCode(401);
+  }
+
+  private static JsonPath verify(String plan, int status) {
+    return JsonPath.from(
+        api()
+            .contentType("application/json")
+            .body(plan)
+            .post(
+                API
+                    + "organizations/"
+                    + ORG
+                    + "/workspaces/net/plans?cli=opentofu&verify=true&pull-request=7"
+                    + "&repository=acme/infra&commit="
+                    + "4".repeat(40))
+            .then()
+            .statusCode(status)
+            .extract()
+            .asString());
+  }
+
+  private static JsonPath uploadPlan(String plan, int status) {
+    return JsonPath.from(
+        api()
+            .contentType("application/json")
+            .body(plan)
+            .post(
+                API
+                    + "organizations/"
+                    + ORG
+                    + "/workspaces/net/plans?cli=opentofu&pull-request=7"
+                    + "&repository=acme/infra&commit="
+                    + COMMIT)
+            .then()
+            .statusCode(status)
+            .extract()
+            .asString());
   }
 
   private JsonPath run(int version) {

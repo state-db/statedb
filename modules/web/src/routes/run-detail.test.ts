@@ -158,7 +158,7 @@ describe("run detail presentation", () => {
 
   test("counts replacements without folding them into create or delete", () => {
     const direct = { summary: { resourceChanges: { replace: 2, same: 3 } } } as never;
-    expect(changeSummary(direct)).toEqual({ created: 0, updated: 0, deleted: 0, replaced: 2, unchanged: 3, imported: 0, forgotten: 0 });
+    expect(changeSummary(direct)).toEqual({ created: 0, updated: 0, deleted: 0, replaced: 2, moved: 0, unchanged: 3, outputs: 0, imported: 0, forgotten: 0 });
 
     const decomposed = {
       summary: {
@@ -170,6 +170,21 @@ describe("run detail presentation", () => {
       },
     } as never;
     expect(changeSummary(decomposed)).toMatchObject({ created: 1, replaced: 1 });
+  });
+
+  test("counts a move apart from unchanged resources", () => {
+    const moved = { summary: { resourceChanges: { move: 1 } } } as never;
+    expect(changeSummary(moved)).toEqual({
+      created: 0,
+      updated: 0,
+      deleted: 0,
+      replaced: 0,
+      moved: 1,
+      unchanged: 0,
+      outputs: 0,
+      imported: 0,
+      forgotten: 0,
+    });
   });
 
   test("preserves non-secret sibling diffs inside partially secret containers while redacting secret wrappers", () => {
