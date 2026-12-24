@@ -417,6 +417,8 @@ ACTIVE_GUEST_DIR=
 ACTIVE_CHILD_PID=
 HOST_TMP_FILE=
 MY_PROC_LSTART=
+MUTEX_HOLDER_PID=
+MUTEX_HOLDER_LSTART=
 
 vm_proc_lstart() {
   local pid=$1 out
@@ -458,47 +460,73 @@ vm_lock_mode_for_task() {
   esac
 }
 
+# Lock state is written through cat: a failed echo leaves its text in the shell's stdout buffer,
+# and the next builtin redirected to a file would flush it into that file.
+vm_lock_write() {
+  local path=$1
+  shift
+  cat >"$path" <<<"$*"
+}
+
+# Sets MUTEX_HOLDER_PID and MUTEX_HOLDER_LSTART from the last "pid lstart" line of a mutex pid file.
+vm_mutex_read_holder() {
+  local file=$1 line pid lstart
+  MUTEX_HOLDER_PID=
+  MUTEX_HOLDER_LSTART=
+  [[ -r $file ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    pid=
+    lstart=
+    read -r pid lstart <<<"$line" || true
+    if [[ $pid =~ ^[1-9][0-9]*$ ]]; then
+      MUTEX_HOLDER_PID=$pid
+      MUTEX_HOLDER_LSTART=$lstart
+    fi
+  done <"$file" 2>/dev/null || true
+}
+
+vm_mutex_reap() {
+  local mutex_dir=$1 stale="${1}.stale.$$.${RANDOM}"
+  if mv "$mutex_dir" "$stale" 2>/dev/null; then
+    rm -rf "$stale" 2>/dev/null || true
+  fi
+}
+
 vm_mutex_acquire() {
   local mutex_dir=$1
-  local no_pid_attempts=0 holder_pid holder_lstart stale
+  local no_holder_attempts=0 holder_pid holder_lstart
   [[ -n $MY_PROC_LSTART ]] || MY_PROC_LSTART=$(vm_proc_lstart "$$")
   while ! mkdir "$mutex_dir" 2>/dev/null; do
-    if [[ -f $mutex_dir/pid ]]; then
-      no_pid_attempts=0
-      holder_pid=
-      holder_lstart=
-      read -r holder_pid holder_lstart <"$mutex_dir/pid" 2>/dev/null || true
-      if [[ $holder_pid =~ ^[0-9]+$ ]] && ! vm_proc_alive "$holder_pid" "$holder_lstart"; then
-        stale="${mutex_dir}.stale.$$.${RANDOM}"
-        if mv "$mutex_dir" "$stale" 2>/dev/null; then
-          rm -rf "$stale" 2>/dev/null || true
-        fi
+    vm_mutex_read_holder "$mutex_dir/pid"
+    holder_pid=$MUTEX_HOLDER_PID
+    holder_lstart=$MUTEX_HOLDER_LSTART
+    if [[ -n $holder_pid ]]; then
+      no_holder_attempts=0
+      if ! vm_proc_alive "$holder_pid" "$holder_lstart"; then
+        vm_mutex_reap "$mutex_dir"
         continue
       fi
     else
-      ((no_pid_attempts += 1))
-      if ((no_pid_attempts >= 100)); then
-        # Stale mutex left by a process killed between mkdir and writing pid.
-        stale="${mutex_dir}.stale.$$.${RANDOM}"
-        if mv "$mutex_dir" "$stale" 2>/dev/null; then
-          rm -rf "$stale" 2>/dev/null || true
-        fi
-        no_pid_attempts=0
+      ((no_holder_attempts += 1))
+      if ((no_holder_attempts >= 100)); then
+        # Left by a process killed between mkdir and writing its pid, or with a damaged pid file.
+        vm_mutex_reap "$mutex_dir"
+        no_holder_attempts=0
         continue
       fi
     fi
     sleep 0.05
   done
-  printf '%s %s\n' "$$" "$MY_PROC_LSTART" >"$mutex_dir/.pid.$$"
+  vm_lock_write "$mutex_dir/.pid.$$" "$$ $MY_PROC_LSTART"
   mv "$mutex_dir/.pid.$$" "$mutex_dir/pid"
 }
 
 vm_mutex_release() {
-  local mutex_dir=$1 holder_pid _rest
+  local mutex_dir=$1
   [[ -d $mutex_dir ]] || return 0
   if [[ -f $mutex_dir/pid ]]; then
-    read -r holder_pid _rest <"$mutex_dir/pid" 2>/dev/null || holder_pid=
-    [[ $holder_pid == "$$" ]] || return 0
+    vm_mutex_read_holder "$mutex_dir/pid"
+    [[ $MUTEX_HOLDER_PID == "$$" ]] || return 0
   fi
   rm -rf "$mutex_dir" 2>/dev/null || true
 }
@@ -634,6 +662,9 @@ host_cleanup() {
   local rc=$?
   # Ignore repeated signals while cleaning up so the mutex and guest workspace are always released.
   trap '' HUP INT TERM
+  # Text a failed echo left in the stdout buffer would otherwise surface in later $(...) captures.
+  exec >/dev/null
+  printf '\n'
   if [[ -n $HOST_TMP_FILE ]]; then
     rm -f "$HOST_TMP_FILE" 2>/dev/null || true
     HOST_TMP_FILE=
@@ -684,10 +715,10 @@ acquire_vm_lock() {
   fi
   [[ $seq =~ ^[0-9]+$ ]] || seq=0
   ((seq += 1))
-  printf '%s\n' "$seq" >"$root/seq"
+  vm_lock_write "$root/seq" "$seq"
   ticket_name=$(printf '%012d-%s-%s' "$seq" "$mode" "$token")
   VM_LOCK_TICKET="$root/queue/$ticket_name"
-  printf '%s %s %s %s\n' "$$" "$mode" "$task" "$MY_PROC_LSTART" >"$VM_LOCK_TICKET"
+  vm_lock_write "$VM_LOCK_TICKET" "$$ $mode $task $MY_PROC_LSTART"
   vm_mutex_release "$root/mutex"
 
   local last_notice= first_ticket excl_count shared_count granted active_desc notice slot active_target

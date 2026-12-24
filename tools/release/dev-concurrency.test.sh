@@ -11,6 +11,13 @@ cleanup() {
   pids=$(jobs -p 2>/dev/null || true)
   if [[ -n $pids ]]; then
     kill $pids 2>/dev/null || true
+  fi
+  # run_dev jobs are subshells, and a dev wedged on the lock ignores TERM, so end them by path.
+  if pkill -f "$fixture/" 2>/dev/null; then
+    sleep 1
+    pkill -KILL -f "$fixture/" 2>/dev/null || true
+  fi
+  if [[ -n $pids ]]; then
     wait $pids 2>/dev/null || true
   fi
   rm -rf "$fixture" "$ws_prefix" "${ws_prefix}."*
@@ -135,6 +142,16 @@ shell)
       task=$arg
     done
     run_id=${TEST_RUN_ID:-$task}
+    # The guest command is a process group leader, where util-linux setsid forks and, without
+    # --wait, exits 0 before the task finishes.
+    setsid_waits=false
+    for ((i = 1; i < $#; i++)); do
+      if [[ ${!i} == setsid ]]; then
+        next=$((i + 1))
+        [[ ${!next} == --wait || ${!next} == -w ]] && setsid_waits=true
+        break
+      fi
+    done
     log_event "start:$run_id:$guest_dir"
 
     if [[ -n ${TEST_WRITE_PGID:-} ]]; then
@@ -175,6 +192,7 @@ shell)
 
     if [[ -n ${TEST_FAIL_EXIT:-} ]]; then
       log_event "fail:$run_id:$guest_dir"
+      $setsid_waits || exit 0
       exit "$TEST_FAIL_EXIT"
     fi
 
@@ -214,6 +232,10 @@ wait_for_file() {
     ((waited += 1))
     if ((waited > 600)); then
       echo "dev-concurrency.test: timed out waiting for $path" >&2
+      for f in "$fixture"/*.out "$fixture"/*.err; do
+        [[ -s $f ]] && { echo "-- $f" >&2; cat "$f" >&2; }
+      done
+      find "$fixture/locks" -exec ls -ld {} + >&2 || true
       exit 1
     fi
   done
@@ -230,6 +252,32 @@ wait_for_pattern() {
       exit 1
     fi
   done
+}
+
+wait_until_exited() {
+  local pid=$1 label=$2 waited=0 state
+  while true; do
+    state=$(ps -o stat= -p "$pid" 2>/dev/null || true)
+    [[ -z $state || $state == Z* ]] && break
+    sleep 0.05
+    ((waited += 1))
+    if ((waited > 400)); then
+      echo "dev-concurrency.test: $label did not finish; the VM lock is wedged" >&2
+      [[ -z ${3:-} ]] || cat "$3" >&2
+      find "$fixture/locks" -type f -exec sh -c 'for f; do echo "-- $f"; cat "$f"; done' sh {} + >&2
+      exit 1
+    fi
+  done
+  LAST_EXIT=0
+  wait "$pid" 2>/dev/null || LAST_EXIT=$?
+}
+
+assert_ran_clean() {
+  local run_id=$1 label=$2
+  if ((LAST_EXIT != 0)) || ! grep -F -- "start:$run_id:" "$fixture/events.log" >/dev/null; then
+    echo "dev-concurrency.test: $label did not run to completion (exit $LAST_EXIT)" >&2
+    exit 1
+  fi
 }
 
 assert_line_before() {
@@ -362,10 +410,13 @@ weblock_dir=$(awk -F: '$1 == "start" && $2 == "weblock1" { print $3 }' "$fixture
   exit 1
 }
 
-# 5. Failing guest task still cleans up its workspace and releases the VM lock.
+# 5. Failing guest task exits with its status, cleans up its workspace, and releases the VM lock.
 : >"$fixture/events.log"
-if TEST_RUN_ID=fail1 TEST_FAIL_EXIT=7 run_dev quick >"$fixture/fail1.out" 2>"$fixture/fail1.err"; then
-  echo "dev-concurrency.test: failing task unexpectedly succeeded" >&2
+fail_status=0
+TEST_RUN_ID=fail1 TEST_FAIL_EXIT=7 run_dev quick >"$fixture/fail1.out" 2>"$fixture/fail1.err" ||
+  fail_status=$?
+if ((fail_status != 7)); then
+  echo "dev-concurrency.test: failing task exited $fail_status, expected the guest's 7" >&2
   exit 1
 fi
 fail_dir=$(awk -F: '$1 == "fail" && $2 == "fail1" { print $3 }' "$fixture/events.log")
@@ -485,5 +536,78 @@ if STATEDB_VM_LOCK_POLL_SECONDS=nope run_dev quick >"$fixture/bad-poll.out" 2>"$
   exit 1
 fi
 grep -F -- "STATEDB_VM_LOCK_POLL_SECONDS must be a non-negative number" "$fixture/bad-poll.err" >/dev/null
+
+# 10. A malformed mutex pid file never wedges the lock, and never takes a live holder's mutex.
+lock_root="$fixture/locks/test-verify-vm"
+sleep 0 &
+gone_pid=$!
+wait "$gone_pid"
+
+# A waiter whose stdout reader is gone fails at its first notice and must leave a usable mutex.
+: >"$fixture/events.log"
+TEST_RUN_ID=hold TEST_SIGNAL_STARTED="$fixture/state/hold.started" \
+  TEST_WAIT_FOR_FILE="$fixture/state/hold.release" \
+  run_dev check >"$fixture/hold.out" 2>"$fixture/hold.err" &
+hold_pid=$!
+wait_for_file "$fixture/state/hold.started"
+mkfifo "$fixture/state/deaf.fifo"
+(trap '' PIPE; TEST_RUN_ID=deaf run_dev quick >"$fixture/state/deaf.fifo" 2>"$fixture/deaf.err") &
+deaf_pid=$!
+: <"$fixture/state/deaf.fifo"
+wait_until_exited "$deaf_pid" "quick run with a broken stdout" "$fixture/deaf.err"
+if ((LAST_EXIT == 0)) || [[ -e $lock_root/mutex ]] || [[ -n $(ls -A "$lock_root/queue") ]]; then
+  echo "dev-concurrency.test: a broken stdout left lock state behind (exit $LAST_EXIT):" >&2
+  ls -A "$lock_root/queue" "$lock_root/mutex" >&2 || true
+  cat "$lock_root/mutex/pid" >&2 || true
+  exit 1
+fi
+: >"$fixture/state/hold.release"
+wait_until_exited "$hold_pid" "exclusive run releasing its lock"
+((LAST_EXIT == 0)) || {
+  echo "dev-concurrency.test: exclusive run failed after a waiter's stdout broke (exit $LAST_EXIT)" >&2
+  exit 1
+}
+TEST_RUN_ID=after-deaf run_dev quick >"$fixture/after-deaf.out" 2>"$fixture/after-deaf.err" &
+after_deaf_pid=$!
+wait_until_exited "$after_deaf_pid" "quick run after a broken-stdout waiter"
+assert_ran_clean after-deaf "quick run after a broken-stdout waiter"
+
+# A pid file with the wait notice ahead of a dead holder's line is reclaimed.
+rm -rf "$lock_root/mutex"
+mkdir -p "$lock_root/mutex"
+printf '==> waiting for test-verify-vm (shared lock for quick; active: quick[1])\n%s Fri Dec 18 17:07:03 2026\n' \
+  "$gone_pid" >"$lock_root/mutex/pid"
+TEST_RUN_ID=after-notice run_dev quick >"$fixture/after-notice.out" 2>"$fixture/after-notice.err" &
+after_notice_pid=$!
+wait_until_exited "$after_notice_pid" "quick run behind a pid file with a leading notice"
+assert_ran_clean after-notice "quick run behind a pid file with a leading notice"
+
+# A pid file with no holder in it is reclaimed once the creator could not still be writing it.
+rm -rf "$lock_root/mutex"
+mkdir -p "$lock_root/mutex"
+printf 'not a holder\n0 \n' >"$lock_root/mutex/pid"
+TEST_RUN_ID=after-garbage run_dev quick >"$fixture/after-garbage.out" 2>"$fixture/after-garbage.err" &
+after_garbage_pid=$!
+wait_until_exited "$after_garbage_pid" "quick run behind an unreadable pid file"
+assert_ran_clean after-garbage "quick run behind an unreadable pid file"
+
+# The same damaged file naming a live holder keeps its mutex, well past the unreadable-file grace.
+my_lstart=$(LC_ALL=C ps -o lstart= -p "$$" | awk '{$1=$1; print}')
+rm -rf "$lock_root/mutex"
+mkdir -p "$lock_root/mutex"
+printf '==> waiting for test-verify-vm (shared lock for quick; active: quick[1])\n  %s   %s \n' \
+  "$$" "$my_lstart" >"$lock_root/mutex/pid"
+: >"$fixture/events.log"
+TEST_RUN_ID=behind-live run_dev quick >"$fixture/behind-live.out" 2>"$fixture/behind-live.err" &
+behind_live_pid=$!
+sleep 7
+kill -0 "$behind_live_pid" && [[ -d $lock_root/mutex ]] &&
+  ! grep -F -- 'start:behind-live:' "$fixture/events.log" >/dev/null || {
+  echo "dev-concurrency.test: a waiter took a mutex held by a live process" >&2
+  exit 1
+}
+rm -rf "$lock_root/mutex"
+wait_until_exited "$behind_live_pid" "quick run after the live holder released the mutex"
+assert_ran_clean behind-live "quick run after the live holder released the mutex"
 
 echo "dev concurrency checks passed"
