@@ -35,6 +35,8 @@ import java.util.UUID;
  * @param totalsSource whether {@code totals} is the engine's summary or counted from {@code
  *     resources} because the run ended without one
  * @param resources the resources that changed, in engine order
+ * @param destructive the deletes and replacements among all changes, including any beyond {@code
+ *     resources}
  * @param diagnostics counts of diagnostic events by severity
  * @param startedAt when the run started
  * @param endedAt when it ended, or null while in progress
@@ -53,6 +55,7 @@ public record ChangeReport(
     Map<Bucket, Integer> totals,
     CountSource totalsSource,
     List<ResourceChange> resources,
+    Destructive destructive,
     Map<DiagnosticSeverity, Integer> diagnostics,
     Instant startedAt,
     Instant endedAt,
@@ -66,6 +69,7 @@ public record ChangeReport(
     totals = totals == null ? Map.of() : Map.copyOf(totals);
     Objects.requireNonNull(totalsSource, "totalsSource");
     resources = resources == null ? List.of() : List.copyOf(resources);
+    destructive = destructive == null ? Destructive.NONE : destructive;
     diagnostics = diagnostics == null ? Map.of() : Map.copyOf(diagnostics);
   }
 
@@ -92,6 +96,7 @@ public record ChangeReport(
             totals,
             totalsSource,
             resources,
+            destructive,
             diagnostics,
             startedAt,
             endedAt,
@@ -195,17 +200,45 @@ public record ChangeReport(
       }
       return totals;
     }
+  }
 
-    /** Counts rows, for a run the engine never summarized. */
-    public static Map<Bucket, Integer> count(List<ResourceChange> resources) {
-      Map<Bucket, Integer> totals = new EnumMap<>(Bucket.class);
-      for (ResourceChange resource : resources) {
-        Bucket bucket = of(resource.op());
-        if (bucket != null) {
-          totals.merge(bucket, 1, Integer::sum);
-        }
+  /** The run's deletes and replacements, for the callout that opens a report. */
+  public record Destructive(
+      int replaces, int deletes, int discards, int stateful, List<DestructiveChange> resources) {
+
+    public static final Destructive NONE = new Destructive(0, 0, 0, 0, List.of());
+
+    public Destructive {
+      resources = resources == null ? List.of() : List.copyOf(resources);
+    }
+
+    public int total() {
+      return replaces + deletes + discards;
+    }
+
+    public boolean isEmpty() {
+      return total() == 0;
+    }
+  }
+
+  /** One deleted or replaced resource. */
+  public record DestructiveChange(
+      String urn,
+      String type,
+      String name,
+      Op op,
+      boolean stateful,
+      List<String> replaceReasons,
+      int moreReplaceReasons) {
+
+    public DestructiveChange {
+      urn = ReportText.requireNeutralized(urn, ReportLimits.MAX_FIELD_CODE_POINTS, "urn");
+      type = ReportText.requireNeutralized(type, ReportLimits.MAX_FIELD_CODE_POINTS, "type");
+      name = ReportText.requireNeutralized(name, ReportLimits.MAX_FIELD_CODE_POINTS, "name");
+      replaceReasons = replaceReasons == null ? List.of() : List.copyOf(replaceReasons);
+      for (String reason : replaceReasons) {
+        ReportText.requireNeutralized(reason, ReportLimits.MAX_FIELD_CODE_POINTS, "replaceReason");
       }
-      return totals;
     }
   }
 
@@ -349,6 +382,15 @@ public record ChangeReport(
       return switch (this) {
         case SAME, READ, READ_REPLACEMENT, DIFF, EXTEND_PARAMETERIZE, UNKNOWN -> false;
         default -> true;
+      };
+    }
+
+    /** Whether this op deletes the resource or drops it from state. */
+    public boolean isDestructive() {
+      return switch (this) {
+        case DELETE, REPLACE, CREATE_REPLACEMENT, DELETE_REPLACED, DISCARD, DISCARD_REPLACED ->
+            true;
+        default -> false;
       };
     }
 

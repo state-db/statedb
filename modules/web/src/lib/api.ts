@@ -460,6 +460,10 @@ export interface RunResourceChange {
   name: string;
   op: string;
   properties: RunPropertyChange[];
+  /** The type holds data, so deleting or replacing it can lose that data. */
+  stateful: boolean;
+  /** For a replacement, the properties that force it. */
+  replaceReasons: string[];
 }
 
 export interface RunPropertyChange {

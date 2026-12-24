@@ -29,6 +29,12 @@ public record ReportLimits(
   /** The construction-time ceiling for every report string. */
   public static final int MAX_FIELD_CODE_POINTS = 256;
 
+  /** Resources a destructive-change callout names before "and N more". */
+  public static final int MAX_CALLOUT_RESOURCES = 10;
+
+  /** Replacement-forcing paths named per resource; a reviewer needs the first few, not all. */
+  public static final int MAX_REPLACE_REASONS = 3;
+
   /**
    * Bounds chosen for a pull-request comment.
    *

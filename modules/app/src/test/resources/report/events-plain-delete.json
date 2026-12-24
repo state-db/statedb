@@ -1,0 +1,49 @@
+[
+  {
+    "sequence": 1,
+    "timestamp": 0,
+    "resourcePreEvent": {
+      "metadata": {
+        "op": "create",
+        "urn": "urn:pulumi:dev::shop::aws:sns/topic:Topic::alerts",
+        "type": "aws:sns/topic:Topic",
+        "new": {
+          "inputs": {
+            "name": "alerts"
+          }
+        },
+        "detailedDiff": null
+      }
+    }
+  },
+  {
+    "sequence": 2,
+    "timestamp": 0,
+    "resourcePreEvent": {
+      "metadata": {
+        "op": "delete",
+        "urn": "urn:pulumi:dev::shop::aws:sns/topic:Topic::legacy-alerts",
+        "type": "aws:sns/topic:Topic",
+        "old": {
+          "inputs": {},
+          "outputs": {}
+        },
+        "detailedDiff": null
+      }
+    }
+  },
+  {
+    "sequence": 3,
+    "timestamp": 0,
+    "summaryEvent": {
+      "durationSeconds": 0,
+      "isPreview": true,
+      "maybeCorrupt": false,
+      "resourceChanges": {
+        "create": 1,
+        "delete": 1
+      },
+      "result": "succeeded"
+    }
+  }
+]

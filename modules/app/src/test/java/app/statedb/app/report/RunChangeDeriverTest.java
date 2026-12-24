@@ -70,6 +70,80 @@ class RunChangeDeriverTest {
   }
 
   @Test
+  void namesWhatForcesAReplacementAndMarksStatefulTypes() throws Exception {
+    String urn = "urn:pulumi:dev::app::aws:rds/instance:Instance::db";
+    JsonNode create =
+        mapper.readTree(
+            """
+            {"op":"create-replacement","urn":"%s","type":"aws:rds/instance:Instance",
+             "keys":["engine","__meta","secretKey"],
+             "old":{"inputs":{},"hideDiffs":["secretKey"]},"new":{"inputs":{}},
+             "detailedDiff":{
+               "engine":{"diffKind":"update-replace","inputDiff":true},
+               "storage.size":{"diffKind":"update-replace","inputDiff":true},
+               "tags":{"diffKind":"update","inputDiff":true}}}
+            """
+                .formatted(urn));
+    JsonNode delete =
+        mapper.readTree(
+            """
+            {"op":"delete-replaced","urn":"%s","type":"aws:rds/instance:Instance",
+             "old":{"inputs":{}}}
+            """
+                .formatted(urn));
+    JsonNode update =
+        mapper.readTree(
+            """
+            {"op":"update","urn":"urn:pulumi:dev::app::aws:sns/topic:Topic::t",
+             "type":"aws:sns/topic:Topic","keys":["name"],
+             "detailedDiff":{"name":{"diffKind":"update-replace","inputDiff":true}}}
+            """);
+
+    RunChanges changes =
+        deriver.derive(
+            List.of(
+                event(1, "resourcePre", create),
+                event(2, "resourcePre", delete),
+                event(3, "resourcePre", update)),
+            32,
+            false);
+
+    RunChanges.ResourceChange db = changes.changed().getFirst();
+    assertEquals("replace", db.op());
+    assertTrue(db.stateful());
+    assertEquals(List.of("engine", "storage.size"), db.replaceReasons());
+    RunChanges.ResourceChange topic = changes.changed().get(1);
+    assertFalse(topic.stateful());
+    assertEquals(List.of(), topic.replaceReasons(), "only a replacement has reasons");
+  }
+
+  @Test
+  void aHiddenPathNamedOnAnyStepNeverReachesTheReplaceReasons() throws Exception {
+    String urn = "urn:pulumi:dev::app::aws:rds/instance:Instance::db";
+    JsonNode create =
+        mapper.readTree(
+            """
+            {"op":"create-replacement","urn":"%s","type":"aws:rds/instance:Instance",
+             "keys":["token","engine"],"old":{"inputs":{},"hideDiffs":["token"]},"new":{"inputs":{}}}
+            """
+                .formatted(urn));
+    JsonNode delete =
+        mapper.readTree(
+            """
+            {"op":"delete-replaced","urn":"%s","type":"aws:rds/instance:Instance",
+             "old":{"inputs":{"engine":1}},
+             "detailedDiff":{"engine":{"diffKind":"update-replace","inputDiff":true}}}
+            """
+                .formatted(urn));
+
+    RunChanges changes =
+        deriver.derive(
+            List.of(event(1, "resourcePre", create), event(2, "resourcePre", delete)), 32, false);
+
+    assertEquals(List.of("engine"), changes.changed().getFirst().replaceReasons());
+  }
+
+  @Test
   void aPathHiddenOnOneStepIsAbsentFromAnotherStepsDiff() throws Exception {
     String urn = "urn:pulumi:dev::app::aws:rds/instance:Instance::db";
     JsonNode create =
@@ -98,6 +172,7 @@ class RunChangeDeriverTest {
             .changed()
             .getFirst();
 
+    assertEquals(List.of("engine"), db.replaceReasons());
     assertEquals(
         List.of("engine"), db.properties().stream().map(RunChanges.PropertyChange::path).toList());
   }
@@ -118,9 +193,40 @@ class RunChangeDeriverTest {
     RunChanges.ResourceChange thing =
         deriver.derive(List.of(event(1, "resourcePre", metadata)), 32, false).changed().getFirst();
 
+    assertEquals(List.of("users[0].name"), thing.replaceReasons());
     assertEquals(
         List.of("users[0].name"),
         thing.properties().stream().map(RunChanges.PropertyChange::path).toList());
+  }
+
+  @Test
+  void aReplacementReasonSurvivesAStepWhoseDiffIsEmpty() throws Exception {
+    String urn = "urn:pulumi:dev::app::aws:rds/instance:Instance::db";
+    JsonNode create =
+        mapper.readTree(
+            """
+            {"op":"create-replacement","urn":"%s","type":"aws:rds/instance:Instance",
+             "detailedDiff":{"engine":{"diffKind":"update-replace","inputDiff":true}}}
+            """
+                .formatted(urn));
+    JsonNode delete =
+        mapper.readTree(
+            """
+            {"op":"delete-replaced","urn":"%s","type":"aws:rds/instance:Instance",
+             "old":{"inputs":{"engine":1}},"detailedDiff":{}}
+            """
+                .formatted(urn));
+
+    RunChanges.ResourceChange db =
+        deriver
+            .derive(
+                List.of(event(1, "resourcePre", create), event(2, "resourcePre", delete)),
+                32,
+                false)
+            .changed()
+            .getFirst();
+
+    assertEquals(List.of("engine"), db.replaceReasons());
   }
 
   @Test

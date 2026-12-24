@@ -95,6 +95,37 @@ Compaction folds journal entries into a new snapshot in the background. The
 table lists pending, active, completed, and failed jobs; a failed job shows its
 last error and retry count. Compaction does not block the CLI, so queued jobs are no reason to delay an update.
 
+## Pull request reports
+
+When an organization connects the statedb GitHub App on the **Integrations**
+page, statedb comments a report on a pull request when a preview or update runs
+on its head commit and the stack's `vcs:*` tags name its repository. Pulumi
+records the commit when it recognizes the CI system, or from the `PULUMI_CI_*`
+variables when `PULUMI_CI_SYSTEM` is set.
+
+When a preview deletes, replaces, or discards resources, the report and the
+preview's console page open with a callout above the change list. It counts
+each kind and names up to ten resources by name, type, and action, then how
+many more there are. A replacement lists up to three properties that force it,
+from the engine's replacement keys and replace diffs. Resources whose type
+holds data, such as databases, buckets, queues, disks, key stores, DNS zones,
+and Kubernetes volumes and namespaces, are listed first under a stronger
+caution. statedb decides this from the type token alone; the types are listed
+in [`StatefulTypes`](https://github.com/state-db/statedb/blob/main/modules/persistence/src/main/java/app/statedb/persistence/report/StatefulTypes.java).
+
+To keep a reviewed preview from turning into an unreviewed `pulumi up`:
+
+- Run pull request previews with a **Preview only** service token,
+  which cannot lock or write state.
+- Keep the deploy token as a secret of a GitHub environment that only the
+  default branch can deploy to, with required reviewers, and run `pulumi up` in
+  that environment. Required reviewers depend on the repository's GitHub plan:
+  every plan offers them for public repositories, but private and internal
+  repositories need GitHub Enterprise.
+- Ask reviewers to read the callout before approving. A caution about a
+  stateful resource calls for a backup or snapshot, or the `protect` resource
+  option, before the change goes ahead.
+
 ## Personal CLI tokens
 
 **Tokens** creates a personal CLI token for your own use. It lasts 24 hours and

@@ -1,5 +1,13 @@
 ### Pulumi `preview` — `shop-org/shop/dev`
 
+> [!CAUTION]
+> **This preview deletes or replaces 1 stateful resource. Data in it can be lost; check backups before applying.**
+>
+> **Destructive changes:** 1 replace · 1 delete
+>
+> - **replace** `jobs` · `aws:sqs/queue:Queue` · **stateful** · forced by `fifoQueue`
+> - **delete** `legacy` · `aws:sns/topic:Topic`
+
 **Succeeded**
 
 **Resources:** `+1` create · `~2` update · `-1` delete · `±1` replace · `=1` unchanged

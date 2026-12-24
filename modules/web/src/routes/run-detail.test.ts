@@ -101,6 +101,8 @@ describe("run detail presentation", () => {
         type: metadata.type,
         name: "worker",
         op: "update",
+        stateful: false,
+        replaceReasons: [],
         properties: [
           { path: "environment", kind: "update", internal: false, secret: false, oldPresent: false, oldValue: null, newPresent: false, newValue: null },
           { path: "timeout", kind: "update", internal: false, secret: false, oldPresent: false, oldValue: null, newPresent: false, newValue: null },
@@ -139,6 +141,8 @@ describe("run detail presentation", () => {
         type: "aws:s3/bucket:Bucket",
         name: "assets",
         op: "replace",
+        stateful: false,
+        replaceReasons: [],
         properties: [],
       }],
     });

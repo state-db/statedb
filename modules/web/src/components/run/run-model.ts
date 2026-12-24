@@ -250,6 +250,70 @@ export function resolveRunSummary(run: RunDetail): {
   };
 }
 
+export const DESTRUCTIVE_CALLOUT_LIMIT = 10;
+const REPLACE_REASON_LIMIT = 3;
+
+export interface DestructiveItem {
+  change: RunResourceChange;
+  verb: string;
+  reasons: string[];
+  moreReasons: number;
+}
+
+export interface DestructiveSummary {
+  replaces: number;
+  deletes: number;
+  discards: number;
+  stateful: number;
+  items: DestructiveItem[];
+  more: number;
+}
+
+/** The deletes and replacements the report's callout names: stateful, then delete, replace, forget. */
+export function destructiveSummary(changed: RunResourceChange[]): DestructiveSummary | null {
+  const discardVerb = "forget";
+  const destructive: { change: RunResourceChange; verb: string }[] = [];
+  for (const change of changed) {
+    const category = canonicalOperationCategory(change.op);
+    if (category === "delete" || category === "replace") destructive.push({ change, verb: category });
+    else if (change.op === "discard") destructive.push({ change, verb: discardVerb });
+  }
+  if (destructive.length === 0) return null;
+  const count = (verb: string) => destructive.filter((entry) => entry.verb === verb).length;
+  const verbRank = (verb: string) => (verb === "delete" ? 0 : verb === "replace" ? 1 : 2);
+  // A forget leaves the object in place, so only a delete or replace can lose a stateful one's data.
+  const dataLoss = (entry: { change: RunResourceChange; verb: string }) =>
+    entry.change.stateful && entry.verb !== discardVerb;
+  const ordered = [...destructive].sort(
+    (a, b) => Number(dataLoss(b)) - Number(dataLoss(a)) || verbRank(a.verb) - verbRank(b.verb),
+  );
+  const items = ordered.slice(0, DESTRUCTIVE_CALLOUT_LIMIT).map(({ change, verb }) => ({
+    change,
+    verb,
+    reasons: change.replaceReasons.slice(0, REPLACE_REASON_LIMIT),
+    moreReasons: Math.max(0, change.replaceReasons.length - REPLACE_REASON_LIMIT),
+  }));
+  return {
+    replaces: count("replace"),
+    deletes: count("delete"),
+    discards: count(discardVerb),
+    stateful: destructive.filter(dataLoss).length,
+    items,
+    more: destructive.length - items.length,
+  };
+}
+
+export function formatDestructiveCounts(summary: DestructiveSummary): string {
+  const parts: string[] = [];
+  const add = (count: number, verb: string) => {
+    if (count > 0) parts.push(`${count} ${verb}${count === 1 ? "" : "s"}`);
+  };
+  add(summary.replaces, "replace");
+  add(summary.deletes, "delete");
+  add(summary.discards, "forget");
+  return parts.join(" · ");
+}
+
 export function canonicalOperationCategory(op: string): Exclude<OperationFilter, "all"> {
   if (op === "create") return "create";
   if (op === "update") return "update";
