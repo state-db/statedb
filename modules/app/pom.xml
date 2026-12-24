@@ -240,6 +240,19 @@
                     </execution>
                 </executions>
             </plugin>
+            <!-- Applications that embed this module, such as the CLI smoke tests, discover its providers. -->
+            <plugin>
+                <groupId>io.smallrye</groupId>
+                <artifactId>jandex-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>make-index</id>
+                        <goals>
+                            <goal>jandex</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 

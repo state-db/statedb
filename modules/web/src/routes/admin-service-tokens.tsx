@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { toast } from "@ui-sdk/react/toast";
 import { formatDistanceToNow } from "date-fns";
 import { KeyRound, Trash2 } from "lucide-react";
-import { useMemo, useRef, useState, type Ref } from "react";
+import { Fragment, useDeferredValue, useMemo, useRef, useState, type Ref } from "react";
 
 import { OneTimeTokenDialog } from "@/components/console/OneTimeTokenDialog";
 import {
@@ -22,7 +22,13 @@ import {
   type SdkColumn,
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
-import { api, type CurrentUser, type MintedServiceAccount, type ServiceAccount } from "@/lib/api";
+import {
+  api,
+  type CurrentUser,
+  type MintedServiceAccount,
+  type ServiceAccount,
+  type StackScopeMode,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export type ServiceAccountFilter = "active" | "inactive" | "all";
@@ -69,6 +75,40 @@ const FILTERS: { value: ServiceAccountFilter; label: string }[] = [
   { value: "inactive", label: "Inactive" },
   { value: "all", label: "All" },
 ];
+
+type TokenCan = "preview" | "deploy";
+
+const CAN_OPTIONS: { value: TokenCan; label: string }[] = [
+  { value: "preview", label: "Preview only" },
+  { value: "deploy", label: "Deploy" },
+];
+
+const SCOPE_OPTIONS: { value: StackScopeMode; label: string }[] = [
+  { value: "all", label: "All stacks" },
+  { value: "except", label: "All except" },
+  { value: "only", label: "Only" },
+];
+
+/** Splits patterns as an operator types them, comma- or space-separated. */
+export function stackPatterns(value: string): string[] {
+  return value.split(/[\s,]+/).filter(Boolean);
+}
+
+/** The stacks a token reaches, e.g. "All except prod, *-prod"; lines break only between patterns. */
+function StackScopeSummary({ account }: { account: Pick<ServiceAccount, "stackScope" | "stackPatterns"> }) {
+  if (account.stackScope === "all") return <span className="whitespace-nowrap">All stacks</span>;
+  return (
+    <span className="text-xs">
+      <span className="whitespace-nowrap">{account.stackScope === "except" ? "All except" : "Only"}</span>{" "}
+      {account.stackPatterns.map((pattern, index) => (
+        <Fragment key={pattern}>
+          {index > 0 && ", "}
+          <code className="font-mono whitespace-nowrap">{pattern}</code>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
 
 const EXPIRY_OPTIONS: { value: "30" | "90" | "365"; label: string }[] = [
   { value: "30", label: "30 days" },
@@ -118,9 +158,27 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-medium">{account.name}</span>
             <SdkToneBadge tone="outline">#{serviceTokenShortId(account.tokenId)}</SdkToneBadge>
+          </div>
+        ),
+      },
+      {
+        id: "can",
+        header: "Can",
+        cell: (account) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {account.accessProfile === "preview" ? (
+              <SdkToneBadge tone="outline">Preview only</SdkToneBadge>
+            ) : (
+              <SdkToneBadge tone="secondary">Deploy</SdkToneBadge>
+            )}
             {account.accessProfile === "stack-lifecycle" && <SdkToneBadge>Create &amp; delete</SdkToneBadge>}
           </div>
         ),
+      },
+      {
+        id: "stacks",
+        header: "Stacks",
+        cell: (account) => <StackScopeSummary account={account} />,
       },
       {
         id: "org",
@@ -137,12 +195,6 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
         id: "createdBy",
         header: "Created by",
         cell: (account) => actor(account.createdByName, account.createdByEmail, account.createdById ?? "Unknown"),
-      },
-      {
-        id: "created",
-        header: "Created",
-        sortValue: (account) => account.createdAt,
-        cell: (account) => <SdkTimestamp value={account.createdAt} className="whitespace-nowrap" />,
       },
       {
         id: "expires",
@@ -342,14 +394,31 @@ function MintDialog({
   const [name, setName] = useState("");
   const [org, setOrg] = useState("");
   const [expiry, setExpiry] = useState<"30" | "90" | "365">("90");
+  const [can, setCan] = useState<TokenCan>("deploy");
   const [stackLifecycle, setStackLifecycle] = useState(false);
+  const [scope, setScope] = useState<StackScopeMode>("all");
+  const [patternText, setPatternText] = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const patterns = stackPatterns(patternText);
+  const deferredPatterns = useDeferredValue(patterns.join(","));
+  const reach = useQuery({
+    queryKey: ["service-accounts", "reach", org, scope, deferredPatterns],
+    queryFn: () =>
+      api.serviceAccounts.reach(org, {
+        stackScope: scope,
+        stackPatterns: scope === "all" ? [] : stackPatterns(deferredPatterns),
+      }),
+    enabled: Boolean(org) && (scope === "all" || deferredPatterns.length > 0),
+    retry: false,
+  });
   const mint = useMutation({
     mutationFn: () =>
       api.serviceAccounts.create(org, {
         name: name.trim(),
         expiresInDays: Number(expiry) as 30 | 90 | 365,
-        accessProfile: stackLifecycle ? "stack-lifecycle" : "deploy",
+        accessProfile: can === "preview" ? "preview" : stackLifecycle ? "stack-lifecycle" : "deploy",
+        stackScope: scope,
+        stackPatterns: scope === "all" ? [] : patterns,
       }),
     onSuccess: onMinted,
     meta: { errorToast: true, fallbackError: "Could not mint token" },
@@ -367,7 +436,7 @@ function MintDialog({
       }
       triggerDisabled={organizations.length === 0}
       title="Mint a service token"
-      description="Creates an org-scoped CI identity. Choose whether it can manage stack lifecycle."
+      description="Creates an org-scoped CI identity. Choose what it can do and which stacks it reaches; both are fixed once it is minted."
       submitLabel={`Mint token for ${org || "organization"}`}
       pending={mint.isPending}
       onOpenChange={(open) => {
@@ -375,12 +444,15 @@ function MintDialog({
         setName("");
         setOrg(initialOrg);
         setExpiry("90");
+        setCan("deploy");
         setStackLifecycle(false);
+        setScope("all");
+        setPatternText("");
         setSubmitted(false);
       }}
       onSubmit={async () => {
         setSubmitted(true);
-        if (!name.trim() || !org) return false;
+        if (!name.trim() || !org || (scope !== "all" && patterns.length === 0)) return false;
         await mint.mutateAsync();
       }}
     >
@@ -416,17 +488,84 @@ function MintDialog({
         onValueChange={setExpiry}
         className="h-9 w-full text-sm"
       />
-      <div className="flex flex-col gap-1">
-        <SdkCheckbox
-          label="Allow this token to create and delete stacks"
-          checked={stackLifecycle}
-          onCheckedChange={setStackLifecycle}
-        />
-        <p className="pl-6 text-xs text-muted-foreground">
-          Intended for migrations and stack bootstrap. It still cannot rename or retag stacks, manage the
-          organization, or act outside the selected organization.
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium">Can</span>
+        <SdkSegmentedTabs label="Choose what the token can do" options={CAN_OPTIONS} value={can} onValueChange={setCan} />
+        <p className="text-xs text-muted-foreground">
+          {can === "preview"
+            ? "Runs pulumi preview, reading state and secrets. It cannot lock, apply, or write state."
+            : "Runs previews and deployments."}
         </p>
       </div>
+      {can === "deploy" && (
+        <div className="flex flex-col gap-1">
+          <SdkCheckbox
+            label="Allow this token to create and delete stacks"
+            checked={stackLifecycle}
+            onCheckedChange={setStackLifecycle}
+          />
+          <p className="pl-6 text-xs text-muted-foreground">
+            Intended for migrations and stack bootstrap. It still cannot rename or retag stacks, manage the
+            organization, or act outside the selected organization.
+          </p>
+        </div>
+      )}
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium">Stacks</span>
+        <SdkSegmentedTabs
+          label="Choose which stacks the token reaches"
+          options={SCOPE_OPTIONS}
+          value={scope}
+          onValueChange={setScope}
+        />
+      </div>
+      {scope !== "all" && (
+        <SdkTextField
+          label="Stack patterns"
+          value={patternText}
+          onValueChange={setPatternText}
+          required
+          placeholder="prod, *-prod"
+          error={submitted && patterns.length === 0 ? "Add at least one pattern." : undefined}
+          description="Stack names, or project/stack. * matches any characters. Separate with commas."
+        />
+      )}
+      {org && <ReachSummary scope={scope} reach={reach.data} error={reach.error} loading={reach.isFetching} />}
     </SdkFormDialog>
+  );
+}
+
+function ReachSummary({
+  scope,
+  reach,
+  error,
+  loading,
+}: {
+  scope: StackScopeMode;
+  reach: { reached: number; total: number; excluded: string[] } | undefined;
+  error: unknown;
+  loading: boolean;
+}) {
+  if (error instanceof Error) {
+    return (
+      <p role="alert" className="text-xs text-destructive">
+        {error.message}
+      </p>
+    );
+  }
+  if (!reach) {
+    return loading ? <SdkSkeleton className="h-4 w-2/3" /> : null;
+  }
+  return (
+    <p aria-live="polite" className="text-xs text-muted-foreground">
+      Reaches {reach.reached} of {reach.total} stacks today; new stacks follow the same patterns.
+      {scope !== "all" && reach.excluded.length > 0 && (
+        <>
+          {" "}
+          Excluded: <span className="font-mono">{reach.excluded.join(", ")}</span>
+          {reach.total - reach.reached > reach.excluded.length ? ", …" : ""}
+        </>
+      )}
+    </p>
   );
 }

@@ -203,6 +203,8 @@ export interface ServiceAccount {
   tokenId: string;
   name: string;
   accessProfile: ServiceAccountTokenAccessProfile;
+  stackScope: StackScopeMode;
+  stackPatterns: string[];
   org: string;
   orgDisplayName: string;
   createdAt: string;
@@ -224,9 +226,24 @@ export interface MintedServiceAccount {
   token: string;
   expiresAt: string;
   accessProfile: ServiceAccountTokenAccessProfile;
+  stackScope: StackScopeMode;
+  stackPatterns: string[];
 }
 
-export type ServiceAccountTokenAccessProfile = "deploy" | "stack-lifecycle";
+export type ServiceAccountTokenAccessProfile = "deploy" | "stack-lifecycle" | "preview";
+
+export type StackScopeMode = "all" | "except" | "only";
+
+export interface StackScopeInput {
+  stackScope: StackScopeMode;
+  stackPatterns: string[];
+}
+
+export interface StackScopeReach {
+  reached: number;
+  total: number;
+  excluded: string[];
+}
 
 export interface ActivityActor {
   kind: "human" | "service";
@@ -542,11 +559,16 @@ export const api = {
       input: {
         name: string;
         expiresInDays: 30 | 90 | 365;
-  accessProfile?: ServiceAccountTokenAccessProfile;
-      },
+        accessProfile?: ServiceAccountTokenAccessProfile;
+      } & Partial<StackScopeInput>,
     ) =>
       request<MintedServiceAccount>(
         `/orgs/${encodeURIComponent(org)}/service-accounts`,
+        { method: "POST", body: JSON.stringify(input) },
+      ),
+    reach: (org: string, input: StackScopeInput) =>
+      request<StackScopeReach>(
+        `/orgs/${encodeURIComponent(org)}/service-accounts/reach`,
         { method: "POST", body: JSON.stringify(input) },
       ),
     revoke: (org: string, id: string) =>

@@ -47,6 +47,32 @@ public record AuthenticatedPrincipal(UUID userId, String iss, String sub, Creden
         userId,
         iss,
         sub,
+        tokenOrgId,
+        tokenOrgName,
+        tokenOrgRole,
+        tokenKind,
+        apiTokenId,
+        accessProfile,
+        StackScope.Mode.all,
+        null);
+  }
+
+  public AuthenticatedPrincipal(
+      UUID userId,
+      String iss,
+      String sub,
+      UUID tokenOrgId,
+      String tokenOrgName,
+      OrgMember.Role tokenOrgRole,
+      ApiToken.Kind tokenKind,
+      UUID apiTokenId,
+      ApiToken.AccessProfile accessProfile,
+      StackScope.Mode stackScope,
+      String stackPatterns) {
+    this(
+        userId,
+        iss,
+        sub,
         new Credential(
             switch (tokenKind) {
               case oidc -> CredentialKind.oidc_cli_token;
@@ -54,6 +80,7 @@ public record AuthenticatedPrincipal(UUID userId, String iss, String sub, Creden
             },
             apiTokenId,
             accessProfile,
+            StackScope.of(stackScope, stackPatterns),
             tokenOrgId == null
                 ? CredentialScope.allCurrentMemberships()
                 : CredentialScope.singleOrg(tokenOrgId, tokenOrgName, tokenOrgRole)));
@@ -68,6 +95,7 @@ public record AuthenticatedPrincipal(UUID userId, String iss, String sub, Creden
             CredentialKind.console_session,
             null,
             ApiToken.AccessProfile.deploy,
+            StackScope.ALL,
             CredentialScope.allCurrentMemberships()));
   }
 
@@ -79,15 +107,29 @@ public record AuthenticatedPrincipal(UUID userId, String iss, String sub, Creden
     return credential.scope();
   }
 
+  /** Whether this credential's stack scope includes the stack; only service tokens narrow it. */
+  public boolean reaches(String project, String stack) {
+    return credential.stackScope().includes(project, stack);
+  }
+
+  /** Whether this credential's stack scope includes some stack the project could hold. */
+  public boolean reachesProject(String project) {
+    return credential.stackScope().includesProject(project);
+  }
+
   public enum CredentialKind {
     console_session,
     oidc_cli_token,
     service_account_token
   }
 
-  /** How the request authenticated, and which orgs that credential may be used against. */
+  /** How the request authenticated, and which stacks and orgs the credential reaches. */
   public record Credential(
-      CredentialKind kind, UUID id, ApiToken.AccessProfile accessProfile, CredentialScope scope) {}
+      CredentialKind kind,
+      UUID id,
+      ApiToken.AccessProfile accessProfile,
+      StackScope stackScope,
+      CredentialScope scope) {}
 
   public enum CredentialScopeKind {
     all_current_memberships,

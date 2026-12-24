@@ -6,6 +6,15 @@ body.
 
 ## Unreleased
 
+### Added
+
+- Service tokens can be limited to a subset of an organization's stacks by name
+  pattern: all except those matching patterns such as `prod` or `*-prod`, or only those, such as
+  `payments/*`. Stacks outside a token's scope do not exist as far as the token can tell.
+
+- Service tokens can be minted as preview-only, with any stack scope: they run `pulumi preview`
+  but cannot lock, apply, or write state. Existing tokens keep deploy access to every stack.
+
 ### Fixed
 
 - A browser reloads the console shell on every visit instead of reusing a cached copy for up to

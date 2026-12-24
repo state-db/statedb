@@ -38,6 +38,7 @@ public class UserStacksResource {
             .orElseGet(() -> finder.findVisibleToUser(p.userId(), projectFilter));
     List<StackSummaryDto> dtos =
         rows.stream()
+            .filter(s -> p.reaches(s.projectName(), s.stackName()))
             .map(
                 r ->
                     new StackSummaryDto(

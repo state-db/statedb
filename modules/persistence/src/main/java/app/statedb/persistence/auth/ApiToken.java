@@ -23,7 +23,8 @@ public class ApiToken extends BaseEntity {
   /** Immutable authority selected when a credential is minted. */
   public enum AccessProfile {
     deploy("deploy"),
-    stack_lifecycle("stack-lifecycle");
+    stack_lifecycle("stack-lifecycle"),
+    preview("preview");
 
     private final String wireValue;
 
@@ -68,6 +69,13 @@ public class ApiToken extends BaseEntity {
   @Enumerated(EnumType.STRING)
   @Column(name = "access_profile", nullable = false, columnDefinition = "text")
   public AccessProfile accessProfile = AccessProfile.deploy;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "stack_scope", nullable = false, columnDefinition = "text")
+  public StackScope.Mode stackScope = StackScope.Mode.all;
+
+  @Column(name = "stack_patterns", columnDefinition = "text")
+  public String stackPatterns;
 
   @Column(name = "last_used_at")
   public Instant lastUsedAt;

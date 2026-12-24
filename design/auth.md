@@ -34,9 +34,29 @@ A service account is a machine user under the reserved `local:service` issuer,
 with a `service` membership in one organization and a single token pinned to
 that organization. Organization owners and site administrators create, list,
 and revoke them. The token's expiry is mandatory (30, 90, or 365 days), and its
-access profile is fixed at creation; changing either means issuing a replacement.
+access profile and stack scope are fixed at creation; changing any of them means issuing a
+replacement.
 Revocation is soft: the token and machine user are marked revoked and
 deactivated, and both rows stay so past updates remain attributable.
+
+The access profile selects the token's Cedar role. `deploy` and
+`stack_lifecycle` hold `service`; `stack_lifecycle` adds
+`service_stack_lifecycle` for stack create and delete. `preview` holds
+`service_preview` instead, which grants read, `stack:EncryptSecrets`, and
+`stack:Preview` but never `stack:Lock`, so the token
+cannot write state. `stack:Preview` starts a Pulumi preview and leases it; the lease route accepts it only for a
+preview the caller started, and every other update still needs `stack:Lock`.
+A preview lease writes nothing but events.
+
+The stack scope (`all`, `except`, or `only` with name patterns) narrows a
+service token inside its organization, like the credential's single-org scope
+narrows it to one organization. It is applied in Java before authorization:
+`StackReadAuthorizer` hides a stack outside the scope, the Pulumi list
+route drops it, and the create route refuses a name outside it with 403
+before the uniqueness check, so a hidden name is not revealed as taken. Console
+sessions and CLI login tokens always reach every stack their roles allow.
+Replicas from before the scope and `preview` profile ignore them, so mint scoped or
+preview-only tokens only after every replica runs the new image.
 
 ## Console sessions
 

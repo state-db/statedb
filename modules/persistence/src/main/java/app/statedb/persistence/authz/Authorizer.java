@@ -24,6 +24,7 @@ import java.util.Set;
 public class Authorizer {
 
   static final EntityUID ADMIN = CedarEntities.role("admin");
+  static final EntityUID SERVICE_PREVIEW = CedarEntities.role("service_preview");
   static final EntityUID SERVICE_STACK_LIFECYCLE = CedarEntities.role("service_stack_lifecycle");
 
   private static final Set<Entity> ROLE_HIERARCHY = roleHierarchy();
@@ -76,13 +77,17 @@ public class Authorizer {
   // policy_grants.principal_user_id; no attributes are needed.
   private Entity principalEntity(AuthenticatedPrincipal principal, OrgMember.Role role) {
     Set<EntityUID> parents = new HashSet<>();
-    if (role != null) {
+    ApiToken.AccessProfile profile =
+        principal.credential().kind() == AuthenticatedPrincipal.CredentialKind.service_account_token
+            ? principal.credential().accessProfile()
+            : ApiToken.AccessProfile.deploy;
+    if (role == OrgMember.Role.service && profile == ApiToken.AccessProfile.preview) {
+      // service_preview replaces service, so no deploy policy matches a preview-only token.
+      parents.add(SERVICE_PREVIEW);
+    } else if (role != null) {
       parents.add(CedarEntities.role(role.name()));
     }
-    if (role == OrgMember.Role.service
-        && principal.credential().kind()
-            == AuthenticatedPrincipal.CredentialKind.service_account_token
-        && principal.credential().accessProfile() == ApiToken.AccessProfile.stack_lifecycle) {
+    if (role == OrgMember.Role.service && profile == ApiToken.AccessProfile.stack_lifecycle) {
       parents.add(SERVICE_STACK_LIFECYCLE);
     }
     if (adminAllowList.isAdmin(principal.iss(), principal.sub())) {
@@ -108,6 +113,7 @@ public class Authorizer {
         new Entity(owner, Set.of(member)),
         new Entity(CedarEntities.role("service")),
         new Entity(SERVICE_STACK_LIFECYCLE, Set.of(CedarEntities.role("service"))),
+        new Entity(SERVICE_PREVIEW),
         new Entity(ADMIN));
   }
 }

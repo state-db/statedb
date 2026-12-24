@@ -12,7 +12,20 @@ permit(
   action in [
     Action::"stack:ReadOnlyAccess",
     Action::"stack:Lock",
-    Action::"stack:EncryptSecrets"
+    Action::"stack:EncryptSecrets",
+    Action::"stack:Preview"
+  ],
+  resource
+);
+
+@id("ServiceAccountPreviewAccess")
+// A preview-only token never takes the update lock, so it cannot write state.
+permit(
+  principal in Role::"service_preview",
+  action in [
+    Action::"stack:ReadOnlyAccess",
+    Action::"stack:EncryptSecrets",
+    Action::"stack:Preview"
   ],
   resource
 );
