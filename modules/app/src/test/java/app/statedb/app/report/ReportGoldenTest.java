@@ -1,6 +1,7 @@
 package app.statedb.app.report;
 
 import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import app.statedb.app.DatabaseTest;
 import app.statedb.persistence.events.EventArchiveFolder;
+import app.statedb.persistence.events.StoredEvent;
 import app.statedb.persistence.events.UpdateEvent;
 import app.statedb.persistence.events.UpdateEventArchive;
 import app.statedb.persistence.events.UpdateEventReader;
@@ -33,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /**
  * The rendered report, pinned against a golden file, over a realistic mixed run.
@@ -74,7 +77,7 @@ class ReportGoldenTest extends DatabaseTest {
     assertFalse(live.truncated());
     RenderedReport fromRows = render(seeded, live.events());
 
-    assertEquals(golden(fromRows.body()), fromRows.body());
+    assertEquals(golden(GOLDEN, fromRows.body()), fromRows.body());
     assertFalse(fromRows.truncated());
 
     requiringNew().run(() -> folder.fold(seeded.updateId(), Instant.now()));
@@ -98,6 +101,49 @@ class ReportGoldenTest extends DatabaseTest {
     assertEquals(fromRows.body(), fromArchive.body(), "a folded run must report identically");
     assertEquals(fromRows.title(), fromArchive.title());
     assertEquals(fromRows.summaryLine(), fromArchive.summaryLine());
+  }
+
+  /** The destructive-change callout; one test, so the database is reset once. */
+  @Test
+  void rendersTheDestructiveCallout() throws Exception {
+    List<Executable> checks = new ArrayList<>();
+    for (String corpus : List.of("events-plain-delete", "events-no-destructive")) {
+      String body = renderCallout(corpus);
+      String name = corpus.substring(corpus.indexOf('-') + 1);
+      String golden = "modules/app/src/test/resources/report/report-" + name + ".md";
+      checks.add(() -> assertEquals(golden(golden, body), body, corpus));
+    }
+    assertAll(checks);
+  }
+
+  private String renderCallout(String corpus) throws Exception {
+    StackRef ref =
+        new StackRef(
+            UUID.nameUUIDFromBytes(corpus.getBytes(StandardCharsets.UTF_8)),
+            UUID.nameUUIDFromBytes("workspace".getBytes(StandardCharsets.UTF_8)),
+            UUID.nameUUIDFromBytes("org".getBytes(StandardCharsets.UTF_8)),
+            "shop-org",
+            "shop",
+            "dev",
+            0,
+            null,
+            "internal");
+    StackUpdate update = new StackUpdate();
+    update.id = UUID.nameUUIDFromBytes(("update-" + corpus).getBytes(StandardCharsets.UTF_8));
+    update.stackId = ref.stackId();
+    update.kind = StackUpdate.Kind.PREVIEW;
+    update.status = StackUpdate.Status.SUCCEEDED;
+    update.dryRun = true;
+    update.startedAt = STARTED;
+    update.endedAt = ENDED;
+
+    List<StoredEvent> events = new ArrayList<>();
+    for (JsonNode raw : new ObjectMapper().readTree(resource("/report/" + corpus + ".json"))) {
+      events.add(stored(raw));
+    }
+
+    ChangeReport report = deriver.derive(ref, update, events, ReportLimits.defaults());
+    return renderer.render(report, CONSOLE, ReportLimits.defaults()).body();
   }
 
   @Test
@@ -176,7 +222,7 @@ class ReportGoldenTest extends DatabaseTest {
     }
   }
 
-  private RenderedReport render(Seeded seeded, List<app.statedb.persistence.events.StoredEvent> e) {
+  private RenderedReport render(Seeded seeded, List<StoredEvent> e) {
     StackUpdate update =
         requiringNew().call(() -> StackUpdate.<StackUpdate>findById(seeded.updateId()));
     ChangeReport report = deriver.derive(seeded.ref(), update, e, ReportLimits.defaults());
@@ -205,8 +251,8 @@ class ReportGoldenTest extends DatabaseTest {
    * the file now matches, which is the honest outcome: the assertion has moved into the diff the
    * author has to read.
    */
-  private String golden(String actual) throws Exception {
-    Path path = app.statedb.testsupport.RepoRoot.get().resolve(GOLDEN);
+  private String golden(String file, String actual) throws Exception {
+    Path path = app.statedb.testsupport.RepoRoot.get().resolve(file);
     if (Boolean.getBoolean("statedb.report.golden.update")) {
       Files.createDirectories(path.getParent());
       Files.writeString(path, actual + "\n", StandardCharsets.UTF_8);
@@ -248,6 +294,17 @@ class ReportGoldenTest extends DatabaseTest {
                   return update.id;
                 });
     return new Seeded(stack.stackId(), updateId, stack);
+  }
+
+  private static StoredEvent stored(JsonNode raw) {
+    UpdateEventView view = new UpdateEventView(raw);
+    return new StoredEvent(view.sequence(), view.kind(), view.severity(), raw);
+  }
+
+  private static InputStream resource(String name) {
+    InputStream in = ReportGoldenTest.class.getResourceAsStream(name);
+    assertNotNull(in, "missing corpus " + name);
+    return in;
   }
 
   private static List<JsonNode> corpus() throws Exception {

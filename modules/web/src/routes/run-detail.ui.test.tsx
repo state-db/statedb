@@ -59,6 +59,8 @@ function makeRun(overrides: Partial<RunDetail> = {}): RunDetail {
           type: "aws:s3/bucketPolicy:BucketPolicy",
           name: "assets",
           op: "update",
+          stateful: false,
+          replaceReasons: [],
           properties: [
             {
               path: "policy",
@@ -88,6 +90,8 @@ function makeRun(overrides: Partial<RunDetail> = {}): RunDetail {
           type: "aws:s3/bucket:Bucket",
           name: "assets",
           op: "create",
+          stateful: false,
+          replaceReasons: [],
           properties: [
             {
               path: "bucket",
@@ -107,6 +111,8 @@ function makeRun(overrides: Partial<RunDetail> = {}): RunDetail {
           type: "aws:lambda/function:Function",
           name: "worker",
           op: "replace",
+          stateful: false,
+          replaceReasons: [],
           properties: [
             {
               path: "memorySize",
@@ -128,6 +134,8 @@ function makeRun(overrides: Partial<RunDetail> = {}): RunDetail {
           type: "aws:ec2/vpc:Vpc",
           name: "core-vpc",
           op: "same",
+          stateful: false,
+          replaceReasons: [],
           properties: [],
         },
       ],
@@ -138,6 +146,8 @@ function makeRun(overrides: Partial<RunDetail> = {}): RunDetail {
           type: "aws:rds/instance:Instance",
           name: "primary-db",
           op: "refresh",
+          stateful: false,
+          replaceReasons: [],
           properties: [],
         },
       ],
@@ -641,6 +651,8 @@ describe("Run detail workspace", () => {
             type: "docker:index/volume:Volume",
             name: "config-volume",
             op: "update",
+            stateful: false,
+            replaceReasons: [],
             properties: [
               {
                 path: "labels[0].value",
@@ -749,7 +761,7 @@ describe("Run detail workspace", () => {
       changes: {
         changed: [],
         unchanged: [
-          { sequence: 1, urn: UNCHANGED_URN, type: "aws:ec2/vpc:Vpc", name: "core-vpc", op: "same", properties: [] },
+          { sequence: 1, urn: UNCHANGED_URN, type: "aws:ec2/vpc:Vpc", name: "core-vpc", op: "same", stateful: false, replaceReasons: [], properties: [] },
         ],
         activity: [],
         outputs: [],
@@ -801,6 +813,8 @@ describe("Run detail workspace", () => {
       type: "aws:s3/bucket:Bucket",
       name: `bucket-${i + 1}`,
       op: "create",
+      stateful: false,
+      replaceReasons: [],
       properties: [
         {
           path: "bucket",
@@ -820,6 +834,8 @@ describe("Run detail workspace", () => {
       type: "aws:ec2/vpc:Vpc",
       name: `vpc-${String(i + 1).padStart(2, "0")}`,
       op: "same",
+      stateful: false,
+      replaceReasons: [],
       properties: [],
     }));
     await renderRun({
@@ -885,6 +901,8 @@ describe("Run detail workspace", () => {
             type: "aws:s3/bucketPolicy:BucketPolicy",
             name: "assets",
             op: "update",
+            stateful: false,
+            replaceReasons: [],
             properties: [
               {
                 path: "policy",
@@ -953,6 +971,8 @@ describe("Run detail workspace", () => {
       type: "random:index/randomPet:RandomPet",
       name,
       op,
+      stateful: false,
+      replaceReasons: [],
       properties: [],
     });
     const preEvent = (sequence: number, name: string, op: string): RunEvent => ({
@@ -997,6 +1017,122 @@ describe("Run detail workspace", () => {
     expect(within(card("pet-old")).getByText("checking")).toBeTruthy();
   });
 
+  test("opens a preview with a callout naming its deletes and replacements, stateful ones first", async () => {
+    const resource = (
+      sequence: number,
+      name: string,
+      type: string,
+      op: string,
+      stateful: boolean,
+      replaceReasons: string[] = [],
+    ) => ({
+      sequence,
+      urn: `urn:pulumi:prod::proj::${type}::${name}`,
+      type,
+      name,
+      op,
+      stateful,
+      replaceReasons,
+      properties: [],
+    });
+    const deletes = Array.from({ length: 11 }, (_, i) =>
+      resource(10 + i, `topic-${i}`, "aws:sns/topic:Topic", "delete", false),
+    );
+    await renderRun({
+      run: makeRun({
+        kind: "preview",
+        version: null,
+        message: null,
+        changes: {
+          changed: [
+            ...deletes,
+            resource(1, "db-main", "aws:rds/instance:Instance", "replace", true, [
+              "engine",
+              "identifier",
+              "kms_key_id",
+              "storage_encrypted",
+            ]),
+            resource(2, "bucket-logs", "aws:s3/bucket:Bucket", "discard", true),
+          ],
+          unchanged: [],
+          activity: [],
+          outputs: [],
+        },
+      }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    const callout = screen.getByRole("alert");
+    expect(callout.textContent).toContain(
+      "This preview deletes or replaces 1 stateful resource. Data in it can be lost; check backups before applying.",
+    );
+    expect(callout.textContent).toContain("1 replace · 11 deletes · 1 forget");
+    const items = within(callout).getAllByRole("listitem");
+    expect(items).toHaveLength(11);
+    expect(items[0]?.textContent).toContain("db-main");
+    expect(items[0]?.textContent).toContain("forced by engine, identifier, kms_key_id, and 1 more");
+    expect(items[1]?.textContent).toContain("delete");
+    expect(callout.textContent).not.toContain("bucket-logs");
+    expect(items[10]?.textContent).toBe("and 3 more");
+    assertEveryControlNamed();
+  });
+
+  test("warns without a data-loss alert when a stateful resource is only forgotten", async () => {
+    await renderRun({
+      run: makeRun({
+        kind: "preview",
+        version: null,
+        message: null,
+        changes: {
+          changed: [
+            {
+              sequence: 1,
+              urn: "urn:pulumi:prod::proj::aws:s3/bucket:Bucket::bucket-logs",
+              type: "aws:s3/bucket:Bucket",
+              name: "bucket-logs",
+              op: "discard",
+              stateful: true,
+              replaceReasons: [],
+              properties: [],
+            },
+          ],
+          unchanged: [],
+          activity: [],
+          outputs: [],
+        },
+      }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(/This preview removes resources from state without deleting them/)).toBeTruthy();
+    expect(screen.getByText(/1 forget/)).toBeTruthy();
+    // The resource's own card and the run log use the same word.
+    expect(document.body.textContent).not.toMatch(/discard/i);
+  });
+
+  test("shows no destructive callout on an applied run or a preview without deletes", async () => {
+    await renderRun({ run: makeRun() });
+    expect(screen.queryByText(/Destructive changes/)).toBeNull();
+
+    cleanup();
+    const createOnly = makeRun({
+      version: null,
+      kind: "preview",
+      message: null,
+      changes: {
+        changed: makeRun().changes.changed.filter((change) => change.op !== "replace"),
+        unchanged: [],
+        activity: [],
+        outputs: [],
+      },
+    });
+    await renderRun({ run: createOnly, history: null });
+    expect(screen.queryByText(/Destructive changes/)).toBeNull();
+  });
+
   test("omits zero unchanged counts on create-only runs and activity-only unchanged cards", async () => {
     const createOnly = makeRun({
       summary: { resourceChanges: { create: 6 } },
@@ -1008,6 +1144,8 @@ describe("Run detail workspace", () => {
             type: "aws:s3/bucket:Bucket",
             name: "assets",
             op: "create",
+            stateful: false,
+            replaceReasons: [],
             properties: [],
           },
         ],
@@ -1019,6 +1157,8 @@ describe("Run detail workspace", () => {
             type: "aws:rds/instance:Instance",
             name: "primary-db",
             op: "refresh",
+            stateful: false,
+            replaceReasons: [],
             properties: [],
           },
         ],
@@ -1208,6 +1348,8 @@ describe("Run detail workspace", () => {
             type: "aws:s3/bucketPolicy:BucketPolicy",
             name: "assets",
             op: "update",
+            stateful: false,
+            replaceReasons: [],
             properties: [
               {
                 path: "__defaults",
@@ -1227,6 +1369,8 @@ describe("Run detail workspace", () => {
             type: "aws:s3/bucket:Bucket",
             name: "assets",
             op: "update",
+            stateful: false,
+            replaceReasons: [],
             properties: [
               {
                 path: "__defaults",
@@ -1246,6 +1390,8 @@ describe("Run detail workspace", () => {
             type: "aws:lambda/function:Function",
             name: "worker",
             op: "create",
+            stateful: false,
+            replaceReasons: [],
             properties: [
               {
                 path: "a_policy",

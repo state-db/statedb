@@ -6,6 +6,7 @@ import {
   RunChangesPanel,
   type RunChangesViewState,
 } from "@/components/run/RunChangesPanel";
+import { DestructiveChangesCallout } from "@/components/run/DestructiveChangesCallout";
 import { RunConfigurationPanel } from "@/components/run/RunConfigurationPanel";
 import { extractResourceEventStatuses } from "@/components/run/run-events";
 import { RunHeader } from "@/components/run/RunHeader";
@@ -98,6 +99,12 @@ export function RunDetailView({
               retryLabel="Retry loading run"
               onRetry={onRetryRun}
             />
+          </div>
+        )}
+
+        {run.version === null && (
+          <div className="mb-4 empty:hidden">
+            <DestructiveChangesCallout changed={run.changes.changed} />
           </div>
         )}
 

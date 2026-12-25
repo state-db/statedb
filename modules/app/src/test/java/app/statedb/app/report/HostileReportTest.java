@@ -266,7 +266,8 @@ class HostileReportTest {
     }
     events.add(summary(14, 6, 0, 3, 5));
 
-    ReportLimits limits = new ReportLimits(200, 25, 256, 32, 700);
+    // The destructive callout and its separator take 479 bytes ahead of the plan.
+    ReportLimits limits = new ReportLimits(200, 25, 256, 32, 700 + 479);
     RenderedReport rendered = render(events, limits);
     String body = rendered.body();
 
@@ -397,6 +398,197 @@ class HostileReportTest {
     assertTrue(
         rendered.body().contains("**Resources:** `+1` create (counted from a partial run)"),
         rendered.body());
+  }
+
+  @Test
+  void aHostileNameTypeOrReasonInTheDestructiveCalloutStaysInert() throws Exception {
+    String rtlOverride = new String(Character.toChars(0x202e));
+    JsonNode metadata =
+        MAPPER.readTree(
+            """
+            {"op":"replace",
+             "urn":"urn:pulumi:dev::shop::aws:s3/bucket:Bucket::@everyone `x` [click](https://evil.invalid)\\n> [!NOTE]",
+             "type":"aws:s3/bucket:Bucket",
+             "keys":["#1 <img src=x>","a\\n- forged item%s","``tick``"],
+             "old":{"inputs":{}},"new":{"inputs":{}}}
+            """
+                .formatted(rtlOverride));
+    JsonNode badType =
+        MAPPER.readTree(
+            """
+            {"op":"delete","urn":"urn:pulumi:dev::shop::x::y",
+             "type":"pkg:index:**bold** <b>[!CAUTION]</b>"}
+            """);
+
+    List<StoredEvent> events = List.of(step(0, metadata), step(1, badType), summary(2));
+    String body = render(events, ReportLimits.defaults()).body();
+    String outside = outsideCodeLiterals(body);
+
+    assertTrue(body.contains("> [!CAUTION]"), body);
+    List<String> hostiles =
+        List.of(
+            "@everyone", "evil.invalid", "[click]", "<img", "#1 ", "**bold**", "<b>", "[!NOTE]");
+    for (String hostile : hostiles) {
+      assertFalse(outside.contains(hostile), hostile + " escaped the callout: " + outside);
+    }
+    assertFalse(body.contains(rtlOverride), "bidi override reached the callout");
+    // One alert marker, and every callout line stays inside the quote.
+    assertEquals(1, countOccurrences(outside, "[!"), body);
+    List<String> callout =
+        body.lines()
+            .dropWhile(line -> !line.startsWith("> [!"))
+            .takeWhile(line -> !line.isEmpty())
+            .toList();
+    assertEquals(2, callout.stream().filter(line -> line.startsWith("> - ")).count(), body);
+    assertTrue(callout.stream().allMatch(line -> line.startsWith(">")), body);
+  }
+
+  @Test
+  void theCalloutBoundsItsResourcesReasonsAndFields() throws Exception {
+    List<StoredEvent> events = new ArrayList<>();
+    ObjectNode replaced = MAPPER.createObjectNode();
+    replaced.put("op", "replace");
+    replaced.put("urn", "urn:pulumi:dev::shop::aws:rds/instance:Instance::" + "d".repeat(10_000));
+    replaced.put("type", "aws:rds/instance:Instance");
+    var keys = replaced.putArray("keys");
+    for (int i = 0; i < 50; i++) {
+      keys.add("k" + i + "x".repeat(1_000));
+    }
+    events.add(step(0, replaced));
+    for (int i = 1; i <= 30; i++) {
+      events.add(step(i, "urn:pulumi:dev::shop::pkg:index:Thing::gone-" + i, "delete"));
+    }
+    events.add(summary(31, 0, 0, 30, 1));
+
+    ChangeReport report = derive(events, ReportLimits.defaults());
+    ChangeReport.Destructive destructive = report.destructive();
+    assertEquals(1, destructive.replaces());
+    assertEquals(30, destructive.deletes());
+    assertEquals(1, destructive.stateful());
+    assertEquals(ReportLimits.MAX_CALLOUT_RESOURCES, destructive.resources().size());
+    ChangeReport.DestructiveChange first = destructive.resources().getFirst();
+    assertTrue(first.stateful(), "a stateful replace leads the callout");
+    assertEquals(ReportLimits.MAX_REPLACE_REASONS, first.replaceReasons().size());
+    assertEquals(47, first.moreReplaceReasons());
+    for (String reason : first.replaceReasons()) {
+      assertTrue(reason.codePointCount(0, reason.length()) <= ReportLimits.MAX_FIELD_CODE_POINTS);
+    }
+    assertTrue(report.truncated(), "an oversized name or reason marks the report");
+
+    String body = renderer.render(report, CONSOLE, ReportLimits.defaults()).body();
+    assertTrue(body.contains("> - and 21 more"), body);
+    assertTrue(body.contains(", and 47 more"), body);
+    assertTrue(body.contains("**Destructive changes:** 1 replace · 30 deletes"), body);
+  }
+
+  @Test
+  void noBudgetCutsTheDestructiveCalloutMidway() throws Exception {
+    List<StoredEvent> events = new ArrayList<>();
+    for (int i = 0; i < 12; i++) {
+      events.add(step(i, "urn:pulumi:dev::shop::pkg:index:Thing::`gone`-" + i, "delete"));
+    }
+    events.add(summary(12, 0, 0, 12, 0));
+    ChangeReport report = derive(events, ReportLimits.defaults());
+    for (int max = 1; max <= 2_000; max++) {
+      ReportLimits limits = new ReportLimits(200, 25, 256, 32, max);
+      String body = renderer.render(report, CONSOLE, limits).body();
+      assertTrue(body.getBytes(StandardCharsets.UTF_8).length <= max, max + ":\n" + body);
+      // The callout is one section: whole, or absent and the report marked truncated.
+      assertTrue(
+          !body.contains("[!WARNING]") || body.contains("> - and 2 more"), max + ":\n" + body);
+    }
+  }
+
+  @Test
+  void forgettingAStatefulResourceDoesNotWarnOfDataLoss() throws Exception {
+    JsonNode forget =
+        MAPPER.readTree(
+            """
+            {"op":"discard","urn":"urn:pulumi:dev::shop::aws:s3/bucket:Bucket::kept",
+             "type":"aws:s3/bucket:Bucket","old":{"inputs":{}}}
+            """);
+    JsonNode delete =
+        MAPPER.readTree(
+            """
+            {"op":"delete","urn":"urn:pulumi:dev::shop::aws:sns/topic:Topic::gone",
+             "type":"aws:sns/topic:Topic","old":{"inputs":{}}}
+            """);
+    ChangeReport report =
+        derive(
+            List.of(step(0, forget), step(1, delete), summary(2, 0, 0, 1, 0)),
+            ReportLimits.defaults());
+
+    assertEquals(1, report.destructive().discards());
+    assertEquals(0, report.destructive().stateful(), "a forget deletes nothing");
+    String body = renderer.render(report, CONSOLE, ReportLimits.defaults()).body();
+    assertTrue(body.contains("> [!WARNING]"), body);
+    assertFalse(body.contains("[!CAUTION]"), body);
+    assertEquals(
+        "gone", report.destructive().resources().getFirst().name(), "data-bearing deletes lead");
+
+    JsonNode stateful =
+        MAPPER.readTree(
+            """
+            {"op":"delete","urn":"urn:pulumi:dev::shop::aws:s3/bucket:Bucket::lost",
+             "type":"aws:s3/bucket:Bucket","old":{"inputs":{}}}
+            """);
+    ChangeReport lost =
+        derive(
+            List.of(step(0, forget), step(1, stateful), summary(2, 0, 0, 1, 0)),
+            ReportLimits.defaults());
+    assertEquals(1, lost.destructive().stateful());
+    assertEquals("lost", lost.destructive().resources().getFirst().name());
+    assertTrue(
+        renderer.render(lost, CONSOLE, ReportLimits.defaults()).body().contains("[!CAUTION]"));
+  }
+
+  @Test
+  void theMoreCountIgnoresReplaceReasonsThatSanitizeAway() throws Exception {
+    ObjectNode metadata = MAPPER.createObjectNode();
+    metadata.put("op", "replace");
+    metadata.put("urn", "urn:pulumi:dev::shop::aws:s3/bucket:Bucket::b");
+    metadata.put("type", "aws:s3/bucket:Bucket");
+    var keys = metadata.putArray("keys");
+    for (String key : List.of("\u200b", "a", "b", "c")) {
+      keys.add(key);
+    }
+    ChangeReport report =
+        derive(List.of(step(0, metadata), summary(1, 0, 0, 0, 1)), ReportLimits.defaults());
+
+    ChangeReport.DestructiveChange change = report.destructive().resources().getFirst();
+    assertEquals(List.of("a", "b", "c"), change.replaceReasons());
+    assertEquals(0, change.moreReplaceReasons());
+  }
+
+  @Test
+  void aRunWithoutASummaryCountsEveryRowNotJustTheCappedOnes() throws Exception {
+    List<StoredEvent> events = new ArrayList<>();
+    for (int i = 0; i < 205; i++) {
+      events.add(step(i, "urn:pulumi:dev::shop::pkg:index:Thing::r" + i, "create"));
+    }
+    ReportLimits limits = ReportLimits.defaults();
+    ChangeReport report =
+        deriver.derive(ref(), update(StackUpdate.Status.CANCELLED), events, limits);
+
+    assertEquals(limits.maxResources(), report.resources().size());
+    assertEquals(205, report.totals().get(ChangeReport.Bucket.CREATE));
+    assertEquals("+205", renderer.render(report, CONSOLE, limits).summaryLine());
+  }
+
+  @Test
+  void anAppliedRunHasNoDestructiveCallout() throws Exception {
+    StackUpdate applied = update(StackUpdate.Status.SUCCEEDED);
+    applied.kind = StackUpdate.Kind.UPDATE;
+    applied.dryRun = false;
+    applied.version = 3;
+    ChangeReport report =
+        deriver.derive(
+            ref(),
+            applied,
+            List.of(step(0, "urn:pulumi:dev::shop::pkg:index:Thing::gone", "delete"), summary(1)),
+            ReportLimits.defaults());
+    assertEquals(1, report.destructive().deletes());
+    assertFalse(renderer.render(report, CONSOLE, ReportLimits.defaults()).body().contains("> [!"));
   }
 
   private RenderedReport render(List<StoredEvent> events, ReportLimits limits) {

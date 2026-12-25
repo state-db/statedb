@@ -166,6 +166,26 @@ belong to `Markdown`, so the JSON form of the report keeps the real values.
 `GET /api/updates/{updateId}/report` serves the same report to a reader of the
 stack, as `format=json` (the sanitized model) or `format=markdown`.
 
+### Destructive changes
+
+A preview that deletes, replaces, or discards resources opens with a GitHub alert before the change list; the console's
+preview page shows the same callout above its tabs. Applied runs have none,
+because the callout exists to stop an apply, not to describe one.
+`ChangeReportDeriver` counts the destructive changes over every changed
+resource, including any beyond the report's resource cap, and keeps the first
+ten, stateful first and then in review order. The renderer names those and
+says how many more there are.
+
+`StatefulTypes` is the one list of resource types that hold data, matched by
+type name against the whole Pulumi token. Any stateful delete or replace
+turns the alert from `WARNING` into `CAUTION`. `RunChangeDeriver` marks each
+change `stateful` and, for a replacement, records `replaceReasons`: the
+engine's step `keys` (the provider's `replaces`), then every other path whose
+diff kind forces replacement. The report keeps three reasons and the count of the rest.
+Names, types, and reasons pass through `ReportText` and are emitted as code
+spans, and the callout is one budgeted section, so it appears whole or not at
+all.
+
 ## Operations
 
 The worker polls every five seconds and processes at most 50 due rows per tick.

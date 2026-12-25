@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -163,6 +164,17 @@ public class RunChangeDeriver {
         op = Op.REFRESH;
       }
     }
+    // The engine names replacement keys on the replace and create-replacement steps only.
+    Set<String> keys = new LinkedHashSet<>(existing == null ? Set.of() : existing.keys);
+    metadata
+        .path("keys")
+        .forEach(
+            key -> {
+              if (key.isTextual()) {
+                keys.add(key.asText());
+              }
+            });
+    keys.addAll(forcingPaths(metadata.path("detailedDiff")));
     // A path hidden on any step of the resource stays hidden, whichever step carries the diff.
     List<String> hidden = new ArrayList<>(existing == null ? List.of() : existing.hidden);
     hidden.addAll(hiddenPaths(metadata));
@@ -174,6 +186,7 @@ public class RunChangeDeriver {
             textOrEmpty(metadata.path("type")),
             op,
             diff == null ? metadata : diff,
+            keys,
             hidden));
   }
 
@@ -184,7 +197,41 @@ public class RunChangeDeriver {
             .map(property -> property(row.diff, property, row.hidden, maxSecretScanDepth))
             .toList();
     return new RunChanges.ResourceChange(
-        row.sequence, row.urn, row.type, resourceName(row.urn), row.op.wireValue(), properties);
+        row.sequence,
+        row.urn,
+        row.type,
+        resourceName(row.urn),
+        row.op.wireValue(),
+        properties,
+        StatefulTypes.matches(row.type),
+        row.op == Op.REPLACE ? replaceReasons(row) : List.of());
+  }
+
+  /** The replacement keys the engine named, plus every path a step's diff marks as forcing one. */
+  private static List<String> replaceReasons(StepRow row) {
+    Set<String> reasons = new LinkedHashSet<>();
+    for (String key : row.keys) {
+      if (!key.isEmpty() && !isInternal(key) && !isHidden(key, row.hidden)) {
+        reasons.add(key);
+      }
+    }
+    return List.copyOf(reasons);
+  }
+
+  private static Set<String> forcingPaths(JsonNode detailed) {
+    Set<String> paths = new TreeSet<>();
+    if (detailed.isObject()) {
+      detailed
+          .fields()
+          .forEachRemaining(
+              entry -> {
+                if (DiffKind.fromWire(textOrNull(entry.getValue().path("diffKind")))
+                    .forcesReplacement()) {
+                  paths.add(entry.getKey());
+                }
+              });
+    }
+    return paths;
   }
 
   private static RunChanges.PropertyChange property(
@@ -389,7 +436,13 @@ public class RunChangeDeriver {
   }
 
   private record StepRow(
-      int sequence, String urn, String type, Op op, JsonNode diff, List<String> hidden) {}
+      int sequence,
+      String urn,
+      String type,
+      Op op,
+      JsonNode diff,
+      Set<String> keys,
+      List<String> hidden) {}
 
   private record RawProperty(String path, DiffKind kind, boolean inputDiff, boolean detailed) {}
 }

@@ -1,0 +1,64 @@
+[
+  {
+    "sequence": 1,
+    "timestamp": 0,
+    "resourcePreEvent": {
+      "metadata": {
+        "op": "create",
+        "urn": "urn:pulumi:dev::shop::aws:sns/topic:Topic::alerts",
+        "type": "aws:sns/topic:Topic",
+        "new": {
+          "inputs": {
+            "name": "alerts"
+          }
+        },
+        "detailedDiff": null
+      }
+    }
+  },
+  {
+    "sequence": 2,
+    "timestamp": 0,
+    "resourcePreEvent": {
+      "metadata": {
+        "op": "update",
+        "urn": "urn:pulumi:dev::shop::aws:rds/instance:Instance::db",
+        "type": "aws:rds/instance:Instance",
+        "old": {
+          "inputs": {
+            "tags": {
+              "env": "a"
+            }
+          }
+        },
+        "new": {
+          "inputs": {
+            "tags": {
+              "env": "b"
+            }
+          }
+        },
+        "detailedDiff": {
+          "tags.env": {
+            "diffKind": "update",
+            "inputDiff": true
+          }
+        }
+      }
+    }
+  },
+  {
+    "sequence": 3,
+    "timestamp": 0,
+    "summaryEvent": {
+      "durationSeconds": 0,
+      "isPreview": true,
+      "maybeCorrupt": false,
+      "resourceChanges": {
+        "create": 1,
+        "update": 1
+      },
+      "result": "succeeded"
+    }
+  }
+]

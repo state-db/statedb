@@ -76,6 +76,10 @@ public class MarkdownReportRenderer {
     Body body = new Body();
     boolean truncated = report.truncated() || linkOmitted;
     truncated |= !body.append(heading(report), budget);
+    String callout = destructiveCallout(report);
+    if (callout != null) {
+      truncated |= !body.append(callout, budget);
+    }
     truncated |= !body.append(stateLine(report), budget);
 
     if (report.isNoOp()) {
@@ -186,6 +190,75 @@ public class MarkdownReportRenderer {
     String partial =
         report.totalsSource() == CountSource.ROWS ? " (counted from a partial run)" : "";
     return "**Resources:** " + String.join(" · ", parts) + partial;
+  }
+
+  /** A GitHub alert naming a preview's deletes and replacements, or null when it has none. */
+  private static String destructiveCallout(ChangeReport report) {
+    ChangeReport.Destructive destructive = report.destructive();
+    if (!report.dryRun() || destructive.isEmpty()) {
+      return null;
+    }
+    String discard = "discard";
+    List<String> counts = new ArrayList<>();
+    addCount(counts, destructive.replaces(), "replace");
+    addCount(counts, destructive.deletes(), "delete");
+    addCount(counts, destructive.discards(), discard);
+    StringBuilder callout = new StringBuilder();
+    if (destructive.stateful() > 0) {
+      int stateful = destructive.stateful();
+      callout
+          .append("> [!CAUTION]\n> **This preview deletes or replaces ")
+          .append(stateful)
+          .append(stateful == 1 ? " stateful resource" : " stateful resources")
+          .append(". Data in ")
+          .append(stateful == 1 ? "it" : "them")
+          .append(" can be lost; check backups before applying.**\n>\n> ");
+    } else {
+      callout.append("> [!WARNING]\n> ");
+    }
+    callout.append("**Destructive changes:** ").append(String.join(" · ", counts)).append("\n>");
+    for (ChangeReport.DestructiveChange resource : destructive.resources()) {
+      callout.append("\n> - ").append(calloutRow(resource, discard));
+    }
+    int more = destructive.total() - destructive.resources().size();
+    if (more > 0) {
+      callout.append("\n> - and ").append(more).append(" more");
+    }
+    return callout.toString();
+  }
+
+  private static void addCount(List<String> counts, int count, String verb) {
+    if (count > 0) {
+      counts.add(count + " " + verb + (count == 1 ? "" : "s"));
+    }
+  }
+
+  private static String calloutRow(ChangeReport.DestructiveChange resource, String discard) {
+    String op =
+        switch (Bucket.of(resource.op())) {
+          case DELETE -> "delete";
+          case REPLACE -> "replace";
+          default -> discard;
+        };
+    StringBuilder row =
+        new StringBuilder("**")
+            .append(op)
+            .append("** ")
+            .append(Markdown.code(resource.name().isEmpty() ? resource.urn() : resource.name()))
+            .append(" · ")
+            .append(Markdown.code(resource.type()));
+    if (resource.stateful()) {
+      row.append(" · **stateful**");
+    }
+    if (!resource.replaceReasons().isEmpty()) {
+      List<String> reasons =
+          new ArrayList<>(resource.replaceReasons().stream().map(Markdown::code).toList());
+      if (resource.moreReplaceReasons() > 0) {
+        reasons.add("and " + resource.moreReplaceReasons() + " more");
+      }
+      row.append(" · forced by ").append(String.join(", ", reasons));
+    }
+    return row.toString();
   }
 
   /** The truncation note and the link, each after a separator, reserved out of the budget. */

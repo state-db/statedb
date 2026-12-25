@@ -30,10 +30,13 @@ public record RunChanges(
       String type,
       String name,
       String op,
-      List<PropertyChange> properties) {
+      List<PropertyChange> properties,
+      boolean stateful,
+      List<String> replaceReasons) {
 
     public ResourceChange {
       properties = properties == null ? List.of() : List.copyOf(properties);
+      replaceReasons = replaceReasons == null ? List.of() : List.copyOf(replaceReasons);
     }
   }
 
