@@ -4,8 +4,10 @@ import app.statedb.consoleapi.auth.SessionPrincipal;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.StackEntityLoader;
+import app.statedb.persistence.events.StoredEvent;
 import app.statedb.persistence.events.UpdateEvent;
 import app.statedb.persistence.events.UpdateEventReader;
+import app.statedb.persistence.report.EventPayloadMasker;
 import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.report.RunChangeDeriver;
 import app.statedb.persistence.report.RunChanges;
@@ -86,8 +88,16 @@ public class ConsoleRunsResource {
     int after = requestedAfter == null ? -1 : requestedAfter;
     if (after < -1) throw new BadRequestException("after must be at least -1");
     UpdateEventReader.EventPage page = eventReader.page(ref.stackId(), id, after, EVENT_PAGE_SIZE);
+    // A window into a longer stream is masked by paths declared outside it.
+    boolean wholeStream = after < 0 && page.events().size() < EVENT_PAGE_SIZE;
+    List<StoredEvent> declaring =
+        wholeStream
+            ? page.events()
+            : eventReader.stream(ref.stackId(), id, MAX_CHANGE_EVENTS).events();
     List<EventResponse> rows =
-        page.events().stream()
+        EventPayloadMasker.mask(
+                page.events(), declaring, ReportLimits.defaults().maxSecretScanDepth())
+            .stream()
             .map(
                 event ->
                     new EventResponse(

@@ -4,6 +4,9 @@ import app.statedb.persistence.events.StoredEvent;
 import app.statedb.persistence.report.ChangeReport.DiffKind;
 import app.statedb.persistence.report.ChangeReport.Op;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -60,17 +63,53 @@ public class RunChangeDeriver {
         activity.add(change);
       }
     }
+    StepRow stackRow =
+        stackMetadata == null ? null : steps.get(textOrEmpty(stackMetadata.path("urn")));
+    List<String> stackHidden =
+        stackRow != null
+            ? stackRow.hidden
+            : stackMetadata == null ? List.of() : hiddenPaths(stackMetadata);
     return new RunChanges(
-        changed, unchanged, activity, outputChanges(stackMetadata, maxSecretScanDepth));
+        changed,
+        unchanged,
+        activity,
+        outputChanges(stackMetadata, stackHidden, maxSecretScanDepth));
+  }
+
+  // A stack output is a property of the stack resource, so its hidden paths start at its key.
+  private static JsonNode maskHidden(JsonNode value, String key, List<String> hidden) {
+    if (value == null) {
+      return value;
+    }
+    for (String path : hidden) {
+      PropertyPath hiddenPath = PropertyPath.parse(path);
+      if (hiddenPath == null) {
+        continue;
+      }
+      List<Object> segments = hiddenPath.segments();
+      Object first = segments.getFirst();
+      if (!"*".equals(first) && !key.equals(first)) {
+        continue;
+      }
+      if (segments.size() == 1) {
+        return TextNode.valueOf("[secret]");
+      }
+      maskBelow(value, segments.subList(1, segments.size()));
+    }
+    return value;
   }
 
   private static List<RunChanges.OutputChange> outputChanges(
-      JsonNode metadata, int maxSecretScanDepth) {
+      JsonNode metadata, List<String> hidden, int maxSecretScanDepth) {
     if (metadata == null) {
       return List.of();
     }
     JsonNode oldOutputs = metadata.path("old").path("outputs");
     JsonNode newOutputs = metadata.path("new").path("outputs");
+    // A secret wrapper where the map belongs has no keys to list or compare.
+    if (SecretSentinel.isSecret(oldOutputs) || SecretSentinel.isSecret(newOutputs)) {
+      return List.of();
+    }
     boolean hadPriorOutputs = oldOutputs.isObject() && !oldOutputs.isEmpty();
     Set<String> keys = new TreeSet<>();
     if (oldOutputs.isObject()) {
@@ -98,9 +137,9 @@ public class RunChangeDeriver {
               key,
               kind,
               before != null,
-              SecretSentinel.redact(before, maxSecretScanDepth),
+              maskHidden(SecretSentinel.redact(before, maxSecretScanDepth), key, hidden),
               after != null,
-              SecretSentinel.redact(after, maxSecretScanDepth)));
+              maskHidden(SecretSentinel.redact(after, maxSecretScanDepth), key, hidden)));
     }
     return outputs;
   }
@@ -124,6 +163,9 @@ public class RunChangeDeriver {
         op = Op.REFRESH;
       }
     }
+    // A path hidden on any step of the resource stays hidden, whichever step carries the diff.
+    List<String> hidden = new ArrayList<>(existing == null ? List.of() : existing.hidden);
+    hidden.addAll(hiddenPaths(metadata));
     steps.put(
         urn,
         new StepRow(
@@ -131,20 +173,22 @@ public class RunChangeDeriver {
             urn,
             textOrEmpty(metadata.path("type")),
             op,
-            diff == null ? metadata : diff));
+            diff == null ? metadata : diff,
+            hidden));
   }
 
   private static RunChanges.ResourceChange build(StepRow row, int maxSecretScanDepth) {
     List<RunChanges.PropertyChange> properties =
         rawProperties(row.diff).stream()
-            .map(property -> property(row.diff, property, maxSecretScanDepth))
+            .filter(property -> !isHidden(property.path, row.hidden))
+            .map(property -> property(row.diff, property, row.hidden, maxSecretScanDepth))
             .toList();
     return new RunChanges.ResourceChange(
         row.sequence, row.urn, row.type, resourceName(row.urn), row.op.wireValue(), properties);
   }
 
   private static RunChanges.PropertyChange property(
-      JsonNode metadata, RawProperty property, int maxSecretScanDepth) {
+      JsonNode metadata, RawProperty property, List<String> hidden, int maxSecretScanDepth) {
     JsonNode oldState = metadata.path("old");
     JsonNode newState = metadata.path("new");
     JsonNode oldValues =
@@ -162,15 +206,79 @@ public class RunChangeDeriver {
                 || SecretSentinel.containsSecret(after, maxSecretScanDepth)
             : SecretSentinel.containsSecret(oldState, maxSecretScanDepth)
                 || SecretSentinel.containsSecret(newState, maxSecretScanDepth);
+    // Redaction first: it copies, and a secret wrapper is gone before a hidden path can reach it.
+    JsonNode shownBefore = SecretSentinel.redact(before, maxSecretScanDepth);
+    JsonNode shownAfter = SecretSentinel.redact(after, maxSecretScanDepth);
+    // A parent that changes as a whole carries its hidden children's values.
+    if (parsed != null) {
+      for (String path : hidden) {
+        PropertyPath child = PropertyPath.parse(path);
+        List<Object> rest = child == null ? null : child.below(parsed);
+        if (rest != null) {
+          boolean masked = maskBelow(shownBefore, rest) | maskBelow(shownAfter, rest);
+          secret |= masked;
+        }
+      }
+    }
     return new RunChanges.PropertyChange(
         property.path,
         property.kind.wireValue(),
         isInternal(property.path),
         secret,
         before != null,
-        SecretSentinel.redact(before, maxSecretScanDepth),
+        shownBefore,
         after != null,
-        SecretSentinel.redact(after, maxSecretScanDepth));
+        shownAfter);
+  }
+
+  // Masks the value at {@code rest} under {@code node} in place; only {@code *} takes every child.
+  static boolean maskBelow(JsonNode node, List<Object> rest) {
+    if (node == null || rest.isEmpty()) {
+      return false;
+    }
+    if (SecretSentinel.OUTPUT_VALUE.equals(SecretSentinel.signatureOf(node))) {
+      return maskBelow(node.get("value"), rest);
+    }
+    Object head = rest.getFirst();
+    List<Object> tail = rest.subList(1, rest.size());
+    boolean masked = false;
+    if (node instanceof ObjectNode object && head instanceof String key) {
+      if (!"*".equals(key)) {
+        return object.has(key)
+            && (tail.isEmpty() ? mask(object, key) : maskBelow(object.get(key), tail));
+      }
+      for (String name : names(object)) {
+        masked |= tail.isEmpty() ? mask(object, name) : maskBelow(object.get(name), tail);
+      }
+    } else if (node instanceof ArrayNode array) {
+      if (head instanceof Integer index) {
+        return index >= 0
+            && index < array.size()
+            && (tail.isEmpty() ? mask(array, index) : maskBelow(array.get(index), tail));
+      }
+      if ("*".equals(head)) {
+        for (int i = 0; i < array.size(); i++) {
+          masked |= tail.isEmpty() ? mask(array, i) : maskBelow(array.get(i), tail);
+        }
+      }
+    }
+    return masked;
+  }
+
+  private static boolean mask(ObjectNode object, String name) {
+    object.put(name, "[secret]");
+    return true;
+  }
+
+  private static boolean mask(ArrayNode array, int index) {
+    array.set(index, array.textNode("[secret]"));
+    return true;
+  }
+
+  private static List<String> names(ObjectNode object) {
+    List<String> all = new ArrayList<>();
+    object.fieldNames().forEachRemaining(all::add);
+    return all;
   }
 
   private static List<RawProperty> rawProperties(JsonNode metadata) {
@@ -217,7 +325,7 @@ public class RunChangeDeriver {
     return properties;
   }
 
-  private static List<String> hiddenPaths(JsonNode metadata) {
+  static List<String> hiddenPaths(JsonNode metadata) {
     List<String> hidden = new ArrayList<>();
     for (String side : List.of("old", "new")) {
       JsonNode paths = metadata.path(side).path("hideDiffs");
@@ -233,12 +341,19 @@ public class RunChangeDeriver {
   }
 
   private static boolean isHidden(String path, List<String> hidden) {
+    PropertyPath parsed = PropertyPath.parse(path);
     return hidden.stream()
         .anyMatch(
             prefix ->
                 path.equals(prefix)
                     || path.startsWith(prefix + ".")
-                    || path.startsWith(prefix + "["));
+                    || path.startsWith(prefix + "[")
+                    || covers(prefix, parsed));
+  }
+
+  private static boolean covers(String prefix, PropertyPath path) {
+    PropertyPath parsed = PropertyPath.parse(prefix);
+    return parsed != null && path != null && parsed.covers(path);
   }
 
   private static boolean isInternal(String path) {
@@ -273,7 +388,8 @@ public class RunChangeDeriver {
     return value == null ? "" : value;
   }
 
-  private record StepRow(int sequence, String urn, String type, Op op, JsonNode diff) {}
+  private record StepRow(
+      int sequence, String urn, String type, Op op, JsonNode diff, List<String> hidden) {}
 
   private record RawProperty(String path, DiffKind kind, boolean inputDiff, boolean detailed) {}
 }

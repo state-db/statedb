@@ -130,6 +130,27 @@ class HostileReportTest {
   }
 
   @Test
+  void aDiffPathInsideASecretWrapperIsMarkedSecret() throws Exception {
+    JsonNode metadata =
+        MAPPER.readTree(
+            """
+            {"op":"update","urn":"urn:pulumi:dev::shop::pkg:index:Thing::wrapped",
+             "type":"pkg:index:Thing",
+             "old":{"inputs":{"config":{"4dabf18193072939515e22adb298388d":
+                "1b47061264138c4ac30d75fd1eb44270","value":"old"}}},
+             "new":{"inputs":{"config":{"4dabf18193072939515e22adb298388d":
+                "1b47061264138c4ac30d75fd1eb44270","value":"new"}}},
+             "detailedDiff":{"config.value":{"diffKind":"update","inputDiff":true}}}
+            """);
+
+    ChangeReport report = derive(List.of(step(0, metadata), summary(1)), ReportLimits.defaults());
+
+    List<ChangeReport.PropertyChange> properties = report.resources().getFirst().properties();
+    assertEquals(List.of("config.value"), properties.stream().map(p -> p.path()).toList());
+    assertTrue(properties.getFirst().secret());
+  }
+
+  @Test
   void internalPropertyPathsDoNotEnterThePullRequestReport() throws Exception {
     JsonNode metadata =
         MAPPER.readTree(
