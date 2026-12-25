@@ -1,10 +1,12 @@
 package app.statedb.pulumiapi.update;
 
 import app.statedb.persistence.RequestValidationException;
+import app.statedb.persistence.authz.AuthorizationDeniedException;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
 import app.statedb.persistence.authz.StackEntityLoader;
+import app.statedb.persistence.authz.StackReadAuthorizer;
 import app.statedb.persistence.lock.Lease;
 import app.statedb.persistence.lock.StackLockAcquirer;
 import app.statedb.persistence.lock.StackLockCanceller;
@@ -46,6 +48,8 @@ public class UpdateResource {
 
   @Inject CurrentPrincipal currentPrincipal;
 
+  @Inject StackReadAuthorizer readAuthorizer;
+
   @POST
   @Path("/update")
   @Authorize(action = "stack:Lock", loader = StackEntityLoader.class)
@@ -62,7 +66,7 @@ public class UpdateResource {
 
   @POST
   @Path("/preview")
-  @Authorize(action = "stack:Lock", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Preview", loader = StackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public StartUpdateResponse startPreview(
@@ -104,7 +108,7 @@ public class UpdateResource {
 
   @POST
   @Path("/update/{updateID}")
-  @Authorize(action = "stack:Lock", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Preview", loader = StackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public AcquireLockResponse acquireLock(
@@ -121,6 +125,13 @@ public class UpdateResource {
         StackUpdate.<StackUpdate>find("id = ?1 and stackId = ?2", updateId, ref.stackId())
             .firstResultOptional()
             .orElseThrow(() -> new StackNotFoundException(org, project, stack));
+    // stack:Preview leases only the caller's own preview; anything else needs the update lock.
+    boolean ownPreview =
+        existing.kind == StackUpdate.Kind.PREVIEW
+            && currentPrincipal.get().userId().equals(existing.startedByUserId);
+    if (!ownPreview && !readAuthorizer.permits(ref, currentPrincipal.get(), "stack:Lock")) {
+      throw new AuthorizationDeniedException("stack:Lock");
+    }
 
     String lockedBy = "user:" + currentPrincipal.get().userId();
     AcquireLockRequest safe = body != null ? body : new AcquireLockRequest();

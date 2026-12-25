@@ -116,6 +116,77 @@ class ServiceAccountsResourceTest extends DatabaseTest {
   }
 
   @Test
+  void ownerMintsAPreviewTokenKeptOffProduction() {
+    db.seedStack(ORG, "app", "dev");
+    db.seedStack(ORG, "app", "prod");
+    db.seedStack(ORG, "api", "prod-eu");
+    Cookie session = establishSession(OrgMember.Role.owner);
+    Map<String, Object> scope =
+        Map.of("stackScope", "except", "stackPatterns", List.of("prod, prod-*"));
+
+    given()
+        .cookie(session.getName(), session.getValue())
+        .contentType("application/json")
+        .body(scope)
+        .post(SA_PATH + "/reach")
+        .then()
+        .statusCode(200)
+        .body("reached", org.hamcrest.Matchers.is(1))
+        .body("total", org.hamcrest.Matchers.is(3))
+        .body("excluded", org.hamcrest.Matchers.contains("api/prod-eu", "app/prod"));
+
+    Map<String, Object> body = new java.util.HashMap<>(scope);
+    body.putAll(Map.of("name", "PR previews", "expiresInDays", 30, "accessProfile", "preview"));
+    Response created =
+        given()
+            .cookie(session.getName(), session.getValue())
+            .contentType("application/json")
+            .body(body)
+            .post(SA_PATH);
+    created
+        .then()
+        .statusCode(200)
+        .body("accessProfile", org.hamcrest.Matchers.equalTo("preview"))
+        .body("stackScope", org.hamcrest.Matchers.equalTo("except"))
+        .body("stackPatterns", org.hamcrest.Matchers.contains("prod", "prod-*"));
+    String token = created.path("token");
+
+    given()
+        .cookie(session.getName(), session.getValue())
+        .get(SA_PATH)
+        .then()
+        .statusCode(200)
+        .body("[0].stackScope", org.hamcrest.Matchers.equalTo("except"))
+        .body("[0].stackPatterns", org.hamcrest.Matchers.contains("prod", "prod-*"));
+    given()
+        .header("Authorization", "token " + token)
+        .get("/pulumi/api/user/stacks")
+        .then()
+        .statusCode(200)
+        .body("stacks.stackName", org.hamcrest.Matchers.contains("dev"));
+  }
+
+  @Test
+  void aScopeNeedsValidPatterns() {
+    Cookie session = establishSession(OrgMember.Role.owner);
+    for (Map<String, Object> scope :
+        List.<Map<String, Object>>of(
+            Map.of("stackScope", "only", "stackPatterns", List.of()),
+            Map.of("stackScope", "except", "stackPatterns", List.of("a/b/c")),
+            Map.of("stackScope", "except", "stackPatterns", List.of("/prod")),
+            Map.of("stackScope", "only", "stackPatterns", List.of("prod%")),
+            Map.of("stackScope", "all", "stackPatterns", List.of("prod")))) {
+      given()
+          .cookie(session.getName(), session.getValue())
+          .contentType("application/json")
+          .body(scope)
+          .post(SA_PATH + "/reach")
+          .then()
+          .statusCode(400);
+    }
+  }
+
+  @Test
   void nonOwnerCannotManageServiceAccounts() {
     Cookie session = establishSession(OrgMember.Role.member);
 

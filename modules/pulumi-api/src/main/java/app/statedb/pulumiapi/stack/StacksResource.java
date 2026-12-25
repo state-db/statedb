@@ -1,8 +1,10 @@
 package app.statedb.pulumiapi.stack;
 
 import app.statedb.persistence.RequestValidationException;
+import app.statedb.persistence.authz.AuthorizationDeniedException;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
+import app.statedb.persistence.authz.CurrentPrincipal;
 import app.statedb.persistence.authz.OrgEntityLoader;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.stack.StackCreator;
@@ -24,6 +26,8 @@ public class StacksResource {
 
   @Inject AuthorizedResource authorized;
 
+  @Inject CurrentPrincipal currentPrincipal;
+
   @POST
   @Authorize(action = "stack:Create", loader = OrgEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
@@ -34,6 +38,10 @@ public class StacksResource {
       throw new RequestValidationException("stackName is required");
     }
 
+    // Refuse before the name check, so a stack hidden from the token is not revealed as taken.
+    if (!currentPrincipal.get().reaches(project, body.stackName)) {
+      throw new AuthorizationDeniedException("stack:Create");
+    }
     Organization targetOrg = authorized.subject(Organization.class);
     stackCreator.create(targetOrg.id, org, project, body.stackName, body.tags);
     return new StackDto("", null, org, project, body.stackName, body.tags);

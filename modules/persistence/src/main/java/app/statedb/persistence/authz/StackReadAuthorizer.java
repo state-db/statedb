@@ -23,7 +23,13 @@ public class StackReadAuthorizer {
 
   @Inject AdminAllowList adminAllowList;
 
+  @Inject Authorizer authorizer;
+
   public Optional<LoadedResource> visibleResource(StackRef ref, AuthenticatedPrincipal principal) {
+    // A stack outside the token's stack scope is hidden like one in another org.
+    if (!principal.reaches(ref.projectName(), ref.stackName())) {
+      return Optional.empty();
+    }
     Optional<OrgMember.Role> role = roleResolver.resolve(principal, ref.orgId());
     boolean admin = adminAllowList.isAdmin(principal.iss(), principal.sub());
     if (!admin
@@ -36,5 +42,12 @@ public class StackReadAuthorizer {
     }
     return Optional.of(
         new LoadedResource(StackEntityLoader.stackResource(ref), role.orElse(null), ref));
+  }
+
+  /** Whether the principal may take a further action on a stack a route already authorized. */
+  public boolean permits(StackRef ref, AuthenticatedPrincipal principal, String action) {
+    return visibleResource(ref, principal)
+        .map(r -> authorizer.authorize(principal, r.role(), action, r.cedar()).allowed())
+        .orElse(false);
   }
 }

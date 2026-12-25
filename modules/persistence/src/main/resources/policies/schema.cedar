@@ -1,7 +1,9 @@
 // Roles are global and inherit, IAM-style: guest ⊂ viewer ⊂ member ⊂ owner.
 // `guest` is the additive-only base tier — it matches no static policy; the
 // share-template guard keys on it ("any human member"). `admin` is the
-// break-glass role and inherits from nothing.
+// break-glass role and inherits from nothing. A service-account token holds `service`
+// (deploy) or `service_preview` (preview only); `service_stack_lifecycle` marks a
+// deploy token's lifecycle profile and grants nothing alone.
 entity Role in [Role];
 
 // A user is a global identity. Its role is resolved per request against the
@@ -100,6 +102,12 @@ action "stack:SetTags" in ["stack:WriteAccess"] appliesTo {
 };
 
 action "stack:Rename" in ["stack:WriteAccess"] appliesTo {
+  principal: [User],
+  resource: [Stack]
+};
+
+// Starts and leases a Pulumi preview, which records update history but never writes state.
+action "stack:Preview" in ["stack:WriteAccess"] appliesTo {
   principal: [User],
   resource: [Stack]
 };

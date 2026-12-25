@@ -52,8 +52,10 @@ revokes access without deleting token rows; no cascade runs from `org_members` t
 
 `api_tokens.access_profile` is `deploy` for every OIDC token. A service-account
 token can instead carry `stack_lifecycle`, which adds stack creation and deletion
-for migration and bootstrap workflows. The profile belongs to the credential
-rather than the membership. [Authentication and authorization](auth.md) describes
+for migration and bootstrap workflows, or `preview`, which cannot lock or write
+state. `stack_scope` and `stack_patterns` (comma-joined name patterns) narrow a
+service-account token to some of its organization's stacks; OIDC tokens are
+always `all`. Both belong to the credential rather than the membership. [Authentication and authorization](auth.md) describes
 the policy layer.
 
 The service keyset is generated during application bootstrap by

@@ -22,7 +22,8 @@ public class ApiTokenFinder {
     return em.createQuery(
             """
             SELECT new app.statedb.persistence.auth.AuthenticatedPrincipal(
-              t.userId, u.iss, u.sub, t.orgId, o.name, m.role, t.kind, t.id, t.accessProfile)
+              t.userId, u.iss, u.sub, t.orgId, o.name, m.role, t.kind, t.id, t.accessProfile,
+              t.stackScope, t.stackPatterns)
               FROM ApiToken t
               JOIN User u ON u.id = t.userId
               LEFT JOIN Organization o ON o.id = t.orgId

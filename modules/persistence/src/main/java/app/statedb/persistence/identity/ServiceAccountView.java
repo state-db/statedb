@@ -1,6 +1,7 @@
 package app.statedb.persistence.identity;
 
 import app.statedb.persistence.auth.ApiToken.AccessProfile;
+import app.statedb.persistence.auth.StackScope;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -10,6 +11,8 @@ public record ServiceAccountView(
     UUID tokenId,
     String name,
     AccessProfile accessProfile,
+    StackScope.Mode stackScope,
+    String stackPatterns,
     String orgName,
     String orgDisplayName,
     Instant createdAt,
@@ -22,4 +25,9 @@ public record ServiceAccountView(
     String createdByEmail,
     UUID revokedById,
     String revokedByName,
-    String revokedByEmail) {}
+    String revokedByEmail) {
+
+  public StackScope scope() {
+    return StackScope.of(stackScope, stackPatterns);
+  }
+}

@@ -42,6 +42,8 @@ function account(id: string, tokenId: string, overrides: Partial<ServiceAccount>
     tokenId,
     name: "ci-deploy",
     accessProfile: "deploy",
+    stackScope: "all",
+    stackPatterns: [],
     org: "acme",
     orgDisplayName: "Acme",
     createdAt: "2026-06-01T10:00:00Z",
@@ -100,13 +102,20 @@ function renderPage({
   const orgsList = spyOn(api.admin.orgs, "list").mockImplementation(
     typeof orgs === "function" ? orgs : () => Promise.resolve(orgs),
   );
+  const reach = spyOn(api.serviceAccounts, "reach").mockImplementation((_org, input) =>
+    Promise.resolve(
+      input.stackScope === "all"
+        ? { reached: 3, total: 3, excluded: [] }
+        : { reached: 2, total: 3, excluded: ["network/prod"] },
+    ),
+  );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <AdminServiceTokensPage user={user} selectedOrg={null} />
     </QueryClientProvider>,
   );
-  return { list, orgsList, client };
+  return { list, orgsList, reach, client };
 }
 
 function namedControls() {
@@ -156,7 +165,15 @@ describe("Service tokens page", () => {
 
   test("mints a token from every field and shows it once, hidden from agents", async () => {
     const create = spyOn(api.serviceAccounts, "create").mockImplementation((_org, input) =>
-      Promise.resolve({ id: "sa-3", name: input.name, token: RAW_TOKEN, expiresAt: "2099-01-01T00:00:00Z", accessProfile: "stack-lifecycle" }),
+      Promise.resolve({
+        id: "sa-3",
+        name: input.name,
+        token: RAW_TOKEN,
+        expiresAt: "2099-01-01T00:00:00Z",
+        accessProfile: "stack-lifecycle",
+        stackScope: "all",
+        stackPatterns: [],
+      }),
     );
     renderPage();
     await screen.findByRole("table", { name: "Service tokens" });
@@ -198,7 +215,13 @@ describe("Service tokens page", () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0].slice(0, 2)).toEqual([
       "beta",
-      { name: "github-actions/deploy", expiresInDays: 30, accessProfile: "stack-lifecycle" },
+      {
+        name: "github-actions/deploy",
+        expiresInDays: 30,
+        accessProfile: "stack-lifecycle",
+        stackScope: "all",
+        stackPatterns: [],
+      },
     ]);
 
     const shown = await screen.findByRole("dialog", { name: "Your service token" });
@@ -210,10 +233,93 @@ describe("Service tokens page", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Mint service token" })));
   });
 
+  test("mints a preview-only token kept off production", async () => {
+    const create = spyOn(api.serviceAccounts, "create").mockImplementation((_org, input) =>
+      Promise.resolve({
+        id: "sa-3",
+        name: input.name,
+        token: RAW_TOKEN,
+        expiresAt: "2099-01-01T00:00:00Z",
+        accessProfile: "preview",
+        stackScope: "except",
+        stackPatterns: ["prod", "*-prod"],
+      }),
+    );
+    const { reach } = renderPage();
+    await screen.findByRole("table", { name: "Service tokens" });
+    await agent.act({ steps: [{ ref: "Mint service token", action: "press" }] });
+    const dialog = await screen.findByRole("dialog", { name: "Mint a service token" });
+
+    const scoped = await agent.act({
+      steps: [
+        { ref: "Token description", action: "setValue", args: ["github-actions/pr"] },
+        { ref: "Organization for the token", action: "setValue", args: ["acme"] },
+        { ref: "Choose what the token can do", action: "setValue", args: ["Preview only"] },
+        { ref: "Choose which stacks the token reaches", action: "setValue", args: ["All except"] },
+      ],
+    });
+    expect(scoped.ok, scoped.error?.message).toBe(true);
+    expect(within(dialog).queryByRole("checkbox", { name: "Allow this token to create and delete stacks" })).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mint token for acme" }));
+    await within(dialog).findByText("Add at least one pattern.");
+    expect(create).not.toHaveBeenCalled();
+
+    const minted = await agent.act({
+      steps: [
+        { ref: "Stack patterns", action: "setValue", args: ["prod, *-prod"] },
+        { ref: "Mint token for acme", action: "press" },
+      ],
+    });
+    expect(minted.ok, minted.error?.message).toBe(true);
+    await waitFor(() =>
+      expect(reach).toHaveBeenCalledWith("acme", { stackScope: "except", stackPatterns: ["prod", "*-prod"] }),
+    );
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]).toEqual([
+      "acme",
+      {
+        name: "github-actions/pr",
+        expiresInDays: 90,
+        accessProfile: "preview",
+        stackScope: "except",
+        stackPatterns: ["prod", "*-prod"],
+      },
+    ]);
+  });
+
+  test("shows what each token can do and which stacks it reaches", async () => {
+    renderPage({
+      accounts: [
+        account("sa-1", "7f000001-aaaa-bbbb-cccc-0000000000a1", {
+          name: "pr-checks",
+          accessProfile: "preview",
+          stackScope: "except",
+          stackPatterns: ["prod", "*-prod"],
+        }),
+        account("sa-2", "7f000001-aaaa-bbbb-cccc-0000000000a2", { name: "release" }),
+      ],
+    });
+    const table = await screen.findByRole("table", { name: "Service tokens" });
+    const [, preview, release] = within(table).getAllByRole("row");
+    expect(preview.textContent).toContain("Preview only");
+    expect(preview.textContent).toContain("All except prod, *-prod");
+    expect(release.textContent).toContain("Deploy");
+    expect(release.textContent).toContain("All stacks");
+  });
+
   test("ignores backdrop click and Escape on the one-time token dialog and returns focus on dismiss", async () => {
     const user = userEvent.setup();
     spyOn(api.serviceAccounts, "create").mockImplementation((_org, input) =>
-      Promise.resolve({ id: "sa-3", name: input.name, token: RAW_TOKEN, expiresAt: "2099-01-01T00:00:00Z", accessProfile: "deploy" }),
+      Promise.resolve({
+        id: "sa-3",
+        name: input.name,
+        token: RAW_TOKEN,
+        expiresAt: "2099-01-01T00:00:00Z",
+        accessProfile: "deploy",
+        stackScope: "all",
+        stackPatterns: [],
+      }),
     );
     renderPage();
     await screen.findByRole("table", { name: "Service tokens" });

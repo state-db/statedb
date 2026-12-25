@@ -3,6 +3,7 @@ package app.statedb.consoleapi.serviceaccount;
 import app.statedb.consoleapi.auth.SessionPrincipal;
 import app.statedb.persistence.RequestValidationException;
 import app.statedb.persistence.auth.ApiToken.AccessProfile;
+import app.statedb.persistence.auth.StackScope;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
@@ -13,6 +14,7 @@ import app.statedb.persistence.identity.ServiceAccountCreator.MintedServiceAccou
 import app.statedb.persistence.identity.ServiceAccountFinder;
 import app.statedb.persistence.identity.ServiceAccountRevoker;
 import app.statedb.persistence.identity.ServiceAccountView;
+import app.statedb.persistence.stack.StackScopeReachFinder;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -46,6 +48,8 @@ public class ServiceAccountsResource {
 
   @Inject ServiceAccountRevoker revoker;
 
+  @Inject StackScopeReachFinder reachFinder;
+
   @Inject AuthorizedResource authorized;
 
   @Inject CurrentPrincipal currentPrincipal;
@@ -64,13 +68,30 @@ public class ServiceAccountsResource {
             body.name,
             body.expiresInDays,
             body.accessProfile,
+            scope(body.stackScope, body.stackPatterns),
             currentPrincipal.get().userId());
     return new CreatedServiceAccountDto(
         minted.accountId(),
         minted.name(),
         minted.rawToken(),
         minted.expiresAt(),
-        minted.accessProfile());
+        minted.accessProfile(),
+        minted.stackScope().mode(),
+        minted.stackScope().patterns());
+  }
+
+  /** How many of the organization's stacks a scope reaches, shown before a token is minted. */
+  @POST
+  @Path("/reach")
+  @Authorize(action = "serviceaccount:Create", loader = OrgEntityLoader.class)
+  @Consumes(MediaType.APPLICATION_JSON)
+  public ReachDto reach(ReachRequest body) {
+    Organization target = authorized.subject(Organization.class);
+    StackScopeReachFinder.Reach reach =
+        reachFinder.reach(
+            target.id,
+            scope(body == null ? null : body.stackScope, body == null ? null : body.stackPatterns));
+    return new ReachDto(reach.reached(), reach.total(), reach.excluded());
   }
 
   @GET
@@ -92,6 +113,14 @@ public class ServiceAccountsResource {
     return Response.noContent().build();
   }
 
+  private static StackScope scope(StackScope.Mode mode, List<String> patterns) {
+    try {
+      return StackScope.parse(mode, patterns);
+    } catch (IllegalArgumentException e) {
+      throw new RequestValidationException(e.getMessage());
+    }
+  }
+
   // A malformed id is indistinguishable from an unknown one — tenant isolation over diagnostics.
   private static UUID parseIdOr404(String raw) {
     try {
@@ -110,7 +139,26 @@ public class ServiceAccountsResource {
 
     @JsonProperty("accessProfile")
     public AccessProfile accessProfile;
+
+    @JsonProperty("stackScope")
+    public StackScope.Mode stackScope;
+
+    @JsonProperty("stackPatterns")
+    public List<String> stackPatterns;
   }
+
+  public static class ReachRequest {
+    @JsonProperty("stackScope")
+    public StackScope.Mode stackScope;
+
+    @JsonProperty("stackPatterns")
+    public List<String> stackPatterns;
+  }
+
+  public record ReachDto(
+      @JsonProperty("reached") int reached,
+      @JsonProperty("total") int total,
+      @JsonProperty("excluded") List<String> excluded) {}
 
   /** The one-time create response — the only place the raw token ever appears. */
   public record CreatedServiceAccountDto(
@@ -118,13 +166,17 @@ public class ServiceAccountsResource {
       @JsonProperty("name") String name,
       @JsonProperty("token") String token,
       @JsonProperty("expiresAt") Instant expiresAt,
-      @JsonProperty("accessProfile") AccessProfile accessProfile) {}
+      @JsonProperty("accessProfile") AccessProfile accessProfile,
+      @JsonProperty("stackScope") StackScope.Mode stackScope,
+      @JsonProperty("stackPatterns") List<String> stackPatterns) {}
 
   public record ServiceAccountDto(
       @JsonProperty("id") UUID id,
       @JsonProperty("tokenId") UUID tokenId,
       @JsonProperty("name") String name,
       @JsonProperty("accessProfile") AccessProfile accessProfile,
+      @JsonProperty("stackScope") StackScope.Mode stackScope,
+      @JsonProperty("stackPatterns") List<String> stackPatterns,
       @JsonProperty("org") String org,
       @JsonProperty("orgDisplayName") String orgDisplayName,
       @JsonProperty("createdAt") Instant createdAt,
@@ -145,6 +197,8 @@ public class ServiceAccountsResource {
           v.tokenId(),
           v.name(),
           v.accessProfile(),
+          v.scope().mode(),
+          v.scope().patterns(),
           v.orgName(),
           v.orgDisplayName(),
           v.createdAt(),

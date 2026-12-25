@@ -26,7 +26,8 @@ anonymous public access.
 Private visibility does not hide a stack from owners or service accounts.
 Service accounts keep access so that marking a stack private never breaks the
 pipeline that deploys it. As a consequence, anyone who can read a CI secret can
-reach private state.
+reach private state. A service token's stack scope ([auth.md](auth.md)) is the
+way to keep a token away from stacks; it is applied before these rules.
 
 ## Listing invariant
 
@@ -100,6 +101,14 @@ ciphertext read from state-db is useless without the external key.
 There is no API or console workflow to create or revoke grants or to change a
 stack's visibility. The organization member view shows a guest's existing
 grants.
+
+The sharing workflow, when built, uses the same "Can" and "Stacks" choices as
+service tokens ([auth.md](auth.md)). An owner picks read or deploy and one or
+more stacks, and each pick becomes a per-stack grant, so it follows renames.
+"Only" name patterns for people can come later as a pattern grant matched in
+the listing SQL; a renamed stack can then move in or out of it. People never
+get "All except": a grant adds access, so an exclusion list would expose every
+future private stack.
 
 ## Policy reload
 

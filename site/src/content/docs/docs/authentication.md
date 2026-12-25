@@ -87,6 +87,36 @@ Revocation is immediate, and it works in two directions: revoking the account
 stops the token, and removing the account's organization membership stops it
 from authenticating at all.
 
+### What a token can do and where
+
+When you mint a token on the **Service tokens** page, choose:
+
+| Setting | Options |
+| --- | --- |
+| Can | **Preview only**: `pulumi preview` and reading outputs and stack references. It cannot lock, apply, refresh, destroy, import, or create stacks. **Deploy**: everything a deployment pipeline runs; optionally also creating and deleting stacks. |
+| Stacks | **All stacks** in the organization, **All except** stacks matching your patterns, or **Only** those stacks. |
+
+A pattern is a stack name such as `prod`, or `project/stack` such
+as `payments/*`. `*` matches any characters within a name, and matching is
+case-sensitive. Separate patterns with commas. Before you mint, the form shows
+how many existing stacks the token reaches and names some it
+leaves out.
+
+Common combinations:
+
+| Goal | Can | Stacks |
+| --- | --- | --- |
+| Pull request previews, kept off production | Preview only | All except `prod, *-prod` |
+| Deploy anything except production | Deploy | All except `prod, *-prod` |
+| Release pipeline for one stack | Deploy | Only `network-prod` |
+
+Stacks outside a token's scope do not exist as far as the token can tell: they
+are missing from lists and return not found, so a pull request job cannot read
+their state or secrets, and a stack reference to one fails. A new stack whose
+name matches a pattern is covered as soon as it exists. Both settings are fixed
+when the token is minted; mint a replacement to change them. Tokens minted
+before these settings existed can deploy to every stack.
+
 ## Recovery access
 
 The local recovery login is off unless you set

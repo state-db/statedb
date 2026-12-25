@@ -5,6 +5,7 @@ import app.statedb.persistence.auth.ApiToken;
 import app.statedb.persistence.auth.ApiToken.AccessProfile;
 import app.statedb.persistence.auth.ApiTokenHasher;
 import app.statedb.persistence.auth.RawApiTokens;
+import app.statedb.persistence.auth.StackScope;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -20,9 +21,10 @@ import java.util.UUID;
  *
  * <p>The account is a first-class identity, not a pointer at the human who minted it — the human
  * leaving the org does not break CI. What the token can do is fixed by the service role's own grant
- * set ({@code policies/service.cedar}); the credential's {@code single_org} scope pins it to this
- * org, and the membership join in {@code ApiTokenFinder} means deleting the account (or just its
- * membership) stops the token from even authenticating.
+ * set ({@code policies/service.cedar}) and its access profile; the credential's {@code single_org}
+ * scope pins it to this org and its stack scope to the stacks it reaches, and the membership join
+ * in {@code ApiTokenFinder} means deleting the account (or just its membership) stops the token
+ * from even authenticating.
  */
 @ApplicationScoped
 public class ServiceAccountCreator {
@@ -40,7 +42,8 @@ public class ServiceAccountCreator {
       String name,
       String rawToken,
       Instant expiresAt,
-      AccessProfile accessProfile) {}
+      AccessProfile accessProfile,
+      StackScope stackScope) {}
 
   /**
    * @param expiresInDays mandatory token lifetime, restricted to the console's supported choices
@@ -60,6 +63,17 @@ public class ServiceAccountCreator {
       Integer expiresInDays,
       AccessProfile accessProfile,
       UUID createdByUserId) {
+    return create(orgId, name, expiresInDays, accessProfile, StackScope.ALL, createdByUserId);
+  }
+
+  @Transactional
+  public MintedServiceAccount create(
+      UUID orgId,
+      String name,
+      Integer expiresInDays,
+      AccessProfile accessProfile,
+      StackScope stackScope,
+      UUID createdByUserId) {
     if (name == null || name.isBlank() || name.strip().length() > 200) {
       throw new RequestValidationException("service account name must be 1-200 characters");
     }
@@ -68,6 +82,9 @@ public class ServiceAccountCreator {
     }
     if (accessProfile == null) {
       accessProfile = AccessProfile.deploy;
+    }
+    if (stackScope == null) {
+      stackScope = StackScope.ALL;
     }
 
     User account = new User();
@@ -92,11 +109,13 @@ public class ServiceAccountCreator {
     token.orgId = orgId; // single_org credential scope: worth nothing outside this org
     token.kind = ApiToken.Kind.service_account;
     token.accessProfile = accessProfile;
+    token.stackScope = stackScope.mode();
+    token.stackPatterns = stackScope.stored();
     token.expiresAt = expiresAt;
     token.createdByUserId = createdByUserId;
     token.persistAndFlush();
 
     return new MintedServiceAccount(
-        account.id, account.displayName, rawToken, expiresAt, accessProfile);
+        account.id, account.displayName, rawToken, expiresAt, accessProfile, stackScope);
   }
 }
