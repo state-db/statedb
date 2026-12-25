@@ -65,6 +65,22 @@ describe("run detail presentation", () => {
     }, false)).toEqual({ marker: "✓ ", text: "Update complete · 1 created · 6 unchanged · 7s" });
   });
 
+  test("names an import and a forget in the log's summary line", () => {
+    const summary = (resourceChanges: Record<string, number>) => ({
+      sequence: 9,
+      kind: "summary",
+      severity: null,
+      payload: { summaryEvent: { resourceChanges } },
+    });
+    const changes = { import: 1, discard: 2, same: 3 };
+    expect(formatEventLine(summary(changes), false)?.text).toBe(
+      "Update complete · 3 unchanged · 1 imported · 2 forgotten",
+    );
+    expect(formatEventLine(summary(changes), true)?.text).toBe(
+      "Preview complete · 3 unchanged · 1 to import · 2 to forget",
+    );
+  });
+
   test("folds resource lifecycle events for the log", () => {
     const metadata = {
       op: "update",
@@ -138,7 +154,7 @@ describe("run detail presentation", () => {
 
   test("counts replacements without folding them into create or delete", () => {
     const direct = { summary: { resourceChanges: { replace: 2, same: 3 } } } as never;
-    expect(changeSummary(direct)).toEqual({ created: 0, updated: 0, deleted: 0, replaced: 2, unchanged: 3 });
+    expect(changeSummary(direct)).toEqual({ created: 0, updated: 0, deleted: 0, replaced: 2, unchanged: 3, imported: 0, forgotten: 0 });
 
     const decomposed = {
       summary: {

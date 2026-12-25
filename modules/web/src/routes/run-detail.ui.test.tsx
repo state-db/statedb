@@ -928,6 +928,75 @@ describe("Run detail workspace", () => {
     assertEveryControlNamed();
   });
 
+  test("counts an import in the run header", async () => {
+    await renderRun({
+      run: makeRun({
+        kind: "preview",
+        version: null,
+        message: null,
+        summary: { resourceChanges: { import: 1, same: 2 } },
+        changes: { changed: [], unchanged: [], activity: [], outputs: [] },
+      }),
+      history: null,
+      eventFeed: { events: [], phase: "ready", error: null },
+    });
+
+    const changes = screen.getByText("Changes", { selector: "dt" }).parentElement!;
+    expect(changes.textContent).toContain("1imported");
+    expect(changes.textContent).toContain("2unchanged");
+  });
+
+  test("labels the rows of a finished preview by what they do, and those of a live one as checking", async () => {
+    const resource = (sequence: number, name: string, op: string) => ({
+      sequence,
+      urn: `urn:pulumi:prod::proj::random:index/randomPet:RandomPet::${name}`,
+      type: "random:index/randomPet:RandomPet",
+      name,
+      op,
+      properties: [],
+    });
+    const preEvent = (sequence: number, name: string, op: string): RunEvent => ({
+      sequence,
+      kind: "resourcePre",
+      severity: null,
+      payload: {
+        timestamp: 1000 + sequence,
+        resourcePreEvent: {
+          metadata: { op, urn: `urn:pulumi:prod::proj::random:index/randomPet:RandomPet::${name}`, type: "random:index/randomPet:RandomPet" },
+        },
+      },
+    });
+    const plan = (status: string) =>
+      makeRun({
+        kind: "preview",
+        version: null,
+        message: null,
+        status,
+        changes: {
+          changed: [resource(1, "pet-old", "delete"), resource(2, "pet-db", "replace")],
+          unchanged: [],
+          activity: [],
+          outputs: [],
+        },
+      });
+    const eventFeed: RunEventFeedState = {
+      events: [preEvent(1, "pet-old", "delete"), preEvent(2, "pet-db", "replace")],
+      phase: "ready",
+      error: null,
+    };
+
+    await renderRun({ run: plan("succeeded"), history: null, eventFeed });
+    const card = (name: string) =>
+      screen.getByRole("button", { name: `Toggle ${name} (random:index/randomPet:RandomPet) changes` });
+    expect(within(card("pet-old")).getByText("delete")).toBeTruthy();
+    expect(within(card("pet-db")).getByText("replace")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("checking");
+
+    cleanup();
+    await renderRun({ run: plan("in-progress"), history: null, eventFeed, initialTab: "changes" });
+    expect(within(card("pet-old")).getByText("checking")).toBeTruthy();
+  });
+
   test("omits zero unchanged counts on create-only runs and activity-only unchanged cards", async () => {
     const createOnly = makeRun({
       summary: { resourceChanges: { create: 6 } },

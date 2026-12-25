@@ -442,6 +442,22 @@ function UserMenu({ user }: { user: CurrentUser }) {
   );
 }
 
+// Words the console itself puts in a path. They keep their full width when the crumbs do not fit,
+// so the organization, project, stack and run names shrink first.
+const FIXED_CRUMBS = new Set([
+  "console",
+  "account",
+  "tokens",
+  "integrations",
+  "admin",
+  "providers",
+  "orgs",
+  "users",
+  "operations",
+  "updates",
+  "previews",
+]);
+
 function ConsoleBreadcrumb() {
   const { pathname } = useLocation();
   const segments = pathname.replace(/^\/console\/?/, "").split("/").filter(Boolean);
@@ -455,12 +471,20 @@ function ConsoleBreadcrumb() {
   ];
 
   return (
-    <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+    <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+      <ol className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
         {crumbs.map((crumb, index) => {
           const last = index === crumbs.length - 1;
           return (
-            <li key={crumb.to} className="flex min-w-0 items-center gap-1.5">
+            <li
+              key={crumb.to}
+              className={cn(
+                "flex items-center gap-1.5",
+                FIXED_CRUMBS.has(crumb.label) ? "shrink-0" : "min-w-0",
+                // A phone keeps the last two crumbs; the rest do not fit.
+                index < crumbs.length - 2 && "max-sm:hidden",
+              )}
+            >
               {last ? (
                 <span aria-current="page" className="truncate font-medium text-foreground">
                   {crumb.label}

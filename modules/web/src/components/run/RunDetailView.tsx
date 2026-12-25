@@ -64,8 +64,8 @@ export function RunDetailView({
   const logInitializedRef = useRef(false);
 
   const eventStatuses = useMemo(
-    () => extractResourceEventStatuses(eventFeed.events),
-    [eventFeed.events],
+    () => extractResourceEventStatuses(eventFeed.events, live),
+    [eventFeed.events, live],
   );
 
   return (

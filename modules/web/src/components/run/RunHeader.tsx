@@ -81,8 +81,8 @@ export function RunHeader({
   const runtimeInfo = useMemo(() => resolveRunRuntimeInfo(run), [run]);
   const summaryInfo = useMemo(() => resolveRunSummary(run), [run]);
   const computedStatuses = useMemo(
-    () => externalEventStatuses ?? extractResourceEventStatuses(eventFeed.events),
-    [eventFeed.events, externalEventStatuses],
+    () => externalEventStatuses ?? extractResourceEventStatuses(eventFeed.events, run.status === "in-progress"),
+    [eventFeed.events, externalEventStatuses, run.status],
   );
   const failure = useMemo(
     () => runFailureSummary(run, computedStatuses),
@@ -127,6 +127,12 @@ export function RunHeader({
     }
     if (summaryInfo.counts.created > 0) {
       parts.push({ count: summaryInfo.counts.created, label: "created" });
+    }
+    if (summaryInfo.counts.imported > 0) {
+      parts.push({ count: summaryInfo.counts.imported, label: "imported" });
+    }
+    if (summaryInfo.counts.forgotten > 0) {
+      parts.push({ count: summaryInfo.counts.forgotten, label: "forgotten" });
     }
     if (summaryInfo.counts.unchanged > 0 || parts.length === 0) {
       parts.push({ count: summaryInfo.counts.unchanged, label: "unchanged" });

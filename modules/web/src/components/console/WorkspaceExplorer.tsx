@@ -51,7 +51,6 @@ import {
   buildRepositoryTree,
   collectCollapsibleKeys,
   computeDefaultCollapsedFolders,
-  extractChangeCounts,
   filterDirectoryProjects,
   INLINE_STACK_LIMIT,
   prioritizeInlineStacks,
@@ -60,6 +59,7 @@ import {
   type DirectoryStatusFilter,
   type RepositoryGroup,
 } from "@/lib/directory-tree";
+import { changeTotal, summarizeChanges } from "@/lib/change-counts";
 import { cn } from "@/lib/utils";
 
 type HomeViewMode = "explorer" | "table";
@@ -288,6 +288,18 @@ export function WorkspaceExplorer({
   );
 
   if (!directoryUnavailable && !directoryQuery.isLoading && overview.stacks === 0) {
+    if (directoryQuery.data?.membershipRequired) {
+      return (
+        <div className="flex flex-col gap-4">
+          {header}
+          <EmptyState
+            icon={Users}
+            title={`You are not a member of ${org}`}
+            description="Stacks are listed for members only. Add yourself as a member to see them."
+          />
+        </div>
+      );
+    }
     if (scopedToOrg) {
       return (
         <div className="flex flex-col gap-4">
@@ -1279,7 +1291,7 @@ function RecentUpdateItemRow({
   const isSucceeded = item.status === "succeeded";
   const statusLabel = isRunning ? "running" : item.status;
   const actorLabel = item.actor?.displayName ?? item.actor?.email ?? item.actor?.fallback ?? null;
-  const counts = extractChangeCounts(item.summary);
+  const counts = summarizeChanges(item.summary);
 
   const link =
     !item.dryRun && item.version !== null ? (
@@ -1348,17 +1360,23 @@ function RecentUpdateItemRow({
         {item.prNumber !== null && (
           <SdkToneBadge tone="outline" className="font-mono">PR #{item.prNumber}</SdkToneBadge>
         )}
-        {counts && (
+        {counts && changeTotal(counts) > 0 && (
           <span className="inline-flex items-center gap-1 font-mono">
-            {counts.creates > 0 && <span className="text-success">+{counts.creates}</span>}
-            {counts.updates > 0 && <span className="text-warning">~{counts.updates}</span>}
-            {counts.replaces > 0 && (
+            {counts.created > 0 && <span className="text-success">+{counts.created}</span>}
+            {counts.updated > 0 && <span className="text-warning">~{counts.updated}</span>}
+            {counts.replaced > 0 && (
               <span className="text-replace">
-                ±{counts.replaces}
+                ±{counts.replaced}
                 <span className="sr-only"> replaced</span>
               </span>
             )}
-            {counts.deletes > 0 && <span className="text-destructive">-{counts.deletes}</span>}
+            {counts.deleted > 0 && <span className="text-destructive">-{counts.deleted}</span>}
+            {counts.imported > 0 && (
+              <span className="font-sans text-muted-foreground">{counts.imported} imported</span>
+            )}
+            {counts.forgotten > 0 && (
+              <span className="font-sans text-muted-foreground">{counts.forgotten} forgotten</span>
+            )}
           </span>
         )}
         {actorLabel && <span className="min-w-0 truncate">· {actorLabel}</span>}

@@ -385,7 +385,8 @@ export function RunChangesPanel({
 
       {filteredChanged.length > 0 || hasUnchanged || showOutputs ? (
         <div className="overflow-hidden rounded-xl border border-shelf bg-abyss text-mist">
-          <div className="scroll-thin overflow-x-auto">
+          {/* Positioned, so absolute sr-only spans clip with the rows, not the page. */}
+          <div className="scroll-thin relative overflow-x-auto">
             <div className="w-max min-w-full p-4 font-mono text-xs leading-5 whitespace-pre">
               {(filteredChanged.length > 0 || hasUnchanged) && (
                 <div className="grid grid-cols-[1rem_2ch_max-content_max-content_max-content_minmax(0,1fr)] gap-x-[2ch]">

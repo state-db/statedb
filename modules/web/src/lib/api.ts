@@ -323,6 +323,11 @@ export interface WorkspaceOverview {
   running: number;
 }
 
+/** The engine's summary of a run. */
+export interface RunChangeSummary {
+  resourceChanges?: Record<string, number>;
+}
+
 export interface ProjectDirectoryEntry {
   org: string;
   project: string;
@@ -341,6 +346,8 @@ export interface ProjectDirectoryEntry {
 export interface WorkspaceDirectoryResponse {
   overview: WorkspaceOverview;
   projects: ProjectDirectoryEntry[];
+  /** A site administrator who is not a member of the organization sees none of its stacks. */
+  membershipRequired?: boolean;
 }
 
 export interface RecentUpdateRow {
@@ -353,7 +360,7 @@ export interface RecentUpdateRow {
   kind: string;
   status: "succeeded" | "failed" | "in-progress" | "cancelled" | string;
   message: string | null;
-  summary: { resourceChanges?: Record<string, number> } | null;
+  summary: RunChangeSummary | null;
   actor: ActivityActor | null;
   startedAt: string;
   endedAt: string | null;
@@ -408,7 +415,7 @@ export interface UpdateHistoryRow {
   kind: string;
   status: string;
   message: string | null;
-  summary: { resourceChanges?: Record<string, number> } | null;
+  summary: RunChangeSummary | null;
   actor: ActivityActor | null;
   startedAt: string;
   endedAt: string | null;
@@ -431,7 +438,7 @@ export interface RunDetail {
   pulumiVersion: string | null;
   startedAt: string;
   endedAt: string | null;
-  summary: { resourceChanges?: Record<string, number> } | null;
+  summary: RunChangeSummary | null;
   changes: RunChanges;
   changesTruncated: boolean;
   config: Record<string, unknown>;

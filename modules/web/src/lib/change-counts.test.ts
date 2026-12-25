@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { changeTotals } from "@/lib/change-counts";
+import { changeTotal, changeTotals, summarizeChanges } from "@/lib/change-counts";
 
 describe("changeTotals", () => {
   test("counts a replacement once however Pulumi reports it", () => {
@@ -24,5 +24,51 @@ describe("changeTotals", () => {
     expect(changeTotals({ replace: 0, "create-replacement": 2, "delete-replaced": 1 }).replace).toBe(2);
     expect(changeTotals({ "discard-replaced": 3 }).replace).toBe(3);
     expect(changeTotals({ replace: 0 }).replace).toBe(0);
+  });
+});
+
+describe("summarizeChanges", () => {
+  test("keeps creates and deletes apart from the steps of a replacement", () => {
+    expect(
+      summarizeChanges({
+        resourceChanges: {
+          create: 1,
+          "create-replacement": 1,
+          "delete-replaced": 1,
+          delete: 2,
+          update: 3,
+          same: 5,
+        },
+      }),
+    ).toEqual({ created: 1, updated: 3, deleted: 2, replaced: 1, unchanged: 5, imported: 0, forgotten: 0 });
+  });
+
+  test("counts an import or a discard as one change, and a replacement's own substeps once", () => {
+    const counts = summarizeChanges({
+      resourceChanges: {
+        import: 2,
+        discard: 1,
+        "import-replacement": 1,
+        "create-replacement": 1,
+        "delete-replaced": 1,
+        "discard-replaced": 1,
+      },
+    });
+    expect(counts?.imported).toBe(2);
+    expect(counts?.forgotten).toBe(1);
+    expect(counts?.replaced).toBe(1);
+    expect(changeTotal(counts!)).toBe(4);
+    expect(summarizeChanges({ resourceChanges: { import: 1 } })?.created).toBe(0);
+  });
+
+  test("has nothing to summarize without a summary", () => {
+    expect(summarizeChanges(null)).toBeNull();
+    expect(summarizeChanges({})).toBeNull();
+  });
+
+  test("totals what changed, not what stayed", () => {
+    expect(
+      changeTotal({ created: 1, updated: 1, deleted: 1, replaced: 1, unchanged: 9, imported: 1, forgotten: 1 }),
+    ).toBe(6);
   });
 });

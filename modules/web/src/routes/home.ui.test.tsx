@@ -184,6 +184,71 @@ describe("Home page", () => {
     await screen.findByText("No stacks or projects match");
   });
 
+  test("summarizes a recent update by what it replaces and deletes", async () => {
+    mockApi({
+      recent: {
+        running: [],
+        recent: [
+          {
+            ...RECENT.recent[0],
+            summary: { resourceChanges: { replace: 2, delete: 1, same: 4 } },
+          },
+        ],
+      },
+    });
+    renderExplorer();
+    const update = await screen.findByRole("link", { name: /Open update v3 of acme\/network\/prod/ });
+
+    expect(update.textContent).toContain("±2");
+    expect(update.textContent).toContain("-1");
+  });
+
+  test("counts an imported or forgotten resource in a recent update", async () => {
+    mockApi({
+      recent: {
+        running: [],
+        recent: [
+          { ...RECENT.recent[0], summary: { resourceChanges: { import: 1, discard: 1, same: 4 } } },
+        ],
+      },
+    });
+    renderExplorer();
+    const update = await screen.findByRole("link", { name: /Open update v3 of acme\/network\/prod/ });
+
+    expect(update.textContent).toContain("1 imported");
+    expect(update.textContent).toContain("1 forgotten");
+  });
+
+  test("tells a site administrator on the home screen that the selected organization needs membership", async () => {
+    mockApi({
+      directory: {
+        overview: { stacks: 0, projects: 0, resources: 0, failed: 0, running: 0 },
+        projects: [],
+        membershipRequired: true,
+      },
+    });
+    renderExplorer({ org: "newco" });
+
+    await screen.findByText("You are not a member of newco");
+    expect(document.body.textContent).not.toContain("Pulumi");
+  });
+
+  test("tells a site administrator who is not a member of an organization to add themselves", async () => {
+    mockApi({
+      directory: {
+        overview: { stacks: 0, projects: 0, resources: 0, failed: 0, running: 0 },
+        projects: [],
+        membershipRequired: true,
+      },
+    });
+    renderExplorer({ org: "newco", scopedToOrg: true, showManageMembers: true });
+
+    await screen.findByText("You are not a member of newco");
+    expect(document.body.textContent).not.toContain("No stacks in this organization");
+    expect(document.body.textContent).not.toContain("clear");
+    expect(screen.getAllByRole("link", { name: "Manage members" }).length).toBeGreaterThan(0);
+  });
+
   test("shows a replacement in a recent update once", async () => {
     const [first] = RECENT.recent;
     mockApi({
