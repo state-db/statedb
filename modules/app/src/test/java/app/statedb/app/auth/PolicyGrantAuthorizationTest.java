@@ -1,7 +1,9 @@
 package app.statedb.app.auth;
 
 import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import app.statedb.app.DatabaseTest;
@@ -15,10 +17,14 @@ import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.User;
 import app.statedb.persistence.policy.PolicyGrant;
+import app.statedb.persistence.policy.PolicyGrantsGeneration;
 import app.statedb.persistence.policy.PolicySetCache;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackCreator;
+import app.statedb.persistence.stack.StackDeleter;
+import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.stack.StackRefResolver;
+import app.statedb.persistence.stack.StackRenamer;
 import com.cedarpolicy.model.entity.Entity;
 import com.cedarpolicy.value.EntityTypeName;
 import com.cedarpolicy.value.EntityUID;
@@ -28,13 +34,16 @@ import jakarta.inject.Inject;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
  * Multi-org authorization through {@link Authorizer}, driven the way {@code AuthorizeInterceptor}
  * does: resolve the principal's role in the resource's org, then authorize. Covers the role
- * resolver (session vs token), and the managed (per-org) and per-stack (share) grant templates.
+ * resolver (session vs token), the managed (per-org) and per-stack (share) grant templates, and how
+ * grant changes reach the compiled policy set.
  */
 @QuarkusTest
 class PolicyGrantAuthorizationTest extends DatabaseTest {
@@ -47,7 +56,9 @@ class PolicyGrantAuthorizationTest extends DatabaseTest {
   @Inject PrincipalRoleResolver roleResolver;
   @Inject PolicySetCache policySetCache;
   @Inject StackCreator stackCreator;
+  @Inject StackDeleter stackDeleter;
   @Inject StackRefResolver stackRefResolver;
+  @Inject StackRenamer stackRenamer;
 
   private UUID acmeId;
   private UUID otherId;
@@ -146,14 +157,128 @@ class PolicyGrantAuthorizationTest extends DatabaseTest {
     grant("StackWriteResourcePolicy", acmeId, dualUserId, prodStackId);
     assertTrue(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
 
+    stackDeleter.delete(stackRefResolver.resolve(ACME, PROJECT, "prod").orElseThrow(), true);
+
+    assertFalse(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
+  }
+
+  @Test
+  void revokedGrantStopsAuthorizingWhenTheRevocationCommits() {
+    AuthenticatedPrincipal dual = session(dualUserId, "dual");
+    UUID grantId = grant("StackWriteResourcePolicy", acmeId, dualUserId, prodStackId);
+    assertTrue(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
+
+    requiringNew().run(() -> PolicyGrant.deleteById(grantId));
+
+    assertFalse(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
+    assertEquals(committedGeneration(), policySetCache.generation());
+  }
+
+  @Test
+  void rolledBackRevocationLeavesTheGrantInForce() {
+    AuthenticatedPrincipal dual = session(dualUserId, "dual");
+    UUID grantId = grant("StackWriteResourcePolicy", acmeId, dualUserId, prodStackId);
+    long before = policySetCache.generation();
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            requiringNew()
+                .run(
+                    () -> {
+                      PolicyGrant.deleteById(grantId);
+                      PolicyGrant.flush();
+                      throw new IllegalStateException("roll back the revocation");
+                    }));
+
+    assertTrue(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
+    assertEquals(before, committedGeneration());
+    assertEquals(before, policySetCache.generation());
+  }
+
+  @Test
+  void revocationCommittedElsewhereIsPickedUpByThePoll() {
+    AuthenticatedPrincipal dual = session(dualUserId, "dual");
+    UUID grantId = grant("StackWriteResourcePolicy", acmeId, dualUserId, prodStackId);
+    long before = policySetCache.generation();
+
+    // Plain SQL stands in for another replica: nothing on this pod registers a reload.
     requiringNew()
         .run(
             () ->
-                em.createNativeQuery("DELETE FROM stacks WHERE id = ?1")
-                    .setParameter(1, prodStackId)
+                em.createNativeQuery("DELETE FROM policy_grants WHERE id = ?1")
+                    .setParameter(1, grantId)
                     .executeUpdate());
-    policySetCache.reload();
+    assertTrue(committedGeneration() > before);
+    assertTrue(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
 
+    policySetCache.reloadIfStale();
+
+    assertFalse(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
+    assertEquals(committedGeneration(), policySetCache.generation());
+  }
+
+  @Test
+  void grantCommittedElsewhereIsPickedUpByThePoll() {
+    AuthenticatedPrincipal both = session(bothViewerId, "both");
+    // Plain SQL stands in for another replica: nothing on this pod registers a reload.
+    requiringNew()
+        .run(
+            () ->
+                em.createNativeQuery(
+                        "INSERT INTO policy_grants (id, template_id, org_id, principal_user_id)"
+                            + " VALUES (gen_random_uuid(), 'StackWriteAccess', ?1, ?2)")
+                    .setParameter(1, acmeId)
+                    .setParameter(2, bothViewerId)
+                    .executeUpdate());
+    assertFalse(decide(both, "stack:Create", acmeId, orgResource(ACME)));
+
+    policySetCache.reloadIfStale();
+
+    assertTrue(decide(both, "stack:Create", acmeId, orgResource(ACME)));
+  }
+
+  @Test
+  void renamedStackTakesItsShareAndANewStackWithTheOldNameDoesNot() {
+    AuthenticatedPrincipal dual = session(dualUserId, "dual");
+    grant("StackWriteResourcePolicy", acmeId, dualUserId, prodStackId);
+
+    StackRef prod = stackRefResolver.resolve(ACME, PROJECT, "prod").orElseThrow();
+    stackRenamer.rename(prod, "archived", null, null, null);
+    requiringNew().run(() -> stackCreator.create(acmeId, ACME, PROJECT, "prod", Map.of()));
+
+    assertTrue(decide(dual, "stack:Lock", acmeId, stack(ACME, "archived")));
+    assertFalse(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
+    assertEquals(committedGeneration(), policySetCache.generation());
+  }
+
+  @Test
+  void truncatingGrantsAdvancesTheGeneration() {
+    AuthenticatedPrincipal dual = session(dualUserId, "dual");
+    grant("StackWriteResourcePolicy", acmeId, dualUserId, prodStackId);
+    long before = committedGeneration();
+
+    requiringNew().run(() -> em.createNativeQuery("TRUNCATE policy_grants").executeUpdate());
+    assertTrue(committedGeneration() > before);
+
+    policySetCache.reloadIfStale();
+
+    assertFalse(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
+  }
+
+  @Test
+  void overlappingReloadsSettleOnTheNewestGeneration() {
+    AuthenticatedPrincipal dual = session(dualUserId, "dual");
+    UUID grantId = grant("StackWriteResourcePolicy", acmeId, dualUserId, prodStackId);
+
+    CompletableFuture<?>[] reloads =
+        IntStream.range(0, 8)
+            .mapToObj(i -> CompletableFuture.runAsync(policySetCache::reload))
+            .toArray(CompletableFuture[]::new);
+    requiringNew().run(() -> PolicyGrant.deleteById(grantId));
+    CompletableFuture.allOf(reloads).join();
+
+    assertEquals(committedGeneration(), policySetCache.generation());
     assertFalse(decide(dual, "stack:Lock", acmeId, stack(ACME, "prod")));
   }
 
@@ -169,9 +294,9 @@ class PolicyGrantAuthorizationTest extends DatabaseTest {
             });
   }
 
-  private void grant(String templateId, UUID orgId, UUID userId, UUID stackId) {
-    requiringNew()
-        .run(
+  private UUID grant(String templateId, UUID orgId, UUID userId, UUID stackId) {
+    return requiringNew()
+        .call(
             () -> {
               PolicyGrant g = new PolicyGrant();
               g.templateId = templateId;
@@ -179,8 +304,12 @@ class PolicyGrantAuthorizationTest extends DatabaseTest {
               g.principalUserId = userId;
               g.resourceStackId = stackId;
               g.persistAndFlush();
+              return g.id;
             });
-    policySetCache.reload();
+  }
+
+  private static long committedGeneration() {
+    return requiringNew().call(PolicyGrantsGeneration::current);
   }
 
   private static AuthenticatedPrincipal session(UUID userId, String sub) {

@@ -154,8 +154,9 @@ deletion. It does not add rename or tag management.
 Cedar policies, templates, and schema live in
 [policies](../modules/persistence/src/main/resources/policies/). At startup
 `PolicySetCache` validates them against the schema and links the database
-grants; a failure there stops startup. A failed later reload keeps the previous
-valid policy set.
+grants; a failure there stops startup. Grant changes reload the set on every
+replica, as [Policy reload](stack-sharing.md#policy-reload) describes. A failed
+later reload keeps the previous valid policy set.
 
 Explicit denies override every permit, including the administrator's. The policy
 set forbids deleting any stack named `prod` and forbids site-administration

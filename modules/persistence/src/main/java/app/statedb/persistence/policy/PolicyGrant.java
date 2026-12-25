@@ -3,15 +3,17 @@ package app.statedb.persistence.policy;
 import app.statedb.persistence.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.Table;
 import java.util.List;
 import java.util.UUID;
 
 /**
  * One attachment of a Cedar policy template to a principal (and optionally a stack). Rows are read
- * at startup and on {@link PolicySetCache#reload()} and turned into Cedar {@code TemplateLink}s —
- * see {@link PolicySetCache} and {@link GrantLinkFinder}. Append-only: revoking a grant deletes its
- * row; leaving an org / deleting a stack or user cascades the row away.
+ * by {@link PolicySetCache} and turned into Cedar {@code TemplateLink}s — see {@link
+ * GrantLinkFinder}. Entity writes reload the local policy set after commit through {@link
+ * PolicyGrantListener}. Append-only: revoking a grant deletes its row; deleting the stack, user, or
+ * org cascades the row away.
  *
  * <ul>
  *   <li>{@code resourceStackId == null} → a managed (per-org) grant; {@code ?resource} is the org.
@@ -19,6 +21,7 @@ import java.util.UUID;
  * </ul>
  */
 @Entity
+@EntityListeners(PolicyGrantListener.class)
 @Table(name = "policy_grants")
 public class PolicyGrant extends BaseEntity {
 

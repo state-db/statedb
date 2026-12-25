@@ -170,6 +170,9 @@ statedb:
     # Advisory; no server-side behavior keys off this today. Exposed so operators can tune the
     # CLI heartbeat cadence once the server starts surfacing it.
     heartbeat-interval: 30s
+  policy:
+    # How often each replica checks for grant changes committed by another replica.
+    reload-poll-interval: 5s
 
 # In dev/test, no jdbc.url is set → Quarkus Dev Services starts an
 # ephemeral Postgres container (requires a reachable Docker daemon).

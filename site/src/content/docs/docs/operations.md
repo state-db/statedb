@@ -51,6 +51,14 @@ healthy replica can serve any request. Every replica needs the same database
 and the same `STATEDB_SESSION_ENCRYPTION_SECRET`; without a shared secret, a
 browser session breaks when a request reaches a different replica.
 
+A stack grant change applies at once on the replica that made it. Other
+replicas check for grant changes on an interval and apply them within that
+interval:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `STATEDB_POLICY_RELOAD_POLL_INTERVAL` | `5s` | How often each replica checks for grant changes |
+
 ## Sizing
 
 Rebuilding a checkpoint holds the whole deployment in memory, so memory use

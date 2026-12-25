@@ -3,6 +3,7 @@ package app.statedb.persistence.stack;
 import app.statedb.persistence.NameGrammar;
 import app.statedb.persistence.PersistenceExceptions;
 import app.statedb.persistence.lock.StackLockedException;
+import app.statedb.persistence.policy.PolicySetCache;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -51,6 +52,8 @@ public class StackRenamer {
 
   @Inject CheckpointRenamer checkpointRenamer;
 
+  @Inject PolicySetCache policySetCache;
+
   /**
    * @return the id of the recorded {@code rename} update, or {@code null} if the rename was a
    *     no-op.
@@ -98,6 +101,8 @@ public class StackRenamer {
       }
       throw e;
     }
+
+    policySetCache.reloadAfterCommit();
 
     Integer installedSnapshotVersion = null;
     if (state.baseSnapshotId != null || state.journalSeq != 0) {
