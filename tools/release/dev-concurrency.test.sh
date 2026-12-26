@@ -65,6 +65,30 @@ done
 exec /usr/bin/tar "${args[@]}"
 EOF
 
+# Pauses a run once at the matching mutex move: reaping, acquiring, or acquiring while queued.
+cat >"$fixture/fakebin/mv" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+pause=
+case "$*" in
+*/mutex.stale.*) pause=${TEST_PAUSE_REAP:-} ;;
+*/mutex/.pid.*)
+  pause=${TEST_PAUSE_ACQUIRE:-}
+  if [[ -n ${TEST_PAUSE_QUEUED:-} ]] && grep -qs "^$PPID " "${1%/mutex/*}"/queue/*; then
+    pause=$TEST_PAUSE_QUEUED
+  fi
+  ;;
+esac
+if [[ -n $pause && ! -e $pause.reached ]]; then
+  : >"$pause.reached"
+  for ((i = 0; i < 600; i++)); do
+    [[ -e $pause.release ]] && break
+    sleep 0.05
+  done
+fi
+exec /bin/mv "$@"
+EOF
+
 cat >"$fixture/fakebin/limactl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -212,7 +236,7 @@ esac
 EOF
 
 chmod +x "$fixture/repo/dev" "$fixture/fakebin/git" "$fixture/fakebin/gh" \
-  "$fixture/fakebin/tar" "$fixture/fakebin/limactl"
+  "$fixture/fakebin/tar" "$fixture/fakebin/mv" "$fixture/fakebin/limactl"
 
 run_dev() {
   PATH="$fixture/fakebin:/usr/bin:/bin" \
@@ -609,5 +633,56 @@ kill -0 "$behind_live_pid" && [[ -d $lock_root/mutex ]] &&
 rm -rf "$lock_root/mutex"
 wait_until_exited "$behind_live_pid" "quick run after the live holder released the mutex"
 assert_ran_clean behind-live "quick run after the live holder released the mutex"
+
+# 11. A waiter that found a dead holder never removes the mutex another waiter then acquired.
+rm -rf "$lock_root/mutex"
+mkdir -p "$lock_root/mutex"
+printf '%s Fri Dec 18 17:07:03 2026\n' "$gone_pid" >"$lock_root/mutex/pid"
+: >"$fixture/events.log"
+TEST_RUN_ID=reaper TEST_PAUSE_REAP="$fixture/state/reap" \
+  run_dev quick >"$fixture/reaper.out" 2>"$fixture/reaper.err" &
+reaper_pid=$!
+wait_for_file "$fixture/state/reap.reached"
+TEST_RUN_ID=second TEST_PAUSE_ACQUIRE="$fixture/state/acquire" \
+  run_dev quick >"$fixture/second.out" 2>"$fixture/second.err" &
+second_pid=$!
+# Time for the second waiter to take the mutex if nothing holds it back.
+sleep 2
+: >"$fixture/state/reap.release"
+sleep 1
+: >"$fixture/state/acquire.release"
+wait_until_exited "$second_pid" "quick run racing a paused reaper" "$fixture/second.err"
+if ((LAST_EXIT != 0)); then
+  cat "$fixture/second.err" >&2
+fi
+assert_ran_clean second "quick run racing a paused reaper"
+wait_until_exited "$reaper_pid" "quick run that reaped a dead holder" "$fixture/reaper.err"
+assert_ran_clean reaper "quick run that reaped a dead holder"
+[[ ! -e $lock_root/mutex && ! -e $lock_root/mutex.reap ]] || {
+  echo "dev-concurrency.test: a finished reaper left lock state behind" >&2
+  exit 1
+}
+
+# 12. SIGTERM while a queued run holds the mutex still ends it and frees the lock.
+TEST_RUN_ID=hold2 TEST_SIGNAL_STARTED="$fixture/state/hold2.started" \
+  TEST_WAIT_FOR_FILE="$fixture/state/hold2.release" \
+  run_dev check >"$fixture/hold2.out" 2>"$fixture/hold2.err" &
+hold2_pid=$!
+wait_for_file "$fixture/state/hold2.started"
+TEST_RUN_ID=term-mutex TEST_PAUSE_QUEUED="$fixture/state/queued" \
+  run_dev quick >"$fixture/term-mutex.out" 2>"$fixture/term-mutex.err" &
+term_mutex_pid=$!
+wait_for_file "$fixture/state/queued.reached"
+queued_ticket=$(cat "$lock_root/queue"/*)
+kill -TERM "${queued_ticket%% *}"
+: >"$fixture/state/queued.release"
+wait_until_exited "$term_mutex_pid" "queued run terminated while holding the mutex"
+if ((LAST_EXIT != 143)) || [[ -e $lock_root/mutex || -n $(ls -A "$lock_root/queue") ]]; then
+  echo "dev-concurrency.test: a run terminated inside the mutex left lock state behind (exit $LAST_EXIT)" >&2
+  exit 1
+fi
+: >"$fixture/state/hold2.release"
+wait_until_exited "$hold2_pid" "exclusive run after a queued run was terminated"
+assert_ran_clean hold2 "exclusive run after a queued run was terminated"
 
 echo "dev concurrency checks passed"
