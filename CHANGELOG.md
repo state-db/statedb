@@ -20,6 +20,11 @@ body.
 - Service tokens can be minted as preview-only, with any stack scope: they run `pulumi preview`
   but cannot lock, apply, or write state. Existing tokens keep deploy access to every stack.
 
+### Changed
+
+- Deploying the 0.2.0 image returns to 0.2.0 after an upgrade, with no SQL to run. The upgraded
+  schema and its data stay in place.
+
 ### Fixed
 
 - A browser reloads the console shell on every visit instead of reusing a cached copy for up to

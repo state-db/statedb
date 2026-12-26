@@ -96,6 +96,88 @@ gate_curl() { docker run --rm --network "$NET" "$CURL_IMAGE" "$@"; }
 
 psql_gate() { docker exec -i "$PG" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" "$@"; }
 
+# Releases up to 0.2.0 record migrations in flyway_schema_history; later ones in statedb_schema_history.
+history_table() {
+  psql_gate -tA -c "SELECT CASE WHEN to_regclass('public.statedb_schema_history') IS NOT NULL
+                                THEN 'statedb_schema_history' ELSE 'flyway_schema_history' END"
+}
+history_snapshot() { psql_gate -tA -c "SELECT * FROM $1 ORDER BY installed_rank"; }
+
+# Forwards each request to the release named first, then to the second after `after` successful
+# journal or checkpoint writes. One request per connection, so a switch reaches a CLI mid-update.
+switch_proxy() {
+  docker exec -i "$CLI" sh -c 'cat >/tmp/switch-proxy.py' <<'PY'
+import http.client, http.server, re, sys, threading, time
+first, second, after, log = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+lock, state = threading.Lock(), {"writes": 0}
+state_write = re.compile(r"/update/[^/]+/(journalentries|checkpoint)")
+
+class Proxy(http.server.BaseHTTPRequestHandler):
+    def forward(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with lock:
+            target = second if state["writes"] >= after else first
+        if "/update/" in self.path:
+            time.sleep(0.05)
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection")}
+        upstream = http.client.HTTPConnection(target, 8080, timeout=60)
+        upstream.request(self.command, self.path, body, headers)
+        reply = upstream.getresponse()
+        data = reply.read()
+        self.send_response(reply.status)
+        for k, v in reply.getheaders():
+            if k.lower() not in ("transfer-encoding", "connection", "content-length"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        with lock, open(log, "a") as out:
+            if self.command != "GET" and 200 <= reply.status < 300 and state_write.search(self.path):
+                state["writes"] += 1
+            out.write(f"{target} {self.command} {reply.status} {self.path.split('?')[0]}\n")
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = forward
+
+http.server.ThreadingHTTPServer(("127.0.0.1", 8088), Proxy).serve_forever()
+PY
+}
+
+# A blue-green cutover moves traffic between releases while an update is running on a shared database.
+switch_mid_update() {
+  local from=$1 to=$2 stack=$3 writes
+  docker exec "$CLI" rm -f /tmp/switch.log /tmp/switch-proxy.pid
+  docker exec -d "$CLI" sh -c "echo \$\$ >/tmp/switch-proxy.pid; exec python3 /tmp/switch-proxy.py '$from' '$to' 20 /tmp/switch.log"
+  for _ in $(seq 1 20); do
+    docker exec "$CLI" python3 -c "import socket; socket.create_connection(('127.0.0.1', 8088))" 2>/dev/null && break
+    sleep 0.5
+  done
+  docker exec -e PULUMI_ACCESS_TOKEN="$ROLLING_TOKEN" -w /switch "$CLI" sh -eu -c "
+    pulumi login 'http://127.0.0.1:8088/pulumi' >/dev/null
+    pulumi stack init '$ORG/$stack' >/dev/null
+    pulumi up --yes --skip-preview >/dev/null
+  " || {
+    docker exec "$CLI" tail -40 /tmp/switch.log >&2 || true
+    fail "an update did not survive moving traffic from $from to $to"
+  }
+  # Judge the log before destroy, so the proof comes from the up and not from a later update.
+  writes=$(docker exec "$CLI" cat /tmp/switch.log | awk -v a="$from" -v b="$to" '
+    $2 != "GET" && $3 ~ /^2/ && match($4, /\/update\/[^\/]+\/(journalentries|checkpoint)/) {
+      split(substr($4, RSTART, RLENGTH), part, "/"); n[part[3], $1]++; ids[part[3]] = 1
+    }
+    END {
+      for (id in ids) if (n[id, a] && n[id, b]) { printf "%d by %s, then %d by %s", n[id, a], a, n[id, b], b; found = 1 }
+      exit !found
+    }') || fail "the up did not write state through both $from and $to"
+  echo "one pulumi up, successful state writes: $writes"
+  docker exec -e PULUMI_ACCESS_TOKEN="$ROLLING_TOKEN" -w /switch "$CLI" sh -eu -c "
+    pulumi login 'http://127.0.0.1:8088/pulumi' >/dev/null
+    [ \$(pulumi stack export | grep -cE '^ +.type.: .random:index/randomId:RandomId.,?\$') -eq 30 ]
+    pulumi destroy --yes --skip-preview >/dev/null
+    pulumi stack rm --yes >/dev/null
+  " || fail "the stack was not usable after moving traffic from $from to $to"
+  docker exec "$CLI" sh -c 'kill $(cat /tmp/switch-proxy.pid)'
+}
+
 expected_schema_history() {
   local migration file version description
   shopt -s nullglob
@@ -220,7 +302,8 @@ step "1/8 Upgrade from the previous release"
 if [[ -n $previous ]]; then
   run_app "$PREVIOUS_TASK" "$previous"
   wait_ready "$PREVIOUS_TASK" "previous release ($previous)"
-  from_version=$(psql_gate -tA -c 'SELECT max(version) FROM flyway_schema_history')
+  previous_table=$(history_table)
+  from_version=$(psql_gate -tA -c "SELECT max(version) FROM $previous_table")
   echo "previous release left the schema at v${from_version}; keeping it live during candidate migration"
 else
   from_version=""
@@ -233,8 +316,8 @@ run_app "$APP" "$image"
 run_app "$FOLLOWER" "$image"
 wait_ready "$APP" "candidate ($image)"
 wait_ready "$FOLLOWER" "concurrent candidate follower"
-to_version=$(psql_gate -tA -c 'SELECT max(version) FROM flyway_schema_history')
-failed=$(psql_gate -tA -c 'SELECT count(*) FROM flyway_schema_history WHERE success = false')
+to_version=$(psql_gate -tA -c 'SELECT max(version) FROM statedb_schema_history')
+failed=$(psql_gate -tA -c 'SELECT count(*) FROM statedb_schema_history WHERE success = false')
 [[ $failed == 0 ]] || fail "$failed migration(s) recorded as failed"
 expected_history=$(expected_schema_history)
 actual_history=$(psql_gate -tA -c \
@@ -242,7 +325,7 @@ actual_history=$(psql_gate -tA -c \
      FROM (
        SELECT DISTINCT ON (version, description, type)
               version, description, type, success, installed_rank
-         FROM flyway_schema_history
+         FROM statedb_schema_history
         WHERE type = 'SQL'
         ORDER BY version NULLS LAST, description, type, installed_rank DESC
      ) latest
@@ -276,10 +359,41 @@ SQL
     pulumi stack rm --yes >/dev/null
   " || fail "previous release could not complete a Pulumi write lifecycle after candidate migration"
   echo "previous release completed an authenticated write lifecycle after candidate migration"
+
+  docker exec "$CLI" sh -c 'mkdir -p /switch && cd /switch && {
+    printf "name: switch\nruntime: yaml\nresources:\n"
+    for i in $(seq 0 29); do
+      printf "  r$i:\n    type: random:RandomId\n    properties:\n      byteLength: 4\n"
+      [ "$i" -eq 0 ] || printf "    options:\n      dependsOn:\n        - \${r$((i - 1))}\n"
+    done
+  } >Pulumi.yaml'
+  switch_proxy
+  switch_mid_update "$PREVIOUS_TASK" "$APP" switch-forward
+  switch_mid_update "$APP" "$PREVIOUS_TASK" switch-back
+
+  # Rolling back is an image swap: the previous release starts cold on the migrated database, no SQL.
+  histories_before=$(history_snapshot statedb_schema_history; history_snapshot "$previous_table")
+  docker rm -f "$APP" "$FOLLOWER" "$PREVIOUS_TASK" >/dev/null
+  run_app "$PREVIOUS_TASK" "$previous"
+  wait_ready "$PREVIOUS_TASK" "previous release restarted on the migrated database"
+  docker exec -e PULUMI_ACCESS_TOKEN="$ROLLING_TOKEN" -w /project "$CLI" sh -eu -c "
+    pulumi login 'http://$PREVIOUS_TASK:8080/pulumi' >/dev/null
+    pulumi stack init '$ORG/rolled-back' >/dev/null
+    pulumi up --yes --skip-preview >/dev/null
+    pulumi stack rename rolled-back-renamed >/dev/null
+    pulumi destroy --yes --skip-preview >/dev/null
+    pulumi stack rm --yes >/dev/null
+  " || fail "previous release could not complete a Pulumi lifecycle on the migrated database after a rollback"
+  docker rm -f "$PREVIOUS_TASK" >/dev/null
+  run_app "$APP" "$image"
+  wait_ready "$APP" "candidate restarted after rollback"
+  histories_after=$(history_snapshot statedb_schema_history; history_snapshot "$previous_table")
+  [[ $histories_after == "$histories_before" ]] || fail "migration history changed across a rollback and re-upgrade"
+  echo "previous release started cold, completed a lifecycle, and the candidate restarted with the history unchanged"
 else
   echo "schema at v${to_version}"
 fi
-docker rm -f "$FOLLOWER" >/dev/null
+docker rm -f "$FOLLOWER" >/dev/null 2>&1
 
 step "3/8 Image contract"
 # The containerd image store returns no config for a multi-arch index, so read the running container.

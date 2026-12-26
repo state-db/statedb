@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Test;
 class TestDbResetTest extends DatabaseTest {
 
   private static final Set<String> PRESERVED_TABLES =
-      Set.of("flyway_schema_history", "service_secrets_keyset", "policy_grants_generation");
+      Set.of("statedb_schema_history", "service_secrets_keyset", "policy_grants_generation");
 
   @Inject VcsAppRegistry vcsAppRegistry;
 

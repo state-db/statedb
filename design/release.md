@@ -82,10 +82,14 @@ provider, and a real Pulumi CLI. Its steps run in this order:
 
 1. Upgrade: with `--previous`, the previous release starts first, stays live
    while the candidate migrates, and must still complete an authenticated Pulumi
-   write lifecycle afterward. Without a previous image the step reports an
-   explicit skip.
+   write lifecycle afterward. While both run, an update that has moved from
+   one release to the other mid-flight, in each direction, must finish. Without
+   a previous image the step reports an explicit skip.
 2. Concurrent cold start: two candidate replicas start together, and the
-   applied Flyway history must match the packaged migrations exactly.
+   applied history must match the packaged migrations exactly. With `--previous`,
+   the gate then rolls back: the previous release starts cold on the migrated
+   database with no SQL and must complete a stack lifecycle that includes a
+   rename, and a candidate must start again with the history unchanged.
 3. Image contract: non-root user, AGPL license label, distribution notices, and
    the Cedar native library hash.
 4. Native authorization: anonymous requests get 401, and Cedar allows an owner

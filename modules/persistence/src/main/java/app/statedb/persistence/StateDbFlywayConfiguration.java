@@ -19,7 +19,8 @@ public class StateDbFlywayConfiguration implements FlywayConfigurationCustomizer
 
   private static final String LOCATION = "classpath:db/migration";
   private static final String SCHEMA = "public";
-  private static final String HISTORY_TABLE = "flyway_schema_history";
+  private static final String HISTORY_TABLE = "statedb_schema_history";
+  private static final String IGNORED_MIGRATIONS = "*:future";
   private static final int LOCK_RETRY_COUNT = 300;
   private static final String INIT_SQL = "SET lock_timeout = '10s'; SET statement_timeout = '2min'";
 
@@ -37,7 +38,7 @@ public class StateDbFlywayConfiguration implements FlywayConfigurationCustomizer
         .outOfOrder(false)
         .mixed(false)
         .group(false)
-        .ignoreMigrationPatterns(new String[0])
+        .ignoreMigrationPatterns(IGNORED_MIGRATIONS)
         .defaultSchema(SCHEMA)
         .schemas(SCHEMA)
         .table(HISTORY_TABLE)
@@ -71,6 +72,7 @@ public class StateDbFlywayConfiguration implements FlywayConfigurationCustomizer
     require(config, "quarkus.flyway.default-schema", SCHEMA);
     require(config, "quarkus.flyway.schemas", SCHEMA);
     require(config, "quarkus.flyway.table", HISTORY_TABLE);
+    require(config, "quarkus.flyway.ignore-migration-patterns", IGNORED_MIGRATIONS);
     require(config, "quarkus.flyway.locations", LOCATION);
   }
 

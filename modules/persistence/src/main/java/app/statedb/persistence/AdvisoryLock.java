@@ -18,7 +18,7 @@ import jakarta.persistence.EntityManager;
  * completion before serving."
  *
  * <p>Flyway's own migrate-at-start path uses the same Postgres primitive on its {@code
- * flyway_schema_history} table, so no separate lock is needed for migrations.
+ * statedb_schema_history} table, so no separate lock is needed for migrations.
  *
  * <p>Lock keys are declared as constants on this class. Add a new constant rather than passing a
  * literal — it keeps the registry of keys in one place and makes collisions easy to spot.
