@@ -485,11 +485,22 @@ vm_mutex_read_holder() {
   done <"$file" 2>/dev/null || true
 }
 
+# Removes the mutex if it still names the holder the caller found dead. One waiter at a time: another
+# could otherwise reap and acquire between this check and the move, and lose its live mutex.
 vm_mutex_reap() {
-  local mutex_dir=$1 stale="${1}.stale.$$.${RANDOM}"
-  if mv "$mutex_dir" "$stale" 2>/dev/null; then
+  local mutex_dir=$1 dead_pid=$2 dead_lstart=$3 guard="${1}.reap" stale="${1}.stale.$$.${RANDOM}"
+  if ! mkdir "$guard" 2>/dev/null; then
+    # Left by a waiter killed while reaping.
+    [[ -z $(find "$guard" -prune -mmin +1 2>/dev/null) ]] || rmdir "$guard" 2>/dev/null || true
+    sleep 0.05
+    return 0
+  fi
+  vm_mutex_read_holder "$mutex_dir/pid"
+  if [[ $MUTEX_HOLDER_PID == "$dead_pid" && $MUTEX_HOLDER_LSTART == "$dead_lstart" ]] &&
+    mv "$mutex_dir" "$stale" 2>/dev/null; then
     rm -rf "$stale" 2>/dev/null || true
   fi
+  rmdir "$guard" 2>/dev/null || true
 }
 
 vm_mutex_acquire() {
@@ -502,15 +513,17 @@ vm_mutex_acquire() {
     holder_lstart=$MUTEX_HOLDER_LSTART
     if [[ -n $holder_pid ]]; then
       no_holder_attempts=0
+      # A signal ran the cleanup trap while this process held the mutex.
+      [[ $holder_pid != "$$" || $holder_lstart != "$MY_PROC_LSTART" ]] || return 0
       if ! vm_proc_alive "$holder_pid" "$holder_lstart"; then
-        vm_mutex_reap "$mutex_dir"
+        vm_mutex_reap "$mutex_dir" "$holder_pid" "$holder_lstart"
         continue
       fi
     else
       ((no_holder_attempts += 1))
       if ((no_holder_attempts >= 100)); then
         # Left by a process killed between mkdir and writing its pid, or with a damaged pid file.
-        vm_mutex_reap "$mutex_dir"
+        vm_mutex_reap "$mutex_dir" "" ""
         no_holder_attempts=0
         continue
       fi
