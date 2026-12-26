@@ -13,6 +13,7 @@ import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.policy.ClasspathPolicyStore;
 import app.statedb.persistence.policy.GrantLink;
 import app.statedb.persistence.policy.PolicySetCache;
+import app.statedb.persistence.stack.Workspace;
 import com.cedarpolicy.BasicAuthorizationEngine;
 import com.cedarpolicy.model.AuthorizationRequest;
 import com.cedarpolicy.model.Context;
@@ -52,9 +53,17 @@ class CedarNativeAgentTraceTest {
                 "acme",
                 "acme",
                 "proj",
-                "staging"),
+                "staging",
+                Workspace.Kind.pulumi),
             new GrantLink(
-                UUID.randomUUID(), "StackWriteAccess", orgGrantUserId, "acme", null, null, null));
+                UUID.randomUUID(),
+                "StackWriteAccess",
+                orgGrantUserId,
+                "acme",
+                null,
+                null,
+                null,
+                null));
 
     AtomicReference<List<GrantLink>> currentGrants = new AtomicReference<>(List.of());
     PolicySetCache cache =

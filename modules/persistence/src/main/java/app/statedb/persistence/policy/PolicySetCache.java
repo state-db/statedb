@@ -225,13 +225,16 @@ public class PolicySetCache {
   }
 
   // One TemplateLink per policy_grants row: ?principal is always the user; ?resource is the stack
-  // (org/project/stack) for a per-stack share, else the org for a managed (per-org) grant.
+  // (org/project/stack, org/-/workspace) for a per-stack share, else the org for a managed
+  // (per-org) grant.
   private static List<TemplateLink> toLinks(List<GrantLink> grants) {
     List<TemplateLink> links = new ArrayList<>();
     for (GrantLink g : grants) {
       EntityUID resource =
           g.stackName() != null
-              ? STACK.of(ResourceName.stack(g.stackOrg(), g.stackProject(), g.stackName()))
+              ? STACK.of(
+                  ResourceName.stack(
+                      g.stackOrg(), g.stackKind().pathProject(g.stackProject()), g.stackName()))
               : ORG.of(ResourceName.org(g.orgName()));
       List<LinkValue> values =
           List.of(

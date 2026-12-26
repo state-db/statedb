@@ -32,11 +32,12 @@ public class WorkspaceListFinder {
   @Inject UpdateActorAttributionFinder actorAttributionFinder;
 
   public List<WorkspaceSummary> findVisibleToUser(UUID userId) {
-    return findVisibleToUser(userId, null, null);
+    return findVisibleToUser(userId, null, null, null);
   }
 
-  public List<WorkspaceSummary> findVisibleToUser(UUID userId, String org, String project) {
-    return assemble(stackListFinder.findVisibleToUser(userId, org, project));
+  public List<WorkspaceSummary> findVisibleToUser(
+      UUID userId, String org, Workspace.Kind kind, String project) {
+    return assemble(stackListFinder.findVisibleToUser(userId, org, kind, project));
   }
 
   public PagedWorkspaces findVisibleToUserPaged(

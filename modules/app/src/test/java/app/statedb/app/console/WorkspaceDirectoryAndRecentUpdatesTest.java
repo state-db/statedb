@@ -171,6 +171,24 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
 
   @Test
   @TestTransaction
+  void theDirectoryListsOnlyPulumiProjects() {
+    Organization org = org("dir-kinds", "Dir Kinds");
+    User member = user("dir-kinds-member");
+    membership(org, member, OrgMember.Role.member);
+    stack(org, "sandbox", "dev", Stack.VISIBILITY_INTERNAL, Map.of());
+    stack(org, Workspace.Kind.tofu, "playground", "scratch", Stack.VISIBILITY_INTERNAL, Map.of());
+    em.flush();
+    em.clear();
+
+    WorkspaceDirectoryFinder.DirectoryResult result = directoryFinder.find(member.id, "dir-kinds");
+
+    assertEquals(1, result.overview().stacks());
+    assertEquals(1, result.projects().size());
+    assertEquals(1, result.projects().getFirst().stackCount());
+  }
+
+  @Test
+  @TestTransaction
   void recentUpdatesPrioritizesRunningAndHidesPreviewsByDefault() {
     Organization org = org("recent-org", "Recent Org");
     Organization otherOrg = org("recent-other", "Recent Other");
@@ -308,23 +326,36 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
       String stackName,
       String visibility,
       Map<String, String> tags) {
+    return stack(org, Workspace.Kind.pulumi, projectName, stackName, visibility, tags);
+  }
+
+  private Stack stack(
+      Organization org,
+      Workspace.Kind kind,
+      String projectName,
+      String stackName,
+      String visibility,
+      Map<String, String> tags) {
     Project project =
-        Project.<Project>find("orgId = ?1 and name = ?2", org.id, projectName).firstResult();
+        Project.<Project>find("orgId = ?1 and kind = ?2 and name = ?3", org.id, kind, projectName)
+            .firstResult();
     if (project == null) {
       project = new Project();
       project.orgId = org.id;
+      project.kind = kind;
       project.name = projectName;
       project.persist();
     }
     Workspace workspace = new Workspace();
     workspace.orgId = org.id;
-    workspace.kind = Workspace.Kind.pulumi;
+    workspace.kind = kind;
     workspace.persist();
 
     Stack stack = new Stack();
     stack.orgId = org.id;
     stack.projectId = project.id;
     stack.workspaceId = workspace.id;
+    stack.kind = kind;
     stack.name = stackName;
     stack.visibility = visibility;
     stack.tags = tags;

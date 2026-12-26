@@ -77,6 +77,7 @@ public class WorkspaceDirectoryFinder {
             LIMIT 1
           ) la ON TRUE
           WHERE (CAST(:orgName AS text) IS NULL OR o.name = :orgName)
+            AND s.kind = 'pulumi'
             AND
         """
             + StackListFinder.READABLE_BY_USER_SQL

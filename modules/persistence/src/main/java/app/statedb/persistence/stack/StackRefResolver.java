@@ -9,9 +9,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Resolves a {@code (org, project, stack)} path triple to a {@link StackRef}. Lives here, not in
- * any HTTP-shaped module, because both {@code pulumi-api} and {@code console-api} need the same
- * tenant-isolated JOIN; duplicating it would be a security risk if the two copies drift.
+ * Resolves a {@code (org, project, stack)} path triple to a {@link StackRef}. A project of {@code
+ * -} names a Terraform workspace by organization and name ({@link Workspace.Kind#pathProject}).
+ * Lives here, not in any HTTP-shaped module, because both {@code pulumi-api} and {@code
+ * console-api} need the same tenant-isolated JOIN; duplicating it would be a security risk if the
+ * two copies drift.
  */
 @ApplicationScoped
 public class StackRefResolver {
@@ -27,18 +29,21 @@ public class StackRefResolver {
                   """
                   SELECT new app.statedb.persistence.stack.StackRef(
                       s.id, s.workspaceId, s.orgId, o.name, p.name, s.name, s.version,
-                      s.activeUpdateId, s.visibility)
+                      s.activeUpdateId, s.visibility, s.kind)
                   FROM Stack s
                   JOIN Project p ON p.id = s.projectId
                   JOIN Organization o ON o.id = s.orgId
                   WHERE o.name = :org
-                    AND p.name = :project
                     AND s.name = :stack
+                    AND s.kind = :kind
+                    AND (s.kind = app.statedb.persistence.stack.Workspace.Kind.tofu
+                      OR p.name = :project)
                   """,
                   StackRef.class)
               .setParameter("org", org)
               .setParameter("project", project)
               .setParameter("stack", stack)
+              .setParameter("kind", Workspace.Kind.forPathProject(project))
               .getSingleResult();
       return Optional.of(ref);
     } catch (NoResultException e) {
@@ -81,7 +86,7 @@ public class StackRefResolver {
                   """
                   SELECT new app.statedb.persistence.stack.StackRef(
                       s.id, s.workspaceId, s.orgId, o.name, p.name, s.name, s.version,
-                      s.activeUpdateId, s.visibility)
+                      s.activeUpdateId, s.visibility, s.kind)
                   FROM Stack s
                   JOIN Project p ON p.id = s.projectId
                   JOIN Organization o ON o.id = s.orgId

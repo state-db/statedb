@@ -83,30 +83,36 @@ public class StackListFinder {
 
   public List<StackSummary> findVisibleToUser(UUID userId, String projectFilter) {
     return list(
-        new StackListRequest(userId, null, null, projectFilter, null, null, null, Instant.now()));
+        new StackListRequest(
+            userId, null, null, null, projectFilter, null, null, null, Instant.now()));
   }
 
+  /** Stacks of {@code kind} (any kind when null), optionally in one project of that kind. */
   public List<StackSummary> findVisibleToUser(
-      UUID userId, String orgNameFilter, String projectFilter) {
+      UUID userId, String orgNameFilter, Workspace.Kind kind, String projectFilter) {
     return list(
         new StackListRequest(
-            userId, null, orgNameFilter, projectFilter, null, null, null, Instant.now()));
+            userId, null, orgNameFilter, kind, projectFilter, null, null, null, Instant.now()));
   }
 
-  /** Finds one exactly named stack while applying the same read predicate as list endpoints. */
+  /** Finds one stack by its path triple with the same read predicate as list endpoints. */
   public Optional<StackSummary> findVisibleToUser(
-      UUID userId, String orgName, String project, String stackName) {
+      UUID userId, String orgName, String pathProject, String stackName) {
+    Workspace.Kind kind = Workspace.Kind.forPathProject(pathProject);
+    String project = kind.projectInPath(pathProject);
     return list(
             new StackListRequest(
-                userId, null, orgName, project, stackName, null, null, Instant.now()))
+                userId, null, orgName, kind, project, stackName, null, null, Instant.now()))
         .stream()
         .findFirst();
   }
 
   // Single-org credentials (service-account tokens) additionally clamp to the token's org.
-  public List<StackSummary> findVisibleToUserInOrg(UUID userId, UUID orgId, String projectFilter) {
+  public List<StackSummary> findVisibleToUserInOrg(
+      UUID userId, UUID orgId, Workspace.Kind kind, String projectFilter) {
     return list(
-        new StackListRequest(userId, orgId, null, projectFilter, null, null, null, Instant.now()));
+        new StackListRequest(
+            userId, orgId, null, kind, projectFilter, null, null, null, Instant.now()));
   }
 
   public PagedStacks findVisibleToUserPaged(
@@ -114,7 +120,7 @@ public class StackListFinder {
     CriteriaBuilder cb = em.getCriteriaBuilder();
     StackListRequest request =
         new StackListRequest(
-            userId, null, orgNameFilter, null, null, search, status, Instant.now());
+            userId, null, orgNameFilter, null, null, null, search, status, Instant.now());
 
     CriteriaQuery<Long> countQuery = cb.createQuery(Long.class);
     StackCriteria count = StackCriteria.from(countQuery);
@@ -139,7 +145,6 @@ public class StackListFinder {
     CriteriaQuery<Stack> listQuery = cb.createQuery(Stack.class);
     StackCriteria list = StackCriteria.from(listQuery);
     list.stack().fetch("project").fetch("organization");
-    list.stack().fetch("workspace");
     listQuery.select(list.stack());
     listQuery.where(predicates(cb, listQuery, list, request));
     listQuery.orderBy(
@@ -162,7 +167,7 @@ public class StackListFinder {
                     s.project.name,
                     s.project.createdAt,
                     s.name,
-                    s.workspace.kind,
+                    s.kind,
                     s.version,
                     null,
                     null))
@@ -180,6 +185,9 @@ public class StackListFinder {
     }
     if (request.orgName() != null) {
       predicates.add(cb.equal(criteria.organization().get("name"), request.orgName()));
+    }
+    if (request.kind() != null) {
+      predicates.add(cb.equal(criteria.stack().get("kind"), request.kind()));
     }
     if (request.project() != null) {
       predicates.add(cb.equal(criteria.project().get("name"), request.project()));
@@ -316,6 +324,7 @@ public class StackListFinder {
       UUID userId,
       UUID orgId,
       String orgName,
+      Workspace.Kind kind,
       String project,
       String stackName,
       String search,

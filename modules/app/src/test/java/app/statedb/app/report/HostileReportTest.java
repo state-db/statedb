@@ -14,6 +14,7 @@ import app.statedb.persistence.report.RenderedReport;
 import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.report.RunChangeDeriver;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -609,7 +610,8 @@ class HostileReportTest {
         "s",
         0,
         null,
-        "internal");
+        "internal",
+        Workspace.Kind.pulumi);
   }
 
   private static StackUpdate update(StackUpdate.Status status) {

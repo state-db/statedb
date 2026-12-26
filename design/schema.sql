@@ -195,7 +195,12 @@ CREATE TABLE public.projects (
     name text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT projects_name_grammar CHECK ((name ~ '^[A-Za-z0-9._-]{1,100}$'::text))
+    kind text DEFAULT 'pulumi'::text NOT NULL,
+    is_default boolean DEFAULT false NOT NULL,
+    CONSTRAINT projects_default_kind_check CHECK (((NOT is_default) OR (kind = 'tofu'::text))),
+    CONSTRAINT projects_kind_check CHECK ((kind = ANY (ARRAY['pulumi'::text, 'tofu'::text]))),
+    CONSTRAINT projects_name_grammar CHECK ((name ~ '^[A-Za-z0-9._-]{1,100}$'::text)),
+    CONSTRAINT projects_pulumi_name_reserved CHECK (((kind <> 'pulumi'::text) OR (name <> '-'::text)))
 );
 
 --
@@ -352,6 +357,7 @@ CREATE TABLE public.stacks (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     visibility text DEFAULT 'internal'::text NOT NULL,
+    kind text DEFAULT 'pulumi'::text NOT NULL,
     CONSTRAINT stacks_name_grammar CHECK ((name ~ '^[A-Za-z0-9._-]{1,100}$'::text)),
     CONSTRAINT stacks_visibility_check CHECK ((visibility = ANY (ARRAY['internal'::text, 'private'::text])))
 );
@@ -585,6 +591,13 @@ ALTER TABLE ONLY public.projects
     ADD CONSTRAINT projects_id_org_id_key UNIQUE (id, org_id);
 
 --
+-- Name: projects projects_id_org_id_kind_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.projects
+    ADD CONSTRAINT projects_id_org_id_kind_key UNIQUE (id, org_id, kind);
+
+--
 -- Name: projects projects_org_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -774,6 +787,13 @@ ALTER TABLE ONLY public.workspaces
     ADD CONSTRAINT workspaces_id_org_id_key UNIQUE (id, org_id);
 
 --
+-- Name: workspaces workspaces_id_org_id_kind_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspaces
+    ADD CONSTRAINT workspaces_id_org_id_kind_key UNIQUE (id, org_id, kind);
+
+--
 -- Name: workspaces workspaces_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -961,10 +981,22 @@ CREATE INDEX policy_grants_principal_idx ON public.policy_grants USING btree (pr
 CREATE INDEX policy_grants_stack_idx ON public.policy_grants USING btree (resource_stack_id);
 
 --
+-- Name: projects_one_default_per_org; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX projects_one_default_per_org ON public.projects USING btree (org_id) WHERE is_default;
+
+--
 -- Name: stack_updates_stack_id_version_key; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX stack_updates_stack_id_version_key ON public.stack_updates USING btree (stack_id, version) WHERE (NOT dry_run);
+
+--
+-- Name: stacks_tofu_name_per_org; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX stacks_tofu_name_per_org ON public.stacks USING btree (org_id, name) WHERE (kind = 'tofu'::text);
 
 --
 -- Name: ux_compaction_jobs_active_stack; Type: INDEX; Schema: public; Owner: -
@@ -1158,18 +1190,18 @@ ALTER TABLE ONLY public.stack_updates
     ADD CONSTRAINT stack_updates_started_by_user_id_fkey FOREIGN KEY (started_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
 
 --
--- Name: stacks stacks_project_id_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: stacks stacks_project_kind_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stacks
-    ADD CONSTRAINT stacks_project_id_org_id_fkey FOREIGN KEY (project_id, org_id) REFERENCES public.projects(id, org_id) ON DELETE CASCADE;
+    ADD CONSTRAINT stacks_project_kind_fkey FOREIGN KEY (project_id, org_id, kind) REFERENCES public.projects(id, org_id, kind) ON DELETE CASCADE;
 
 --
--- Name: stacks stacks_workspace_id_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: stacks stacks_workspace_kind_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stacks
-    ADD CONSTRAINT stacks_workspace_id_org_id_fkey FOREIGN KEY (workspace_id, org_id) REFERENCES public.workspaces(id, org_id) ON DELETE CASCADE;
+    ADD CONSTRAINT stacks_workspace_kind_fkey FOREIGN KEY (workspace_id, org_id, kind) REFERENCES public.workspaces(id, org_id, kind) ON DELETE CASCADE;
 
 --
 -- Name: update_event_archives update_event_archives_update_id_stack_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

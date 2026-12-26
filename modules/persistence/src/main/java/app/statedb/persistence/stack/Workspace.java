@@ -12,9 +12,27 @@ import java.util.UUID;
 @Table(name = "workspaces")
 public class Workspace extends TimestampedEntity {
 
+  /** Project segment that addresses a Terraform workspace by organization and name alone. */
+  public static final String TOFU_PATH_PROJECT = "-";
+
   public enum Kind {
     pulumi,
-    tofu
+    tofu;
+
+    /** A Terraform workspace's project is not part of its identity, so its paths use "-". */
+    public String pathProject(String project) {
+      return this == tofu ? TOFU_PATH_PROJECT : project;
+    }
+
+    /** The project a path segment names; a Terraform workspace's path names none. */
+    public String projectInPath(String pathProject) {
+      return this == tofu ? null : pathProject;
+    }
+
+    /** The kind a path's project segment addresses; "-" is reserved from Pulumi project names. */
+    public static Kind forPathProject(String project) {
+      return TOFU_PATH_PROJECT.equals(project) ? tofu : pulumi;
+    }
   }
 
   @Column(name = "org_id", nullable = false)
