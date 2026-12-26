@@ -52,10 +52,18 @@ revokes access without deleting token rows; no cascade runs from `org_members` t
 
 `api_tokens.access_profile` is `deploy` for every OIDC token. A service-account
 token can instead carry `stack_lifecycle`, which adds stack creation and deletion
-for migration and bootstrap workflows, or `preview`, which cannot lock or write
-state. `stack_scope` and `stack_patterns` (comma-joined name patterns) narrow a
+for migration and bootstrap workflows. A preview-only service-account token, which
+cannot lock or write state, is `preview_only` over `deploy`; the column never holds
+`preview`. `stack_scope` and `stack_patterns` (comma-joined name patterns) narrow a
 service-account token to some of its organization's stacks; OIDC tokens are
-always `all`. Both belong to the credential rather than the membership. [Authentication and authorization](auth.md) describes
+always `all`. Both belong to the credential rather than the membership.
+
+Release 0.2.0 finds a token by `token_hash` alone, ignores `stack_scope`, and fails
+on an `access_profile` it does not know. A token that is `preview_only` or has a
+`stack_scope` other than `all` therefore stores `restricted:` before its digest,
+and `api_tokens_restricted_hash_check` requires the prefix exactly for such rows.
+0.2.0 cannot match the prefixed hash, so it answers 401 where it would otherwise
+grant the token's organization-wide access. [Authentication and authorization](auth.md) describes
 the policy layer.
 
 The service keyset is generated during application bootstrap by

@@ -108,12 +108,13 @@ public class ServiceAccountCreator {
     Instant expiresAt = Instant.now().plus(expiresInDays, ChronoUnit.DAYS);
 
     ApiToken token = new ApiToken();
-    token.tokenHash = hasher.hash(rawToken);
+    token.tokenHash = hasher.storedHash(rawToken, accessProfile, stackScope);
     token.description = name.strip();
     token.userId = account.id;
     token.orgId = orgId; // single_org credential scope: worth nothing outside this org
     token.kind = ApiToken.Kind.service_account;
-    token.accessProfile = accessProfile;
+    token.storedProfile = accessProfile.stored();
+    token.previewOnly = accessProfile == AccessProfile.preview;
     token.stackScope = stackScope.mode();
     token.stackPatterns = stackScope.stored();
     token.expiresAt = expiresAt;

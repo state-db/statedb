@@ -19,6 +19,8 @@ body.
 
 - Service tokens can be minted as preview-only, with any stack scope: they run `pulumi preview`
   but cannot lock, apply, or write state. Existing tokens keep deploy access to every stack.
+  Release 0.2.0 refuses preview-only and stack-limited tokens, during a rolling upgrade or after a
+  rollback, instead of granting them access to every stack.
 
 ### Fixed
 

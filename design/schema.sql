@@ -167,9 +167,12 @@ CREATE TABLE public.api_tokens (
     access_profile text DEFAULT 'deploy'::text NOT NULL,
     stack_scope text DEFAULT 'all'::text NOT NULL,
     stack_patterns text,
-    CONSTRAINT api_tokens_access_profile_check CHECK ((((kind = 'oidc'::text) AND (access_profile = 'deploy'::text)) OR ((kind = 'service_account'::text) AND (access_profile = ANY (ARRAY['deploy'::text, 'stack_lifecycle'::text, 'preview'::text]))))),
+    preview_only boolean DEFAULT false NOT NULL,
+    CONSTRAINT api_tokens_access_profile_check CHECK ((((kind = 'oidc'::text) AND (access_profile = 'deploy'::text)) OR ((kind = 'service_account'::text) AND (access_profile = ANY (ARRAY['deploy'::text, 'stack_lifecycle'::text]))))),
     CONSTRAINT api_tokens_kind_check CHECK ((kind = ANY (ARRAY['oidc'::text, 'service_account'::text]))),
     CONSTRAINT api_tokens_org_scope CHECK ((((kind = 'service_account'::text) AND (org_id IS NOT NULL)) OR ((kind = 'oidc'::text) AND (org_id IS NULL)))),
+    CONSTRAINT api_tokens_preview_only_check CHECK (((NOT preview_only) OR (kind = 'service_account'::text))),
+    CONSTRAINT api_tokens_restricted_hash_check CHECK (((preview_only OR (stack_scope <> 'all'::text)) = (token_hash ~~ 'restricted:%'::text))),
     CONSTRAINT api_tokens_stack_scope_check CHECK ((((stack_scope = 'all'::text) AND (stack_patterns IS NULL)) OR ((kind = 'service_account'::text) AND (stack_scope = ANY (ARRAY['except'::text, 'only'::text])) AND (stack_patterns IS NOT NULL) AND (stack_patterns ~ '^[A-Za-z0-9._*-]+(/[A-Za-z0-9._*-]+)?(,[A-Za-z0-9._*-]+(/[A-Za-z0-9._*-]+)?)*$'::text))))
 );
 

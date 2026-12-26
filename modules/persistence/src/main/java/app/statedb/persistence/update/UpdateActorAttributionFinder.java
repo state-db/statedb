@@ -81,7 +81,7 @@ public class UpdateActorAttributionFinder {
     String fallback = user != null ? user.iss + ":" + user.sub : "unknown actor";
     String accessProfile =
         token != null && token.kind == ApiToken.Kind.service_account
-            ? token.accessProfile.wireValue()
+            ? token.accessProfile().wireValue()
             : null;
     return new UpdateActorAttribution(
         service ? "service" : "human",

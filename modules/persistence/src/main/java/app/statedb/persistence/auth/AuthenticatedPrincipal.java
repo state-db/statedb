@@ -86,6 +86,34 @@ public record AuthenticatedPrincipal(UUID userId, String iss, String sub, Creden
                 : CredentialScope.singleOrg(tokenOrgId, tokenOrgName, tokenOrgRole)));
   }
 
+  /** Builds the principal from a token row's stored columns. */
+  public AuthenticatedPrincipal(
+      UUID userId,
+      String iss,
+      String sub,
+      UUID tokenOrgId,
+      String tokenOrgName,
+      OrgMember.Role tokenOrgRole,
+      ApiToken.Kind tokenKind,
+      UUID apiTokenId,
+      ApiToken.AccessProfile storedProfile,
+      boolean previewOnly,
+      StackScope.Mode stackScope,
+      String stackPatterns) {
+    this(
+        userId,
+        iss,
+        sub,
+        tokenOrgId,
+        tokenOrgName,
+        tokenOrgRole,
+        tokenKind,
+        apiTokenId,
+        ApiToken.AccessProfile.effective(storedProfile, previewOnly),
+        stackScope,
+        stackPatterns);
+  }
+
   public static AuthenticatedPrincipal consoleSession(UUID userId, String iss, String sub) {
     return new AuthenticatedPrincipal(
         userId,

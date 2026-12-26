@@ -55,8 +55,21 @@ narrows it to one organization. It is applied in Java before authorization:
 route drops it, and the create route refuses a name outside it with 403
 before the uniqueness check, so a hidden name is not revealed as taken. Console
 sessions and CLI login tokens always reach every stack their roles allow.
-Replicas from before the scope and `preview` profile ignore them, so mint scoped or
-preview-only tokens only after every replica runs the new image.
+
+A preview-only or stack-limited token is stored with `restricted:` before the
+SHA-256 digest in `api_tokens.token_hash`; other tokens keep the bare digest, and
+lookup accepts either form. Release 0.2.0 matches the bare digest only, so it
+answers 401 to a restricted token instead of ignoring its limits, during a
+rolling upgrade or after a rollback. `ApiTokenHasher` chooses the stored form at
+minting, and a CHECK constraint ties the prefix to the restriction.
+
+A 0.2.0 replica that answers a create request ignores the stack scope fields,
+mints an unlimited token, and rejects `preview` with 400. API clients should mint
+limited tokens only once every replica runs the new image. The console compares the
+scope in the create response with the one requested and, when they differ, withholds
+the raw token and tells the person to revoke the listed token and mint it again
+after the upgrade finishes. Its service-token list shows the stack scope as unknown
+for a row served by a 0.2.0 replica, which reports none.
 
 ## Console sessions
 

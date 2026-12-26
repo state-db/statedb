@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import app.statedb.app.DatabaseTest;
 import app.statedb.persistence.auth.ApiToken;
+import app.statedb.persistence.auth.ApiTokenHasher;
 import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.User;
@@ -15,6 +16,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /**
  * Schema-contract tests for the identity tables. These pin the promises that callers above this
@@ -196,10 +198,100 @@ class IdentityConstraintsTest extends DatabaseTest {
     token.tokenHash = "sha256:" + "p".repeat(64);
     token.userId = user.id;
     token.kind = ApiToken.Kind.oidc;
-    token.accessProfile = ApiToken.AccessProfile.stack_lifecycle;
+    token.storedProfile = ApiToken.AccessProfile.stack_lifecycle;
     token.expiresAt = futureExpiry();
 
     assertThrows(Exception.class, token::persistAndFlush);
+  }
+
+  // Release 0.2.0 authenticates by bare hash and ignores restrictions, so a restricted token must
+  // never be stored under the bare form 0.2.0 matches, nor in a profile it cannot read.
+  private static final String BARE = "sha256:" + "k".repeat(64);
+  private static final String PREFIXED = ApiTokenHasher.RESTRICTED_PREFIX + BARE;
+
+  @Test
+  @TestTransaction
+  void restrictedTokensAreStoredUnderThePrefixedHashOnly() {
+    Organization org = newOrg("acme-restricted-ok");
+    org.persistAndFlush();
+    User user = newUser();
+    user.persistAndFlush();
+
+    insertServiceToken(org.id, user.id, PREFIXED + "1", "deploy", true, "all", null);
+    insertServiceToken(org.id, user.id, PREFIXED + "2", "deploy", false, "only", "dev");
+    insertServiceToken(org.id, user.id, PREFIXED + "3", "stack_lifecycle", false, "except", "prod");
+    insertServiceToken(org.id, user.id, BARE + "4", "deploy", false, "all", null);
+  }
+
+  @Test
+  @TestTransaction
+  void previewOnlyTokenWithABareHashIsRejected() {
+    Organization org = newOrg("acme-preview-bare");
+    org.persistAndFlush();
+    User user = newUser();
+    user.persistAndFlush();
+
+    assertRefusedBy(
+        "api_tokens_restricted_hash_check",
+        () -> insertServiceToken(org.id, user.id, BARE, "deploy", true, "all", null));
+  }
+
+  @Test
+  @TestTransaction
+  void stackLimitedTokenWithABareHashIsRejected() {
+    Organization org = newOrg("acme-scoped-bare");
+    org.persistAndFlush();
+    User user = newUser();
+    user.persistAndFlush();
+
+    assertRefusedBy(
+        "api_tokens_restricted_hash_check",
+        () -> insertServiceToken(org.id, user.id, BARE, "deploy", false, "only", "dev"));
+  }
+
+  @Test
+  @TestTransaction
+  void unrestrictedTokenWithAPrefixedHashIsRejected() {
+    Organization org = newOrg("acme-prefixed-plain");
+    org.persistAndFlush();
+    User user = newUser();
+    user.persistAndFlush();
+
+    assertRefusedBy(
+        "api_tokens_restricted_hash_check",
+        () -> insertServiceToken(org.id, user.id, PREFIXED, "deploy", false, "all", null));
+  }
+
+  @Test
+  @TestTransaction
+  void previewIsNotAStoredAccessProfile() {
+    Organization org = newOrg("acme-preview-profile");
+    org.persistAndFlush();
+    User user = newUser();
+    user.persistAndFlush();
+
+    assertRefusedBy(
+        "api_tokens_access_profile_check",
+        () -> insertServiceToken(org.id, user.id, PREFIXED, "preview", true, "all", null));
+  }
+
+  @Test
+  @TestTransaction
+  void oidcTokenCannotBePreviewOnly() {
+    User user = newUser();
+    user.persistAndFlush();
+
+    assertRefusedBy(
+        "api_tokens_preview_only_check",
+        () ->
+            Panache.getEntityManager()
+                .createNativeQuery(
+                    "INSERT INTO api_tokens (id, token_hash, user_id, kind, preview_only, expires_at)"
+                        + " VALUES (?, ?, ?, 'oidc', true, now() + interval '1 hour')")
+                .setParameter(1, UUID.randomUUID())
+                .setParameter(2, PREFIXED)
+                .setParameter(3, user.id)
+                .executeUpdate());
   }
 
   @Test
@@ -343,6 +435,40 @@ class IdentityConstraintsTest extends DatabaseTest {
     t.persistAndFlush();
     assertNotNull(t.id);
     return t.id;
+  }
+
+  private static void assertRefusedBy(String constraint, Executable insert) {
+    Throwable thrown = assertThrows(Exception.class, insert);
+    for (Throwable t = thrown; t != null; t = t.getCause()) {
+      if (t.getMessage() != null && t.getMessage().contains("\"" + constraint + "\"")) {
+        return;
+      }
+    }
+    throw new AssertionError("expected " + constraint + " to refuse the row, got " + thrown);
+  }
+
+  private static void insertServiceToken(
+      UUID orgId,
+      UUID userId,
+      String hash,
+      String profile,
+      boolean previewOnly,
+      String scope,
+      String patterns) {
+    Panache.getEntityManager()
+        .createNativeQuery(
+            "INSERT INTO api_tokens (id, token_hash, user_id, org_id, kind, access_profile,"
+                + " preview_only, stack_scope, stack_patterns, expires_at)"
+                + " VALUES (?, ?, ?, ?, 'service_account', ?, ?, ?, ?, now() + interval '1 hour')")
+        .setParameter(1, UUID.randomUUID())
+        .setParameter(2, hash)
+        .setParameter(3, userId)
+        .setParameter(4, orgId)
+        .setParameter(5, profile)
+        .setParameter(6, previewOnly)
+        .setParameter(7, scope)
+        .setParameter(8, patterns)
+        .executeUpdate();
   }
 
   private static Instant futureExpiry() {

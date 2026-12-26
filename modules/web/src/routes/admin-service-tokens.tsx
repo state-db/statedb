@@ -94,13 +94,54 @@ export function stackPatterns(value: string): string[] {
   return value.split(/[\s,]+/).filter(Boolean);
 }
 
+/** Raised when a create response does not confirm the stack scope that was asked for. */
+export class UnconfirmedScopeError extends Error {
+  constructor(
+    readonly org: string,
+    readonly name: string,
+  ) {
+    super(
+      `An earlier release answered, so the service token "${name}" in ${org} was not limited to the stacks you chose. ` +
+        "Revoke it from the list, then mint it again after the upgrade finishes.",
+    );
+  }
+}
+
+/**
+ * Whether a create response carries exactly the requested stack scope. A replica from before stack
+ * scopes ignores the request and omits the fields, so only a matching echo counts.
+ */
+export function confirmsStackScope(
+  requested: { stackScope: StackScopeMode; stackPatterns: string[] },
+  created: Pick<MintedServiceAccount, "stackScope" | "stackPatterns">,
+): boolean {
+  if (requested.stackScope === "all") return true;
+  const patterns = [...new Set(requested.stackPatterns)];
+  return (
+    created.stackScope === requested.stackScope &&
+    created.stackPatterns !== undefined &&
+    created.stackPatterns.length === patterns.length &&
+    created.stackPatterns.every((pattern, index) => pattern === patterns[index])
+  );
+}
+
 /** The stacks a token reaches, e.g. "All except prod, *-prod"; lines break only between patterns. */
 function StackScopeSummary({ account }: { account: Pick<ServiceAccount, "stackScope" | "stackPatterns"> }) {
+  if (account.stackScope === undefined) {
+    return (
+      <span
+        className="whitespace-nowrap text-muted-foreground"
+        title="The release that served this list does not report stack scopes."
+      >
+        Unknown
+      </span>
+    );
+  }
   if (account.stackScope === "all") return <span className="whitespace-nowrap">All stacks</span>;
   return (
     <span className="text-xs">
       <span className="whitespace-nowrap">{account.stackScope === "except" ? "All except" : "Only"}</span>{" "}
-      {account.stackPatterns.map((pattern, index) => (
+      {(account.stackPatterns ?? []).map((pattern, index) => (
         <Fragment key={pattern}>
           {index > 0 && ", "}
           <code className="font-mono whitespace-nowrap">{pattern}</code>
@@ -120,6 +161,7 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<ServiceAccountFilter>("active");
   const [minted, setMinted] = useState<MintedServiceAccount | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<UnconfirmedScopeError | null>(null);
   const mintTriggerRef = useRef<HTMLButtonElement>(null);
   const query = useQuery({
     queryKey: [...KEY, filter],
@@ -270,11 +312,27 @@ export function AdminServiceTokensPage({ user, selectedOrg }: { user: CurrentUse
           preferredOrg={selectedOrg}
           activeAccounts={activeQuery.data ?? []}
           onMinted={async (value) => {
+            setUnconfirmed(null);
             await queryClient.invalidateQueries({ queryKey: KEY });
             setMinted(value);
           }}
+          onUnconfirmed={async (error) => {
+            setUnconfirmed(error);
+            await queryClient.invalidateQueries({ queryKey: KEY });
+          }}
         />
       </div>
+
+      {unconfirmed && (
+        <SdkCallout tone="warning" title="The token was not limited">
+          <p>{unconfirmed.message}</p>
+          <div className="mt-2">
+            <Button onClick={() => setUnconfirmed(null)} className={sdkButtonClass("outline", "sm")}>
+              Dismiss
+            </Button>
+          </div>
+        </SdkCallout>
+      )}
 
       {user.siteAdmin && allOrgs.isError && (
         <SdkCallout tone="warning" title="Could not load organizations">
@@ -379,12 +437,14 @@ function MintDialog({
   preferredOrg,
   activeAccounts,
   onMinted,
+  onUnconfirmed,
 }: {
   triggerRef?: Ref<HTMLButtonElement>;
   organizations: Array<{ name: string; displayName: string }>;
   preferredOrg: string | null;
   activeAccounts: ServiceAccount[];
   onMinted: (value: MintedServiceAccount) => Promise<unknown> | void;
+  onUnconfirmed: (error: UnconfirmedScopeError) => Promise<unknown> | void;
 }) {
   const initialOrg = organizations.some((org) => org.name === preferredOrg)
     ? (preferredOrg ?? "")
@@ -412,15 +472,23 @@ function MintDialog({
     retry: false,
   });
   const mint = useMutation({
-    mutationFn: () =>
-      api.serviceAccounts.create(org, {
+    mutationFn: async () => {
+      const request = {
         name: name.trim(),
         expiresInDays: Number(expiry) as 30 | 90 | 365,
-        accessProfile: can === "preview" ? "preview" : stackLifecycle ? "stack-lifecycle" : "deploy",
+        accessProfile: can === "preview" ? ("preview" as const) : stackLifecycle ? ("stack-lifecycle" as const) : ("deploy" as const),
         stackScope: scope,
         stackPatterns: scope === "all" ? [] : patterns,
-      }),
+      };
+      const created = await api.serviceAccounts.create(org, request);
+      // The raw token leaves this function only when the scope is confirmed.
+      if (!confirmsStackScope(request, created)) throw new UnconfirmedScopeError(org, created.name);
+      return created;
+    },
     onSuccess: onMinted,
+    onError: (error) => {
+      if (error instanceof UnconfirmedScopeError) void onUnconfirmed(error);
+    },
     meta: { errorToast: true, fallbackError: "Could not mint token" },
   });
   const duplicate = activeAccounts.some((account) => account.org === org && account.name === name.trim());
@@ -453,7 +521,12 @@ function MintDialog({
       onSubmit={async () => {
         setSubmitted(true);
         if (!name.trim() || !org || (scope !== "all" && patterns.length === 0)) return false;
-        await mint.mutateAsync();
+        try {
+          await mint.mutateAsync();
+        } catch (error) {
+          // The page explains it and the dialog closes, so the form cannot mint another unlimited token.
+          if (!(error instanceof UnconfirmedScopeError)) throw error;
+        }
       }}
     >
       <SdkTextField

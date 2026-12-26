@@ -6,10 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import app.statedb.app.DatabaseTest;
 import app.statedb.persistence.auth.ApiToken;
 import app.statedb.persistence.auth.ApiTokenFinder;
+import app.statedb.persistence.auth.ApiTokenHasher;
 import app.statedb.persistence.auth.AuthenticatedPrincipal;
 import app.statedb.persistence.auth.AuthenticatedPrincipal.CredentialKind;
 import app.statedb.persistence.auth.AuthenticatedPrincipal.CredentialScopeKind;
 import app.statedb.persistence.auth.ExpiredApiTokenPurger;
+import app.statedb.persistence.auth.StackScope;
 import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.User;
@@ -45,6 +47,23 @@ class ApiTokenFinderTest extends DatabaseTest {
     assertEquals(f.org.name, p.credentialScope().orgName());
     assertEquals(f.tokenId(), p.apiTokenId());
     assertEquals(ApiToken.AccessProfile.deploy, p.credential().accessProfile());
+  }
+
+  @Test
+  @TestTransaction
+  void restrictedTokenStoredUnderThePrefixedHashResolvesFromTheBareHash() {
+    Fixture f = seed("finder-restricted");
+    ApiToken t = f.newToken(ApiTokenHasher.RESTRICTED_PREFIX + f.tokenHash);
+    t.previewOnly = true;
+    t.stackScope = StackScope.Mode.only;
+    t.stackPatterns = "dev";
+    t.persistAndFlush();
+
+    AuthenticatedPrincipal p = finder.findValidByHash(f.tokenHash).orElseThrow();
+
+    assertEquals(ApiToken.AccessProfile.preview, p.credential().accessProfile());
+    assertEquals(StackScope.Mode.only, p.credential().stackScope().mode());
+    assertEquals(t.id, p.apiTokenId());
   }
 
   @Test
@@ -107,13 +126,19 @@ class ApiTokenFinderTest extends DatabaseTest {
       this.tokenHash = tokenHash;
     }
 
-    void persistToken(Instant expiresAt) {
+    ApiToken newToken(String storedHash) {
       ApiToken t = new ApiToken();
-      t.tokenHash = tokenHash;
+      t.tokenHash = storedHash;
       t.userId = user.id;
       t.orgId = org.id;
       t.kind = ApiToken.Kind.service_account;
       t.description = "finder-test";
+      t.expiresAt = Instant.now().plus(1, ChronoUnit.DAYS);
+      return t;
+    }
+
+    void persistToken(Instant expiresAt) {
+      ApiToken t = newToken(tokenHash);
       t.expiresAt = expiresAt;
       t.persistAndFlush();
       this.token = t;

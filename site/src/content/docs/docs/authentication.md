@@ -115,7 +115,9 @@ are missing from lists and return not found, so a pull request job cannot read
 their state or secrets, and a stack reference to one fails. A new stack whose
 name matches a pattern is covered as soon as it exists. Both settings are fixed
 when the token is minted; mint a replacement to change them. Tokens minted
-before these settings existed can deploy to every stack.
+before these settings existed can deploy to every stack. During an upgrade, mint
+limited or preview-only tokens only once every replica runs the new release; an
+earlier release ignores the limit.
 
 ## Recovery access
 

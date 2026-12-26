@@ -203,8 +203,9 @@ export interface ServiceAccount {
   tokenId: string;
   name: string;
   accessProfile: ServiceAccountTokenAccessProfile;
-  stackScope: StackScopeMode;
-  stackPatterns: string[];
+  // Replicas from before stack scopes omit both fields.
+  stackScope?: StackScopeMode;
+  stackPatterns?: string[];
   org: string;
   orgDisplayName: string;
   createdAt: string;
@@ -226,8 +227,9 @@ export interface MintedServiceAccount {
   token: string;
   expiresAt: string;
   accessProfile: ServiceAccountTokenAccessProfile;
-  stackScope: StackScopeMode;
-  stackPatterns: string[];
+  // Replicas from before stack scopes omit both fields, and mint an unlimited token.
+  stackScope?: StackScopeMode;
+  stackPatterns?: string[];
 }
 
 export type ServiceAccountTokenAccessProfile = "deploy" | "stack-lifecycle" | "preview";

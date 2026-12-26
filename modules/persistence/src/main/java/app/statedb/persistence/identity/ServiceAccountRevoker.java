@@ -45,7 +45,7 @@ public class ServiceAccountRevoker {
               "serviceAccountId",
               accountId,
               "accessProfile",
-              token.accessProfile.name(),
+              token.accessProfile().name(),
               "stackScope",
               token.stackScope.name(),
               "stackPatterns",

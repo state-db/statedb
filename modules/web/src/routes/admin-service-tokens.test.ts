@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   canManageServiceTokens,
+  confirmsStackScope,
   expiryState,
   serviceAccountStatus,
   serviceTokenShortId,
@@ -49,5 +50,16 @@ describe("service token lifecycle", () => {
   test("same-name rotation can be distinguished by stable credential id", () => {
     expect(serviceTokenShortId("7f000001-aaaa-bbbb-cccc-1234567890ab")).toBe("567890ab");
     expect(serviceTokenShortId("7f000001-aaaa-bbbb-cccc-1234567891ab")).toBe("567891ab");
+  });
+
+  test("a created token confirms a limit only when it echoes exactly that scope", () => {
+    const requested = { stackScope: "except" as const, stackPatterns: ["prod", "*-prod", "prod"] };
+    expect(confirmsStackScope(requested, { stackScope: "except", stackPatterns: ["prod", "*-prod"] })).toBe(true);
+    expect(confirmsStackScope(requested, {})).toBe(false);
+    expect(confirmsStackScope(requested, { stackScope: "all", stackPatterns: [] })).toBe(false);
+    expect(confirmsStackScope(requested, { stackScope: "only", stackPatterns: ["prod", "*-prod"] })).toBe(false);
+    expect(confirmsStackScope(requested, { stackScope: "except", stackPatterns: ["prod"] })).toBe(false);
+    expect(confirmsStackScope(requested, { stackScope: "except" })).toBe(false);
+    expect(confirmsStackScope({ stackScope: "all", stackPatterns: [] }, {})).toBe(true);
   });
 });

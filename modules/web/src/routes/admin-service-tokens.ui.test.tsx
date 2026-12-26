@@ -308,6 +308,99 @@ describe("Service tokens page", () => {
     expect(release.textContent).toContain("All stacks");
   });
 
+  test("renders a scope an earlier release does not report as unknown rather than all stacks", async () => {
+    const unscoped = account("sa-1", "7f000001-aaaa-bbbb-cccc-0000000000a1", { name: "legacy" });
+    delete unscoped.stackScope;
+    delete unscoped.stackPatterns;
+    renderPage({ accounts: [unscoped, ACCOUNTS[1]] });
+    const table = await screen.findByRole("table", { name: "Service tokens" });
+    const [, legacy, current] = within(table).getAllByRole("row");
+    expect(legacy.textContent).toContain("Unknown");
+    expect(legacy.textContent).not.toContain("All stacks");
+    expect(current.textContent).toContain("All stacks");
+  });
+
+  test.each([
+    ["omits the scope", {}],
+    ["echoes another scope", { stackScope: "all" as const, stackPatterns: [] }],
+    ["echoes other patterns", { stackScope: "except" as const, stackPatterns: ["staging"] }],
+  ])("withholds a token when an earlier release %s", async (_case, echo) => {
+    const user = userEvent.setup();
+    const clipboard = spyOn(navigator.clipboard, "writeText").mockImplementation(() => Promise.resolve());
+    const create = spyOn(api.serviceAccounts, "create").mockImplementation((_org, input) =>
+      Promise.resolve({
+        id: "sa-3",
+        name: input.name,
+        token: RAW_TOKEN,
+        expiresAt: "2099-01-01T00:00:00Z",
+        accessProfile: "deploy",
+        ...echo,
+      }),
+    );
+    const { list, client } = renderPage();
+    await screen.findByRole("table", { name: "Service tokens" });
+    const listed = list.mock.calls.length;
+
+    await user.click(screen.getByRole("button", { name: "Mint service token" }));
+    await screen.findByRole("dialog", { name: "Mint a service token" });
+    const minted = await agent.act({
+      steps: [
+        { ref: "Token description", action: "setValue", args: ["github-actions/pr"] },
+        { ref: "Organization for the token", action: "setValue", args: ["acme"] },
+        { ref: "Choose which stacks the token reaches", action: "setValue", args: ["All except"] },
+        { ref: "Stack patterns", action: "setValue", args: ["prod, *-prod"] },
+        { ref: "Mint token for acme", action: "press" },
+      ],
+    });
+    expect(minted.ok, minted.error?.message).toBe(true);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+
+    const callout = await screen.findByText(/An earlier release answered/);
+    expect(callout.textContent).toContain('"github-actions/pr" in acme was not limited');
+    expect(callout.textContent).toContain("Revoke it from the list");
+    expect(callout.textContent).toContain("after the upgrade finishes");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(listed));
+
+    expect(screen.queryByRole("dialog", { name: "Your service token" })).toBeNull();
+    expect(document.body.innerHTML).not.toContain(RAW_TOKEN);
+    expect(clipboard).not.toHaveBeenCalled();
+    expect(JSON.stringify(client.getMutationCache().getAll().map((mutation) => mutation.state))).not.toContain(
+      RAW_TOKEN,
+    );
+    expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.state))).not.toContain(RAW_TOKEN);
+  });
+
+  test("shows a token whose create response confirms the requested scope", async () => {
+    spyOn(api.serviceAccounts, "create").mockImplementation((_org, input) =>
+      Promise.resolve({
+        id: "sa-3",
+        name: input.name,
+        token: RAW_TOKEN,
+        expiresAt: "2099-01-01T00:00:00Z",
+        accessProfile: "deploy",
+        stackScope: "only",
+        stackPatterns: ["network/prod"],
+      }),
+    );
+    renderPage();
+    await screen.findByRole("table", { name: "Service tokens" });
+    await agent.act({ steps: [{ ref: "Mint service token", action: "press" }] });
+    const minted = await agent.act({
+      steps: [
+        { ref: "Token description", action: "setValue", args: ["release"] },
+        { ref: "Organization for the token", action: "setValue", args: ["acme"] },
+        { ref: "Choose which stacks the token reaches", action: "setValue", args: ["Only"] },
+        { ref: "Stack patterns", action: "setValue", args: ["network/prod, network/prod"] },
+        { ref: "Mint token for acme", action: "press" },
+      ],
+    });
+    expect(minted.ok, minted.error?.message).toBe(true);
+    const shown = await screen.findByRole("dialog", { name: "Your service token" });
+    expect(shown.textContent).toContain(RAW_TOKEN);
+    expect(screen.queryByText(/An earlier release answered/)).toBeNull();
+  });
+
   test("ignores backdrop click and Escape on the one-time token dialog and returns focus on dismiss", async () => {
     const user = userEvent.setup();
     spyOn(api.serviceAccounts, "create").mockImplementation((_org, input) =>

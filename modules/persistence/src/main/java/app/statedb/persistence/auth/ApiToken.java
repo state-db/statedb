@@ -37,6 +37,16 @@ public class ApiToken extends BaseEntity {
       return wireValue;
     }
 
+    /** The {@code access_profile} column value: preview-only tokens are stored as deploy. */
+    public AccessProfile stored() {
+      return this == preview ? deploy : this;
+    }
+
+    /** The profile a token acts under, from its {@code access_profile} and {@code preview_only}. */
+    public static AccessProfile effective(AccessProfile stored, boolean previewOnly) {
+      return previewOnly ? preview : stored;
+    }
+
     @JsonCreator
     public static AccessProfile fromWireValue(String value) {
       for (AccessProfile profile : values()) {
@@ -66,9 +76,13 @@ public class ApiToken extends BaseEntity {
   @Column(nullable = false, columnDefinition = "text")
   public Kind kind;
 
+  // Never preview: release 0.2.0 cannot read it, so preview-only is previewOnly over deploy.
   @Enumerated(EnumType.STRING)
   @Column(name = "access_profile", nullable = false, columnDefinition = "text")
-  public AccessProfile accessProfile = AccessProfile.deploy;
+  public AccessProfile storedProfile = AccessProfile.deploy;
+
+  @Column(name = "preview_only", nullable = false)
+  public boolean previewOnly;
 
   @Enumerated(EnumType.STRING)
   @Column(name = "stack_scope", nullable = false, columnDefinition = "text")
@@ -91,4 +105,8 @@ public class ApiToken extends BaseEntity {
 
   @Column(name = "revoked_by_user_id")
   public UUID revokedByUserId;
+
+  public AccessProfile accessProfile() {
+    return AccessProfile.effective(storedProfile, previewOnly);
+  }
 }
