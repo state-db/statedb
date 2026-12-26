@@ -3,6 +3,7 @@ package app.statedb.persistence.journal;
 import app.statedb.persistence.pulumi.PulumiStateJson;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -11,6 +12,20 @@ import java.util.Set;
  * in {@link #payload()} for replay.
  */
 public final class JournalEntryView {
+
+  // Kinds 0..7 per design/db-schema.md §Journal entry kinds (pinned to Pulumi v3.242.0).
+  private static final int MIN_KIND = 0;
+  private static final int MAX_KIND = 7;
+
+  private static final List<String> OPTIONAL_LONG_FIELDS =
+      List.of(
+          "operationID",
+          "removeOld",
+          "removeNew",
+          "deleteOld",
+          "deleteNew",
+          "pendingReplacementOld",
+          "pendingReplacementNew");
 
   private static final Set<String> PROMOTED =
       Set.of(
@@ -39,6 +54,32 @@ public final class JournalEntryView {
     this.raw = raw;
   }
 
+  public static JournalEntryView parseValidated(JsonNode raw) {
+    JournalEntryView view = new JournalEntryView(raw);
+    view.validate();
+    return view;
+  }
+
+  public void validate() {
+    long seq = sequenceId();
+    if (seq <= 0) {
+      throw new IllegalArgumentException("sequenceID must be positive, got " + seq);
+    }
+    short kind = kind();
+    version();
+    isRefresh();
+    for (String field : OPTIONAL_LONG_FIELDS) {
+      longOrNull(field);
+    }
+    switch (kind) {
+      case 0 -> requireOptionalObject("operation");
+      case 1, 3, 4 -> requireOptionalObject("state");
+      case 5 -> requireObject("newSnapshot");
+      case 6 -> requireOptionalObject("secretsProvider");
+      default -> {}
+    }
+  }
+
   public long sequenceId() {
     JsonNode n = raw.get("sequenceID");
     if (n == null || n.isNull()) {
@@ -60,8 +101,9 @@ public final class JournalEntryView {
       throw new IllegalArgumentException("journal entry field 'kind' must be an integer");
     }
     int value = n.intValue();
-    if (value < Short.MIN_VALUE || value > Short.MAX_VALUE) {
-      throw new IllegalArgumentException("journal entry field 'kind' out of range: " + value);
+    if (value < MIN_KIND || value > MAX_KIND) {
+      throw new IllegalArgumentException(
+          "unknown journal entry kind " + value + " (supported: 0..7)");
     }
     return (short) value;
   }
@@ -83,7 +125,13 @@ public final class JournalEntryView {
 
   public boolean isRefresh() {
     JsonNode n = raw.get("isRefresh");
-    return n != null && !n.isNull() && n.asBoolean(false);
+    if (n == null || n.isNull()) {
+      return false;
+    }
+    if (!n.isBoolean()) {
+      throw new IllegalArgumentException("journal entry field 'isRefresh' must be a boolean");
+    }
+    return n.booleanValue();
   }
 
   public Long removeOld() {
@@ -127,19 +175,35 @@ public final class JournalEntryView {
     short k = kind();
     if (k == 0) {
       JsonNode op = raw.get("operation");
-      if (op == null) return null;
+      if (op == null || !op.isObject()) return null;
       JsonNode res = op.get("resource");
-      if (res == null) return null;
+      if (res == null || !res.isObject()) return null;
       JsonNode urn = res.get("urn");
       return (urn == null || urn.isNull()) ? null : urn.asText();
     }
     if (k == 1 || k == 3 || k == 4) {
       JsonNode state = raw.get("state");
-      if (state == null) return null;
+      if (state == null || !state.isObject()) return null;
       JsonNode urn = state.get("urn");
       return (urn == null || urn.isNull()) ? null : urn.asText();
     }
     return null;
+  }
+
+  private void requireObject(String field) {
+    JsonNode n = raw.get(field);
+    if (n == null || !n.isObject()) {
+      throw new IllegalArgumentException(
+          "journal entry field '" + field + "' must be a JSON object");
+    }
+  }
+
+  private void requireOptionalObject(String field) {
+    JsonNode n = raw.get(field);
+    if (n != null && !n.isNull() && !n.isObject()) {
+      throw new IllegalArgumentException(
+          "journal entry field '" + field + "' must be a JSON object");
+    }
   }
 
   private Long longOrNull(String field) {

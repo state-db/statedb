@@ -609,6 +609,77 @@ class StackAssemblerTest extends DatabaseTest {
   }
 
   @Test
+  void postRebuildMutationsAddressPostRebuildResourcesByResetIndex() throws Exception {
+    UUID update = update();
+    // Pre-rebuild additions advance the new-resource list before RebuiltBaseState clears it.
+    success(update, 1L, res("pre-a"));
+    success(update, 2L, res("pre-b"));
+    entry(update, JournalKind.REBUILT_BASE_STATE, 0L, "{}");
+
+    // Post-rebuild additions must start at index 0 of the reset newResources list.
+    success(update, 10L, resource("stack", "\"type\":\"pulumi:pulumi:Stack\""));
+    success(update, 11L, resource("refreshed", "\"sourcePosition\":\"project:///old.ts#1,1\""));
+    success(update, 12L, res("deleted"));
+    success(update, 13L, res("pending-repl"));
+    success(update, 14L, res("removed-by-success"));
+    success(update, 15L, res("removed-by-refresh"));
+
+    entry(
+        update,
+        JournalKind.OUTPUTS,
+        10L,
+        "remove_new",
+        10L,
+        "{\"state\":"
+            + resource("stack", "\"type\":\"pulumi:pulumi:Stack\",\"outputs\":{\"answer\":\"42\"}")
+            + "}");
+    entry(
+        update,
+        JournalKind.REFRESH_SUCCESS,
+        11L,
+        "remove_new",
+        11L,
+        "{\"state\":"
+            + resource("refreshed", "\"sourcePosition\":\"project:///refreshed.ts#2,1\"")
+            + "}");
+    entry(update, JournalKind.SUCCESS, 20L, "delete_new", 12L, "{}");
+    entry(update, JournalKind.SUCCESS, 21L, "pending_replacement_new", 13L, "{}");
+    entry(update, JournalKind.SUCCESS, 22L, "remove_new", 14L, "{}");
+    entry(update, JournalKind.REFRESH_SUCCESS, 23L, "remove_new", 15L, "{}");
+
+    JsonNode resources = assemble().deployment().required("resources");
+
+    assertEquals(6, resources.size());
+    assertEquals("42", find(resources, "stack").required("outputs").required("answer").asText());
+    assertEquals(
+        "project:///refreshed.ts#2,1",
+        find(resources, "refreshed").required("sourcePosition").asText());
+    assertTrue(find(resources, "deleted").required("delete").asBoolean());
+    assertTrue(find(resources, "pending-repl").required("pendingReplacement").asBoolean());
+    assertEquals(0, countUrn(resources, urn("removed-by-success")));
+    assertEquals(0, countUrn(resources, urn("removed-by-refresh")));
+    assertEquals(1, countUrn(resources, urn("pre-a")));
+    assertEquals(1, countUrn(resources, urn("pre-b")));
+  }
+
+  @Test
+  void malformedStoredJournalPayloadsAreIgnoredWithoutCorruptingState() throws Exception {
+    UUID update = update();
+    success(update, 1L, res("valid"));
+    entry(update, JournalKind.BEGIN, 2L, "{\"operation\":\"not-an-object\"}");
+    entry(update, JournalKind.SUCCESS, 3L, "remove_new", 1L, "{\"state\":\"not-an-object\"}");
+    entry(update, JournalKind.REFRESH_SUCCESS, 4L, "remove_new", 1L, "{\"state\":123}");
+    entry(update, JournalKind.OUTPUTS, 5L, "remove_new", 1L, "{\"state\":[\"not-an-object\"]}");
+    entry(update, JournalKind.WRITE, 0L, "{\"newSnapshot\":\"not-an-object\"}");
+    entry(update, JournalKind.SECRETS_MANAGER, 0L, "{\"secretsProvider\":\"not-an-object\"}");
+
+    JsonNode resources = assemble().deployment().required("resources");
+
+    assertEquals(1, resources.size());
+    assertEquals(urn("valid"), resources.get(0).required("urn").asText());
+  }
+
+  @Test
   void crossUpdateOpIdReuseIsolated() throws Exception {
     UUID first = update();
     success(first, 1L, res("first"));

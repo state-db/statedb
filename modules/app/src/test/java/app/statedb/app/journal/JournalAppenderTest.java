@@ -293,6 +293,67 @@ class JournalAppenderTest extends DatabaseTest {
   }
 
   @Test
+  void overflowingAndNonIntegralKindsRejectedWithNoWrites() throws Exception {
+    List<String> invalidEntries =
+        List.of(
+            "{\"sequenceID\":1,\"kind\":65536}",
+            "{\"sequenceID\":1,\"kind\":-65536}",
+            "{\"sequenceID\":1,\"kind\":32768}",
+            "{\"sequenceID\":1,\"kind\":99999999999999999999}",
+            "{\"sequenceID\":1,\"kind\":1.5}",
+            "{\"sequenceID\":1,\"kind\":\"1\"}",
+            "{\"sequenceID\":1,\"kind\":true}",
+            "{\"sequenceID\":1,\"kind\":{}}");
+
+    for (String json : invalidEntries) {
+      JsonNode raw = MAPPER.readTree(json);
+      assertThrows(
+          RequestValidationException.class,
+          () -> appender.append(stackId, updateId, leaseId, List.of(raw)),
+          "expected rejection for " + json);
+    }
+
+    assertEquals(0L, JournalEntry.count("updateId", updateId));
+  }
+
+  @Test
+  void nonObjectPayloadFieldsAndEntriesRejectedWithNoWrites() throws Exception {
+    List<String> malformedEntries =
+        List.of(
+            "\"not-an-object\"",
+            "123",
+            "[]",
+            "{\"sequenceID\":1,\"kind\":0,\"operation\":\"bad\"}",
+            "{\"sequenceID\":1,\"kind\":1,\"state\":\"bad\"}",
+            "{\"sequenceID\":1,\"kind\":1,\"state\":123}",
+            "{\"sequenceID\":1,\"kind\":1,\"state\":[]}",
+            "{\"sequenceID\":1,\"kind\":3,\"state\":true}",
+            "{\"sequenceID\":1,\"kind\":4,\"state\":\"bad\"}",
+            "{\"sequenceID\":1,\"kind\":5}",
+            "{\"sequenceID\":1,\"kind\":5,\"newSnapshot\":null}",
+            "{\"sequenceID\":1,\"kind\":5,\"newSnapshot\":\"bad\"}",
+            "{\"sequenceID\":1,\"kind\":6,\"secretsProvider\":\"bad\"}",
+            "{\"sequenceID\":1.5,\"kind\":1}",
+            "{\"sequenceID\":1,\"kind\":1,\"isRefresh\":\"yes\"}",
+            "{\"sequenceID\":1,\"kind\":1,\"removeOld\":\"0\"}");
+
+    for (String json : malformedEntries) {
+      JsonNode raw = MAPPER.readTree(json);
+      assertThrows(
+          RequestValidationException.class,
+          () -> appender.append(stackId, updateId, leaseId, List.of(raw)),
+          "expected rejection for " + json);
+    }
+
+    assertThrows(
+        RequestValidationException.class,
+        () ->
+            appender.append(stackId, updateId, leaseId, java.util.Collections.singletonList(null)));
+
+    assertEquals(0L, JournalEntry.count("updateId", updateId));
+  }
+
+  @Test
   void invalidWireSequencesRejectTheWholeBatch() {
     long offset = 10;
     setJournalSeq(offset);
