@@ -300,6 +300,7 @@ export function SdkPagination({
   pageCount,
   pageSize,
   onPageChange,
+  stepOnly = false,
 }: {
   label: string;
   jumpLabel: string;
@@ -309,6 +310,8 @@ export function SdkPagination({
   pageCount: number;
   pageSize: number;
   onPageChange: (page: number) => void;
+  // Previous and Next alone, for a list that can only be read in order.
+  stepOnly?: boolean;
 }) {
   if (pageCount <= 1) return null;
 
@@ -319,11 +322,38 @@ export function SdkPagination({
     return { value: val, label: val };
   });
 
+  const summary = `Showing ${first.toLocaleString()}–${last.toLocaleString()} of ${totalItems.toLocaleString()} ${noun}`;
+  if (stepOnly) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <p className="text-xs text-muted-foreground tabular-nums">{summary}</p>
+        <div role="group" aria-label={label} className="flex items-center gap-2">
+          <Button
+            className={sdkButtonClass("outline", "xs", "gap-1 px-2")}
+            disabled={page <= 1}
+            aria-label={`Previous ${noun} page`}
+            onClick={() => onPageChange(page - 1)}
+          >
+            <ChevronLeft className="size-3.5" aria-hidden="true" />
+            <span>Previous</span>
+          </Button>
+          <Button
+            className={sdkButtonClass("outline", "xs", "gap-1 px-2")}
+            disabled={page >= pageCount}
+            aria-label={`Next ${noun} page`}
+            onClick={() => onPageChange(page + 1)}
+          >
+            <span>Next</span>
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-      <p className="text-xs text-muted-foreground tabular-nums">
-        {`Showing ${first.toLocaleString()}–${last.toLocaleString()} of ${totalItems.toLocaleString()} ${noun}`}
-      </p>
+      <p className="text-xs text-muted-foreground tabular-nums">{summary}</p>
 
       <Pagination aria-label={label} pageCount={pageCount} page={page} onPageChange={onPageChange}>
         <PaginationList className="flex items-center gap-1">
@@ -688,7 +718,14 @@ export function SdkDataTable<T>({
   // `matches` receives the trimmed, lower-cased query.
   filter?: { label: string; placeholder?: string; matches: (row: T, query: string) => boolean };
   pageSize?: number;
-  serverPaging?: { page: number; pageCount: number; pageSize: number; totalItems: number; onPageChange: (page: number) => void };
+  serverPaging?: {
+    page: number;
+    pageCount: number;
+    pageSize: number;
+    totalItems: number;
+    onPageChange: (page: number) => void;
+    stepOnly?: boolean;
+  };
 }) {
   const [sort, setSort] = useState<SdkSort>(null);
   const [query, setQuery] = useState("");
@@ -782,6 +819,7 @@ export function SdkDataTable<T>({
         pageCount={serverPaging ? serverPaging.pageCount : clientPageCount}
         pageSize={serverPaging ? serverPaging.pageSize : pageSize}
         onPageChange={serverPaging ? serverPaging.onPageChange : setClientPage}
+        stepOnly={serverPaging?.stepOnly}
       />
     </div>
   );

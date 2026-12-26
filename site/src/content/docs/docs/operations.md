@@ -100,6 +100,36 @@ or the task count is the limit.
 Background workers poll the database every few seconds, so a serverless
 database that pauses when idle will not pause while statedb is running.
 
+## Audit log
+
+statedb records sensitive actions in its database. Management events cover
+force-unlocks, `pulumi cancel`, `pulumi stack import`, stack deletes and
+renames, service token and personal CLI token creation and revocation, membership
+changes, organization creation and deletion, and console sign-ins, including
+break-glass. Each event names the actor, the client address, and the user
+agent, plus the token, organization, and target when the action has them.
+
+State and secret access records every state export and secret
+decryption, including those made by `up` and `preview`. Reads by one actor and credential on one
+stack are counted together in 15-minute windows, with the number
+of requests, the number of secrets read, up to 16 client
+addresses, and up to 16 names of the state versions read. Secret
+values, state, and tokens are never stored.
+
+Owners and site administrators read both under **Manage → Audit log** in the
+console.
+
+Rows are kept for a configurable period and then deleted:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `STATEDB_AUDIT_RETENTION` | `365d` | How long management events are kept |
+| `STATEDB_AUDIT_DATA_ACCESS_RETENTION` | `90d` | How long state and secret access rows are kept after their 15-minute window ends |
+
+The client address is the forwarded address when
+`QUARKUS_HTTP_PROXY_PROXY_ADDRESS_FORWARDING=true`, and the connecting address
+otherwise.
+
 ## Interrupted updates
 
 An update holds a lease on its stack and renews it while it runs. If the CLI

@@ -93,6 +93,8 @@ Background workers run inside the application process:
   without dropping any event.
 - Report delivery publishes completed runs to connected GitHub installations.
 - Token cleanup deletes personal CLI tokens more than 30 days past expiry.
+- Audit retention deletes management events and state and secret access rows
+  older than their configured periods.
 
 There is no separate worker deployment or message broker, and queue state
 survives application restarts. The workers poll the database every few seconds,

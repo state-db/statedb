@@ -1,5 +1,9 @@
 package app.statedb.persistence.stack;
 
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.audit.AuditTarget;
 import app.statedb.persistence.lock.StackLockedException;
 import app.statedb.persistence.policy.PolicySetCache;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,6 +22,7 @@ public class StackDeleter {
   @Inject StackAssembler assembler;
   @Inject EntityManager em;
   @Inject PolicySetCache policySetCache;
+  @Inject AuditLog audit;
 
   @Transactional
   public void delete(StackRef ref, boolean force) {
@@ -47,6 +52,7 @@ public class StackDeleter {
 
     policySetCache.reloadAfterCommit();
     Workspace.deleteById(ref.workspaceId());
+    audit.record(AuditAction.STACK_DELETE, AuditTarget.stack(ref), AuditDetail.of("force", force));
   }
 
   private boolean hasResources(StackRef ref) {

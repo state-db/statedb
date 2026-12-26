@@ -1,5 +1,9 @@
 package app.statedb.persistence.identity;
 
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.audit.AuditTarget;
 import app.statedb.persistence.auth.ApiToken;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -15,6 +19,7 @@ import java.util.UUID;
 public class ServiceAccountRevoker {
 
   @Inject ServiceAccountFinder finder;
+  @Inject AuditLog audit;
 
   /**
    * @return false when the account doesn't exist as a service identity in this org — tenant
@@ -24,6 +29,27 @@ public class ServiceAccountRevoker {
   public boolean revoke(UUID orgId, UUID accountId, UUID revokedByUserId) {
     if (!finder.existsInOrg(orgId, accountId)) {
       return false;
+    }
+    ApiToken token =
+        ApiToken.<ApiToken>find(
+                "userId = ?1 and orgId = ?2 and kind = ?3",
+                accountId,
+                orgId,
+                ApiToken.Kind.service_account)
+            .firstResult();
+    if (token != null && token.revokedAt == null) {
+      audit.record(
+          AuditAction.TOKEN_REVOKE,
+          AuditTarget.token(orgId, token.id, token.description),
+          AuditDetail.of(
+              "serviceAccountId",
+              accountId,
+              "accessProfile",
+              token.accessProfile.name(),
+              "stackScope",
+              token.stackScope.name(),
+              "stackPatterns",
+              token.stackPatterns));
     }
     Instant now = Instant.now();
     ApiToken.update(

@@ -15,6 +15,7 @@ import {
   LogOut,
   Menu as MenuIcon,
   Moon,
+  ScrollText,
   Search,
   ServerCog,
   Shield,
@@ -139,6 +140,9 @@ function NavigationDrawer({ user }: { user: CurrentUser }) {
 
 type NavLink = { label: string; to: string; icon: LucideIcon };
 
+// Organization owners reach these Manage pages for their own organizations.
+const OWNER_ADMIN_PAGES = new Set(["/console/admin/tokens", "/console/admin/audit"]);
+
 function SidebarBody({ user }: { user: CurrentUser }) {
   const { pathname } = useLocation();
   const nav: NavLink[] = [
@@ -151,12 +155,13 @@ function SidebarBody({ user }: { user: CurrentUser }) {
     { label: "Users", to: "/console/admin/users", icon: Users },
     { label: "Service tokens", to: "/console/admin/tokens", icon: KeyRound },
     { label: "Operations", to: "/console/admin/operations", icon: ServerCog },
+    { label: "Audit log", to: "/console/admin/audit", icon: ScrollText },
   ];
   const ownsOrganization = user.organizations.some((org) => org.role === "owner");
   const integrations: NavLink = { label: "Integrations", to: "/console/integrations", icon: GitPullRequest };
   const managementItems = user.siteAdmin
     ? [integrations, ...admin]
-    : [...(ownsOrganization ? [integrations] : []), ...admin.filter((item) => item.to === "/console/admin/tokens")];
+    : [...(ownsOrganization ? [integrations] : []), ...admin.filter((item) => OWNER_ADMIN_PAGES.has(item.to))];
 
   return (
     <>
@@ -454,6 +459,7 @@ const FIXED_CRUMBS = new Set([
   "orgs",
   "users",
   "operations",
+  "audit",
   "updates",
   "previews",
 ]);

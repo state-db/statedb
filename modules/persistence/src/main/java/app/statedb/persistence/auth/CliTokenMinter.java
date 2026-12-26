@@ -1,5 +1,11 @@
 package app.statedb.persistence.auth;
 
+import app.statedb.persistence.audit.AuditAction;
+import app.statedb.persistence.audit.AuditActor;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditEvent;
+import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.audit.AuditTarget;
 import app.statedb.persistence.identity.User;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -29,6 +35,7 @@ public class CliTokenMinter {
   static final Duration TTL = Duration.ofHours(24);
 
   @Inject ApiTokenHasher hasher;
+  @Inject AuditLog audit;
 
   /** The raw token to display once, plus the expiry to surface to the user. */
   public record MintedCliToken(UUID id, String rawToken, Instant expiresAt) {}
@@ -52,6 +59,12 @@ public class CliTokenMinter {
     token.kind = ApiToken.Kind.oidc;
     token.expiresAt = expiresAt;
     token.persist();
+    audit.record(
+        AuditActor.consoleSession(user.id, iss),
+        AuditAction.TOKEN_CREATE,
+        AuditEvent.Outcome.succeeded,
+        AuditTarget.token(null, token.id, token.description),
+        AuditDetail.of("kind", token.kind.name(), "expiresAt", expiresAt));
 
     return new MintedCliToken(token.id, rawToken, expiresAt);
   }

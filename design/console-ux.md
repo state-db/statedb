@@ -59,6 +59,7 @@ the tokens page show the export line next to `pulumi login`.
 | `/console/integrations` | GitHub App and organization connections |
 | `/console/admin/tokens` | Service accounts |
 | `/console/admin/orgs/{org}` | Organization members and guest grants |
+| `/console/admin/audit` | Audit log for owners and site administrators, with management and state and secret access tabs; `?org=` and `?targetId=` narrow both |
 | `/console/admin/providers`, `orgs`, `users`, `operations` | Site administration |
 
 Applied runs are addressed by their integer version. Previews use the update ID,

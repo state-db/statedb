@@ -204,6 +204,27 @@ GitHub integration uses `vcs_app_registrations`, `vcs_auth_flows`,
 `vcs_connections`, and `report_deliveries`. The delivery queue has no foreign key
 to update history. [GitHub PR reports](pr-enrichment.md) explains its lifecycle.
 
+## Audit log
+
+`audit_events` records management actions and `audit_data_access` records state
+and secret reads; [Audit log](audit.md) lists them. Rows carry ids and names
+without foreign keys, so a row outlives what it names and no cascade removes
+it. `trg_audit_events_append_only` rejects updates, truncation, and deletes, and
+`trg_audit_data_access_monotonic` rejects truncation, deletes, and updates that
+change a row's key or identity, lower its counts, or drop a client address or
+detail value. Deletes pass only in a
+transaction that set `statedb.audit_purge`, which only the retention job does.
+
+`audit_data_access_bucket_key` is unique on the bucket, target, action, actor,
+credential, and `COALESCE(actor_token_id, <zero uuid>)`; the expression keeps
+console sessions, which have no token, in one row per bucket on PostgreSQL 14,
+which lacks `NULLS NOT DISTINCT`. Reads page newest first by `(created_at, id)`
+on `audit_events` and `(bucket_start, id)` on `audit_data_access`, because
+time-style UUIDs do not sort by time. The org, target, and actor indexes follow
+that column; the plain time index serves site-wide reads and retention.
+`bucket_start` never changes, so a read that updates its row cannot move it
+between pages, and no index covers `last_seen_at`, which every read updates.
+
 ## Correctness invariants
 
 Database constraints enforce identity uniqueness, tenant relationships, sequence

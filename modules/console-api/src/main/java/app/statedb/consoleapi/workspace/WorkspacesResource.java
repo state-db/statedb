@@ -1,6 +1,10 @@
 package app.statedb.consoleapi.workspace;
 
 import app.statedb.consoleapi.auth.SessionPrincipal;
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.audit.DataAccessAction;
+import app.statedb.persistence.audit.DataAccessLog;
 import app.statedb.persistence.auth.AuthenticatedPrincipal;
 import app.statedb.persistence.authz.CurrentPrincipal;
 import app.statedb.persistence.identity.AdminAllowList;
@@ -42,6 +46,10 @@ public class WorkspacesResource {
   private static final int PAGE_SIZE = 50;
 
   @Inject CurrentPrincipal currentPrincipal;
+
+  @Inject AuditLog audit;
+
+  @Inject DataAccessLog dataAccess;
 
   @Inject WorkspaceListFinder workspaceListFinder;
 
@@ -260,7 +268,13 @@ public class WorkspacesResource {
       @PathParam("stack") String stack) {
     StackSummary summary = visibleStack(org, project, stack);
     AssembledDeployment assembled = stackAssembler.assemble(summary.stackId());
-    return new ExportResponse(assembled.version(), assembled.deployment());
+    ExportResponse export = new ExportResponse(assembled.version(), assembled.deployment());
+    dataAccess.record(
+        DataAccessAction.STATE_EXPORT,
+        audit.stack(summary.stackId()),
+        0,
+        AuditDetail.of("via", "console", "versions", export.version()));
+    return export;
   }
 
   @GET

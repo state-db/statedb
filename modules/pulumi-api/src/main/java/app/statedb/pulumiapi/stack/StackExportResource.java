@@ -1,5 +1,9 @@
 package app.statedb.pulumiapi.stack;
 
+import app.statedb.persistence.audit.AuditDetail;
+import app.statedb.persistence.audit.AuditTarget;
+import app.statedb.persistence.audit.DataAccessAction;
+import app.statedb.persistence.audit.DataAccessLog;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.StackEntityLoader;
@@ -26,12 +30,19 @@ public class StackExportResource {
 
   @Inject AuthorizedResource authorized;
 
+  @Inject DataAccessLog dataAccess;
+
   @GET
   @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public ExportDto export() {
     StackRef ref = authorized.subject(StackRef.class);
     AssembledDeployment assembled = assembler.assemble(ref.stackId());
+    dataAccess.record(
+        DataAccessAction.STATE_EXPORT,
+        AuditTarget.stack(ref),
+        0,
+        AuditDetail.of("via", "api", "versions", assembled.version()));
     return new ExportDto(assembled.deployment(), assembled.version(), assembled.features());
   }
 
@@ -56,6 +67,11 @@ public class StackExportResource {
     }
     AssembledDeployment assembled =
         assembler.assembleAt(ref.stackId(), update.endJournalSeq, update.version);
+    dataAccess.record(
+        DataAccessAction.STATE_EXPORT,
+        AuditTarget.stack(ref),
+        0,
+        AuditDetail.of("via", "api", "versions", version));
     return new ExportDto(assembled.deployment(), assembled.version(), assembled.features());
   }
 

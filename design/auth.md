@@ -164,7 +164,7 @@ separate roles that inherit nothing.
 | Guest | Only stacks granted explicitly |
 | Viewer | Read internal stacks and decrypt their service secrets |
 | Member | Viewer access plus stack writes: create, lock, delete, rename, tag, and encrypt |
-| Owner | All `stack:*` actions, plus member, service-account, and VCS connection management |
+| Owner | All `stack:*` actions, plus the audit log and member, service-account, and VCS connection management |
 | Service | Read, decrypt, acquire update leases, and encrypt within its organization |
 | Site administrator | Every action, including site administration, stack unlock, and manual compaction |
 

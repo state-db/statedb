@@ -56,6 +56,11 @@ action "operations:Read" in ["site:AdminAccess"] appliesTo {
   resource: [Site]
 };
 
+action "audit:ReadSite" in ["site:AdminAccess"] appliesTo {
+  principal: [User],
+  resource: [Site]
+};
+
 // Actions are named IAM-style as `service:Operation`. `stack:*` is the all-of-
 // service wildcard (≈ IAM `"Action": "stack:*"`); the two `*Access` actions are
 // pre-canned bundles (≈ AWS managed-policy action sets). All three are action
@@ -145,6 +150,11 @@ action "serviceaccount:Revoke" in ["serviceaccount:*"] appliesTo {
 };
 
 action "org:ManageMembers" appliesTo {
+  principal: [User],
+  resource: [Org]
+};
+
+action "audit:Read" appliesTo {
   principal: [User],
   resource: [Org]
 };

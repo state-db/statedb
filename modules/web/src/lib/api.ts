@@ -535,6 +535,85 @@ async function breakGlassLogin(password: string): Promise<void> {
   }
 }
 
+export interface AuditEvent {
+  id: string;
+  createdAt: string;
+  org: string | null;
+  action: string;
+  outcome: "succeeded" | "denied";
+  actorUserId: string | null;
+  actorName: string | null;
+  actorTokenId: string | null;
+  actorCredential: string | null;
+  targetKind: "stack" | "workspace" | "project" | "token" | "member" | "org" | "site";
+  targetId: string | null;
+  targetName: string | null;
+  clientIp: string | null;
+  userAgent: string | null;
+  detail: Record<string, unknown>;
+}
+
+export interface AuditEventsPage {
+  events: AuditEvent[];
+  nextCursor: string | null;
+  total: number;
+  pageSize: number;
+}
+
+export type AuditCredential = "console_session" | "oidc_cli_token" | "service_account_token" | "break_glass";
+
+export interface DataAccessRow {
+  id: string;
+  bucketStart: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  org: string | null;
+  action: string;
+  actorUserId: string;
+  actorName: string | null;
+  actorTokenId: string | null;
+  actorCredential: AuditCredential;
+  targetKind: "stack" | "workspace";
+  targetId: string;
+  targetName: string | null;
+  requestCount: number;
+  itemCount: number;
+  clientIps: string[];
+  lastUserAgent: string | null;
+  detail: Record<string, unknown>;
+}
+
+export interface DataAccessPage {
+  rows: DataAccessRow[];
+  nextCursor: string | null;
+  total: number;
+  pageSize: number;
+}
+
+export interface AuditFilters {
+  action?: string;
+  actor?: string;
+  credential?: AuditCredential;
+  target?: string;
+  targetId?: string;
+  from?: string;
+  to?: string;
+}
+
+const AUDIT_FILTER_KEYS = ["action", "actor", "credential", "target", "targetId", "from", "to"] as const;
+
+function auditQuery(filters: AuditFilters, cursor: string | null, org?: string): string {
+  const params = new URLSearchParams();
+  for (const key of AUDIT_FILTER_KEYS) {
+    const value = filters[key];
+    if (value) params.set(key, value);
+  }
+  if (org) params.set("org", org);
+  if (cursor) params.set("cursor", cursor);
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
 export const api = {
   auth: {
     providers: {
@@ -618,12 +697,20 @@ export const api = {
           method: "DELETE",
         }),
     },
+    audit: (filters: AuditFilters, cursor: string | null, org?: string) =>
+      request<AuditEventsPage>(`/admin/audit${auditQuery(filters, cursor, org)}`),
+    auditAccess: (filters: AuditFilters, cursor: string | null, org?: string) =>
+      request<DataAccessPage>(`/admin/audit/access${auditQuery(filters, cursor, org)}`),
     operations: {
       locks: () => request<AdminLock[]>("/admin/locks"),
       compactionJobs: () => request<AdminCompactionJob[]>("/admin/compaction-jobs"),
     },
   },
   orgs: {
+    audit: (org: string, filters: AuditFilters, cursor: string | null) =>
+      request<AuditEventsPage>(`/orgs/${encodeURIComponent(org)}/audit${auditQuery(filters, cursor)}`),
+    auditAccess: (org: string, filters: AuditFilters, cursor: string | null) =>
+      request<DataAccessPage>(`/orgs/${encodeURIComponent(org)}/audit/access${auditQuery(filters, cursor)}`),
     vcs: {
       app: (org: string) =>
         request<GitHubAppStatus>(`/orgs/${encodeURIComponent(org)}/vcs/app`),

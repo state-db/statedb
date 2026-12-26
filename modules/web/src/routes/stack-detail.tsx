@@ -16,6 +16,7 @@ import {
 } from "@/components/stack/stack-model";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { api, NotFoundError, type StackDetail, type Workspace } from "@/lib/api";
+import { canReadAuditLog } from "@/routes/audit-log";
 
 export {
   activeRunActorLabel,
@@ -53,6 +54,7 @@ export interface StackDetailViewProps {
   tab: StackTab;
   onTabChange: (tab: StackTab) => void;
   isAdmin: boolean;
+  canReadAudit?: boolean;
   siblingStacks?: Workspace[];
   onSelectStack?: (stackName: string) => void;
   onRefresh?: () => Promise<unknown> | void;
@@ -71,6 +73,7 @@ export function StackDetailView({
   tab,
   onTabChange,
   isAdmin,
+  canReadAudit,
   siblingStacks = [],
   onSelectStack,
   onRefresh,
@@ -105,6 +108,7 @@ export function StackDetailView({
         onRefresh={onRefresh}
         isRefreshing={isRefreshing}
         onSelectStack={onSelectStack}
+        canReadAudit={canReadAudit}
       />
 
       <div className="border-t pt-4 sm:pt-5">
@@ -225,6 +229,7 @@ export function StackDetailPage({
       tab={tab}
       onTabChange={onTabChange}
       isAdmin={user.data?.siteAdmin === true}
+      canReadAudit={user.data !== undefined && canReadAuditLog(user.data, org)}
       siblingStacks={siblingsQuery.data?.items}
       onSelectStack={(nextStack) => {
         if (nextStack === stack) return;

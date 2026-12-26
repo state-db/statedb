@@ -34,3 +34,10 @@ permit(
   action == Action::"vcs:Manage",
   resource
 );
+
+@id("AuditLogReader")
+permit(
+  principal in Role::"owner",
+  action == Action::"audit:Read",
+  resource
+);

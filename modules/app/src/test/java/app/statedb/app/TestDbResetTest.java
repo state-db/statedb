@@ -39,6 +39,7 @@ class TestDbResetTest extends DatabaseTest {
     Map<String, List<String>> cascadingChildren = mandatoryCascadingChildren();
 
     Set<String> covered = new HashSet<>(TestDb.RESET_ROOT_TABLES);
+    covered.addAll(TestDb.RESET_DIRECT_TABLES);
     ArrayDeque<String> queue = new ArrayDeque<>(TestDb.RESET_ROOT_TABLES);
     while (!queue.isEmpty()) {
       String parent = queue.poll();
