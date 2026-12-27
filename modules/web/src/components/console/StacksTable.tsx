@@ -10,11 +10,12 @@ import {
   SdkToneBadge,
 } from "@/components/sdk/controls";
 import { focusRing } from "@/components/sdk/styles";
+import { DriftBadge, isDrifted } from "@/components/stack/drift";
 import { workspaceKindLabel, workspaceKindRules } from "@/components/stack/workspace-kind";
 import { type Workspace, type WorkspaceLastUpdate } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-export type StackFilter = "all" | "running" | "failed";
+export type StackFilter = "all" | "running" | "failed" | "drifted";
 
 export function useScopedPage(scopeKey: string) {
   const [state, setState] = useState({ scopeKey, page: 1 });
@@ -88,6 +89,9 @@ function ProjectGroupHeading({ group }: { group: ProjectGroup }) {
         {summary.failed > 0 && (
           <SdkToneBadge tone="destructive">{summary.failed} failed</SdkToneBadge>
         )}
+        {summary.drifted > 0 && (
+          <SdkToneBadge tone="warning">{summary.drifted} drifted</SdkToneBadge>
+        )}
         <SdkToneBadge tone="muted" className="font-mono">
           {summary.stacks} {pluralize("stack", summary.stacks)}
         </SdkToneBadge>
@@ -135,6 +139,7 @@ function StackRow({ row, showKind }: { row: Workspace; showKind: boolean }) {
             {workspaceKindLabel(row.kind)}
           </SdkToneBadge>
         )}
+        {isDrifted(row.drift) && <DriftBadge drift={row.drift} />}
       </div>
 
       <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs md:col-span-1 md:row-start-auto">
@@ -259,6 +264,7 @@ export function matchesFilter(row: Workspace, filter: StackFilter) {
   if (filter === "all") return true;
   if (filter === "running") return isActiveUpdate(row);
   if (filter === "failed") return isFailedUpdate(row);
+  if (filter === "drifted") return isDrifted(row.drift);
   return true;
 }
 
@@ -278,6 +284,7 @@ export function summarizeStacks(rows: Workspace[]) {
     resources: rows.reduce((total, row) => total + (row.resourceCount ?? 0), 0),
     resourcesUncounted: rows.some((row) => row.resourceCount === null),
     failed: rows.filter(isFailedUpdate).length,
+    drifted: rows.filter((row) => isDrifted(row.drift)).length,
     active: rows.filter(isActiveUpdate).length,
   };
 }

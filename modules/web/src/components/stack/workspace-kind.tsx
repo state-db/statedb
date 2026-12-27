@@ -47,6 +47,10 @@ export interface WorkspaceKindRules {
   /** What names a run's CI run beside its link: the CI system, or the workflow and job. */
   ciRunCaption(run: CiRun): string | null;
   settingsSection: "compaction" | "connect";
+  /** The tool a drift check compares state with, as drift messages name it. */
+  driftTool: string;
+  /** How to run the scheduled drift check that reports to state-db. */
+  driftCheckHint: string;
   emptyResourcesHint: string;
   emptyOutputsHint: string;
   emptyActivityHint: string;
@@ -90,10 +94,13 @@ export const PULUMI_WORKSPACE: WorkspaceKindRules = {
   versionLabel: "Checkpoint",
   clientLabel: "Pulumi",
   toolVersion: (version) => `Pulumi ${version}`,
-  runLabel: (kind, version) => (version === null ? "Preview" : `${capitalize(kind)} v${version}`),
+  runLabel: (kind, version) =>
+    version === null
+      ? kind === "refresh" ? "Drift check" : "Preview"
+      : `${capitalize(kind)} v${version}`,
   runMenuItemLabel: (row, previewPrefixes) =>
     row.version === null
-      ? `Open preview (${previewPrefixes.get(row.id) ?? row.id})`
+      ? `Open ${row.kind === "refresh" ? "drift check" : "preview"} (${previewPrefixes.get(row.id) ?? row.id})`
       : `Open ${capitalize(row.kind)} (v${row.version})`,
   runLog: true,
   filtersRunsByKind: true,
@@ -101,6 +108,8 @@ export const PULUMI_WORKSPACE: WorkspaceKindRules = {
   // The Pulumi CLI reports its CI system but not the workflow or job.
   ciRunCaption: (run) => run.system,
   settingsSection: "compaction",
+  driftTool: "Pulumi",
+  driftCheckHint: "Run pulumi refresh --preview-only on a schedule in CI to check this stack for drift.",
   emptyResourcesHint: "Run pulumi up on this stack to deploy resources.",
   emptyOutputsHint: "Export values with pulumi.export(...).",
   emptyActivityHint: "Update and preview runs for this stack will appear here.",
@@ -123,7 +132,10 @@ export const PULUMI_WORKSPACE: WorkspaceKindRules = {
     `Writes checkpoint v${version} as a new version, the same way pulumi stack import does. Resources change only on the next pulumi up.`,
 };
 
-/** Terraform and OpenTofu: applies are state versions ("State vN") and CI plans are "Plan". */
+/**
+ * Terraform and OpenTofu: applies are state versions ("State vN"), CI plans are "Plan", and CI
+ * refresh-only plans are "Drift check".
+ */
 export const TOFU_WORKSPACE: WorkspaceKindRules = {
   pathProject: () => TOFU_PATH_PROJECT,
   stackLink: (org, _project, workspace, tab) => (
@@ -153,16 +165,20 @@ export const TOFU_WORKSPACE: WorkspaceKindRules = {
   versionLabel: "Version",
   clientLabel: "CLI",
   toolVersion: (version) => version,
-  runLabel: (_kind, version) => (version === null ? "Plan" : `State v${version}`),
+  runLabel: (kind, version) =>
+    version === null ? (kind === "refresh" ? "Drift check" : "Plan") : `State v${version}`,
   runMenuItemLabel: (row, previewPrefixes) =>
     row.version === null
-      ? `Open plan (${previewPrefixes.get(row.id) ?? row.id})`
+      ? `Open ${row.kind === "refresh" ? "drift check" : "plan"} (${previewPrefixes.get(row.id) ?? row.id})`
       : `Open State (v${row.version})`,
   runLog: false,
   filtersRunsByKind: false,
   planReview: true,
   ciRunCaption: (run) => [run.workflow, run.job].filter(Boolean).join(" / ") || null,
   settingsSection: "connect",
+  driftTool: "Terraform",
+  driftCheckHint:
+    "Run the state-db GitHub Action with mode: drift on a schedule in CI to check this workspace for drift.",
   emptyResourcesHint: "Run terraform apply in this workspace to deploy resources.",
   emptyOutputsHint: "Declare output blocks in the configuration.",
   emptyActivityHint: "Plan and apply runs for this workspace will appear here.",

@@ -129,7 +129,7 @@ state-db addition, as HCP Terraform has no plan upload.
   place it in the console's tree; `vcs-host` is accepted as for a plan, and a
   console edit keeps the workspace's host. A plan upload never sets them, so a pull
   request cannot move a workspace in the tree.
-- Plan, verify, apply-link calls take `run-url`, `workflow` and
+- Plan, verify, apply-link and drift-check calls take `run-url`, `workflow` and
   `job`. `CiRunLinks` keeps the URL only when it is an `https` GitHub Actions
   run (`/{owner}/{repo}/actions/runs/{id}[/attempts/{n}]`) on `github.com` or
   an enabled `vcs_connections` host of the organization, rebuilt from those
@@ -153,6 +153,40 @@ state-db addition, as HCP Terraform has no plan upload.
   marker. The default name, `pr-{owner}_{repo}-{number}`, holds the repository
   (an owner has no `_`, so no two repositories on one host share a name), and
   `destroy-sandbox` reads the pull request and leaves an open one's sandbox.
+
+### Drift checks from CI
+
+Drift detection runs in the user's CI with the user's cloud credentials;
+state-db receives only the masked result and never holds cloud credentials.
+The action's `drift` mode runs `plan -refresh-only -lock=false
+-detailed-exitcode`, replaces values marked sensitive with `[secret]` on the
+runner, and uploads `resource_drift` and `output_changes` to
+`POST .../workspaces/{workspace}/drift-checks` (`stack:RecordPlan`). A changed
+sensitive attribute therefore still marks its resource drifted but is not
+listed by path. `-target`, `-exclude`, and `-exclude-file` are refused in
+`plan-args`, `TF_CLI_ARGS`, and `TF_CLI_ARGS_plan`, since a partial check would
+read as the whole workspace's status.
+
+- `TofuPlan.parseRefreshOnly` reads the same resource-change objects as a plan
+  from `resource_drift`, and `driftEvents` builds events through the same
+  masking. A deposed object keeps its deposed key in the event.
+- `TofuPlanRecorder.recordDriftCheck` writes a succeeded dry-run `refresh`
+  update with its events, the shape of a Pulumi `refresh --preview-only`, so
+  both kinds share the console route, `RunChangeDeriver`, and drift status. It
+  sets `drifted_resources` (drift entries whose action is not `no-op`) and
+  `drifted_outputs` (output changes with an action other than `no-op`). Its
+  metadata has no `plan` key, so a drift check cannot be linked to an apply.
+- `run` names the CI run and becomes the client request id `drift:{run}`; a
+  retried upload returns the first check, and a concurrent duplicate is
+  retried into it. Without `run`, each upload is a new check.
+- The rendered report lists resources only, so a check with output drift alone
+  reads "No resource drift."; the response's counts carry the outputs.
+
+Drift status is derived per stack by `DriftStatusFinder` from the latest
+succeeded `refresh` with counts; see
+[the Pulumi lifecycle](pulumi-state-lifecycle.md#drift-checks). The list
+filter and the directory count drifted stacks from the count columns, without
+reading events.
 
 ## Request flow
 
@@ -395,7 +429,7 @@ and refuses with 409 when a newer version has been written since.
 | Set or clear a workspace's repository in the console | `stack:Rename` |
 | Read workspace, current or listed state versions, output list | `stack:Read` |
 | Download state, read a sensitive output | `stack:DecryptSecrets` |
-| Upload a plan for review | `stack:RecordPlan` |
+| Upload a plan for review or a drift check | `stack:RecordPlan` |
 | Lock, unlock, upload state or a merge plan, update settings | `stack:Lock` |
 | Force-unlock another user's lock | `stack:Unlock` |
 | Roll back to an earlier state version | `stack:Rollback` and `stack:Lock` |
@@ -456,7 +490,7 @@ case. A leaf lists its projects, and the tree filters by project. An expanded
 leaf reads its workspaces 50 at a time from `GET /api/workspaces/terraform-leaf`
 (`org`; `vcsKind`, `vcsOwner`, `vcsRepo`, `vcsRoot`, and an optional HCP
 `project`, or `project` alone for a leaf with no repository; one-based `page`),
-running and failed workspaces first.
+running, failed, and drifted workspaces first.
 `WorkspaceDirectoryFinder#terraformLeaf` narrows by repository or project in SQL
 and matches the leaf key as the directory groups it, so without a project
 filter a leaf's total equals its directory count. Projects are

@@ -133,6 +133,17 @@ The client address is the forwarded address when
 `QUARKUS_HTTP_PROXY_PROXY_ADDRESS_FORWARDING=true`, and the connecting address
 otherwise.
 
+## Drift status
+
+A stack or workspace's drift status comes from its latest drift check, which
+runs in the user's CI (see [Pulumi](/docs/management/#drift-detection) and
+[Terraform](/docs/terraform/#drift-detection)). A check older than the drift
+window shows as Unknown.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `STATEDB_DRIFT_WINDOW` | `7d` | How long a drift check decides the status |
+
 ## Interrupted updates
 
 An update holds a lease on its stack and renews it while it runs. If the CLI

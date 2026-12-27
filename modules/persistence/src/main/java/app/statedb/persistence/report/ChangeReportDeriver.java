@@ -84,6 +84,8 @@ public class ChangeReportDeriver {
 
     Destructive destructive = destructive(changes.changed(), limits);
     truncated |= destructive.truncated();
+    DriftFound drift = drift(changes.changed(), limits);
+    truncated |= drift.truncated();
 
     ReportText.Text org = ReportText.neutralize(ref.orgName(), limits.maxFieldCodePoints());
     ReportText.Text project = ReportText.neutralize(ref.projectName(), limits.maxFieldCodePoints());
@@ -108,6 +110,7 @@ public class ChangeReportDeriver {
         summarized ? ChangeReport.CountSource.ENGINE : ChangeReport.CountSource.ROWS,
         resources,
         destructive.summary(),
+        drift.summary(),
         diagnostics,
         update.startedAt,
         update.endedAt,
@@ -164,6 +167,32 @@ public class ChangeReportDeriver {
             movedFrom == null ? null : movedFrom.value()),
         truncated || propertiesTruncated);
   }
+
+  /** Counts every changed resource as drift, and names the first few stateful ones. */
+  private static DriftFound drift(List<RunChanges.ResourceChange> changed, ReportLimits limits) {
+    int stateful = 0;
+    List<DestructiveChange> named = new ArrayList<>();
+    boolean truncated = false;
+    for (RunChanges.ResourceChange raw : changed) {
+      if (!raw.stateful()) {
+        continue;
+      }
+      stateful++;
+      if (named.size() == ReportLimits.MAX_CALLOUT_RESOURCES) {
+        continue;
+      }
+      ReportText.Text urn = ReportText.neutralize(raw.urn(), limits.maxFieldCodePoints());
+      ReportText.Text type = ReportText.neutralize(raw.type(), limits.maxFieldCodePoints());
+      ReportText.Text name = ReportText.neutralize(raw.name(), limits.maxFieldCodePoints());
+      truncated |= urn.truncated() || type.truncated() || name.truncated();
+      named.add(
+          new DestructiveChange(
+              urn.value(), type.value(), name.value(), Op.fromWire(raw.op()), true, List.of(), 0));
+    }
+    return new DriftFound(new ChangeReport.Drift(changed.size(), stateful, named), truncated);
+  }
+
+  private record DriftFound(ChangeReport.Drift summary, boolean truncated) {}
 
   // A forget leaves the object in place, so only a delete or replace of stateful data can lose it.
   private static boolean dataLoss(RunChanges.ResourceChange raw) {

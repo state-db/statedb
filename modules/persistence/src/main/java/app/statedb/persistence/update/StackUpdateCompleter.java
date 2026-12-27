@@ -1,5 +1,6 @@
 package app.statedb.persistence.update;
 
+import app.statedb.persistence.drift.DriftCounter;
 import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.lock.StackLockedException;
 import app.statedb.persistence.stack.CompactionJobEnqueuer;
@@ -35,6 +36,8 @@ public class StackUpdateCompleter {
 
   @Inject ReportDeliveryWorker reportDeliveryWorker;
 
+  @Inject DriftCounter driftCounter;
+
   @Transactional
   public void complete(UUID leaseId, UUID stackId, UUID updateId, StackUpdate.Status terminal) {
     if (terminal != StackUpdate.Status.SUCCEEDED && terminal != StackUpdate.Status.FAILED) {
@@ -62,6 +65,8 @@ public class StackUpdateCompleter {
       return;
     }
 
+    // Counted before the status changes: reading events flushes, and a terminal row is immutable.
+    driftCounter.countIfCheck(u, terminal);
     u.status = terminal;
     u.endedAt = Instant.now();
     u.endJournalSeq = journalSeq;

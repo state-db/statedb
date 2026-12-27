@@ -159,8 +159,12 @@ export function ResourceChangeCard({
               {"    "}
               {refresh
                 ? category === "delete"
-                  ? "Not found during refresh; removed from state."
-                  : "State updated during refresh; no property details recorded."
+                  ? preview
+                    ? "Not found during refresh."
+                    : "Not found during refresh; removed from state."
+                  : preview
+                    ? "Differs from state; no property details recorded."
+                    : "State updated during refresh; no property details recorded."
                 : "No property changes recorded."}
             </div>
           )}

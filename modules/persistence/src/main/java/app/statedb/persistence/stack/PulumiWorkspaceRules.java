@@ -1,6 +1,7 @@
 package app.statedb.persistence.stack;
 
 import app.statedb.persistence.events.UpdateEvent;
+import app.statedb.persistence.report.ChangeReport;
 import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.report.RunChanges;
 import app.statedb.persistence.report.SecretSentinel;
@@ -258,7 +259,9 @@ public class PulumiWorkspaceRules implements WorkspaceRules {
 
   @Override
   public String reportRunKind(StackUpdate update) {
-    return update.kind.wireValue();
+    return update.dryRun && update.kind == StackUpdate.Kind.REFRESH
+        ? ChangeReport.DRIFT_CHECK
+        : update.kind.wireValue();
   }
 
   @Override

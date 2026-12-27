@@ -156,6 +156,68 @@ To keep a reviewed preview from turning into an unreviewed `pulumi up`:
   stateful resource calls for a backup or snapshot, or the `protect` resource
   option, before the change goes ahead.
 
+## Drift detection
+
+A drift check compares a stack's state with the real infrastructure and
+records what changed outside Pulumi. It runs in your CI with your cloud
+credentials. statedb never holds cloud credentials and never runs Pulumi; it
+receives only the masked result.
+
+`pulumi refresh --preview-only` is a drift check. It reads the stack's state and
+the cloud resources, sends its findings as engine events, and changes no state.
+A **Preview and plan only** service token can run it; a refresh that writes
+state needs a deploy token. Run it on a schedule:
+
+```yaml
+name: network drift
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL https://get.pulumi.com | sh
+          echo "$HOME/.pulumi/bin" >> "$GITHUB_PATH"
+      - run: pulumi refresh --preview-only --non-interactive --stack acme/network/prod
+        working-directory: infra/network
+        env:
+          PULUMI_BACKEND_URL: https://statedb.example.com/pulumi
+          PULUMI_ACCESS_TOKEN: ${{ secrets.STATEDB_PREVIEW_TOKEN }}
+```
+
+The job needs read access to the cloud resources the stack manages, and the
+stack's secrets provider if it is not the statedb service.
+
+Each stack shows a drift status from its latest check:
+
+| Status | Meaning |
+| --- | --- |
+| In sync | The latest check found no drift, or the latest refresh wrote the real infrastructure into state |
+| Drifted (N resources) | The latest check found resources or outputs changed outside Pulumi |
+| Unknown | No check or refresh in the drift window, 7 days by default; see [Drift status](/docs/operations/#drift-status) |
+
+The status appears on the stack's header and on the home page, whose
+**Drifted** filter keeps the projects with drifted stacks and lists those
+stacks first. The stack's **Resources** tab
+lists the drifted resources and their changed properties, the drifted outputs,
+and a link to the check. A stale check's findings stay listed under the Unknown
+status. Drift on a resource whose type holds data opens with a caution, because
+the next `pulumi up` may revert changes made to it. `pulumi preview --refresh`
+is not a drift check, because its changes mix drift with changes to the
+program, and neither is a refresh with `--target` or `--exclude`, which covers
+part of the stack.
+
+Terraform and OpenTofu workspaces run drift checks through the
+[GitHub Action](/docs/terraform/#drift-detection).
+
 ## Personal CLI tokens
 
 **Tokens** creates a personal CLI token for your own use. It lasts 24 hours and

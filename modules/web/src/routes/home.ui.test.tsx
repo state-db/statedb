@@ -250,6 +250,48 @@ describe("Home page", () => {
     expect(screen.getAllByRole("link", { name: "Manage members" }).length).toBeGreaterThan(0);
   });
 
+  test("filters to drifted projects and marks the drifted stack", async () => {
+    const drifted = {
+      status: "drifted" as const,
+      resources: 2,
+      outputs: 0,
+      checkedAt: "2026-11-30T15:00:00Z",
+      checkId: "chk-1",
+      checkVersion: null,
+    };
+    const prod = stack("network", "prod", { drift: drifted });
+    spyOn(api.workspaces, "directory").mockImplementation(() =>
+      Promise.resolve({
+        overview: { ...DIRECTORY.overview, drifted: 1 },
+        projects: [project({ project: "network", vcsRoot: "network", driftedCount: 1 }), DIRECTORY.projects[1]],
+      }),
+    );
+    spyOn(api.workspaces, "recentUpdates").mockImplementation(() => Promise.resolve(RECENT));
+    spyOn(api.workspaces, "list").mockImplementation(() =>
+      Promise.resolve({ items: [prod, stack("network", "dev")], page: 1, pageSize: 25, total: 2 }),
+    );
+    renderExplorer();
+    await screen.findByRole("link", { name: "Open project acme/scratch" });
+    expect(screen.getByText("drifted", { selector: "span" })).toBeTruthy();
+
+    const filter = await agent.act({
+      steps: [{ ref: "Explorer status filter", action: "setValue", args: ["drifted"] }],
+    });
+    expect(filter.ok, filter.error?.message).toBe(true);
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Open project acme/scratch" })).toBeNull(),
+    );
+    expect(screen.getByRole("link", { name: "Open project acme/network" })).toBeTruthy();
+
+    const expand = await agent.act({
+      steps: [{ ref: "Toggle stacks for acme/network", action: "toggle" }],
+    });
+    expect(expand.ok, expand.error?.message).toBe(true);
+    const prodRow = await screen.findByRole("link", { name: "Open stack acme/network/prod" });
+    expect(prodRow.textContent).toContain("drifted");
+    expect(screen.getByRole("link", { name: "Open stack acme/network/dev" }).textContent).not.toContain("drifted");
+  });
+
   test("marks a total that leaves out workspaces whose state is encrypted", async () => {
     mockApi({
       directory: {

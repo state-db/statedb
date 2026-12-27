@@ -50,6 +50,26 @@ public final class TofuPlan {
     }
   }
 
+  /** Parses the JSON of a refresh-only plan; empty when the body is not a JSON plan. */
+  public static Optional<TofuPlan> parseRefreshOnly(byte[] body) {
+    try {
+      JsonNode root = JSON.readTree(body);
+      if (root == null
+          || !root.isObject()
+          || !root.path("format_version").isTextual()
+          || root.has("values")
+          || root.path("errored").asBoolean(false)
+          || !(root.path("resource_drift").isMissingNode() || root.path("resource_drift").isArray())
+          || !(root.path("output_changes").isMissingNode()
+              || root.path("output_changes").isObject())) {
+        return Optional.empty();
+      }
+      return Optional.of(new TofuPlan(root));
+    } catch (IOException e) {
+      return Optional.empty();
+    }
+  }
+
   /** The CLI version that wrote the plan, or empty. */
   public String cliVersion() {
     return root.path("terraform_version").asText("");
@@ -133,6 +153,22 @@ public final class TofuPlan {
     return events(workspace, "resource_changes");
   }
 
+  /** The events of a refresh-only plan: drifted resources, outputs, and a summary. */
+  public List<ObjectNode> driftEvents(String workspace) {
+    return events(workspace, "resource_drift");
+  }
+
+  /** Resources a refresh-only plan found changed outside the CLI. */
+  public int driftedResources() {
+    int drifted = 0;
+    for (JsonNode resource : root.path("resource_drift")) {
+      if (op(resource.path("change")) != Op.SAME) {
+        drifted++;
+      }
+    }
+    return drifted;
+  }
+
   /** Root module outputs whose value the plan changes. */
   public int changedOutputs() {
     int changed = 0;
@@ -148,7 +184,7 @@ public final class TofuPlan {
   private List<ObjectNode> events(String workspace, String section) {
     List<ObjectNode> events = new ArrayList<>();
     Map<Op, Integer> counts = new EnumMap<>(Op.class);
-    for (JsonNode resource : root.path("resource_changes")) {
+    for (JsonNode resource : root.path(section)) {
       JsonNode change = resource.path("change");
       Op op = op(change);
       // Drift is what changed outside the CLI; a move is a plan's.

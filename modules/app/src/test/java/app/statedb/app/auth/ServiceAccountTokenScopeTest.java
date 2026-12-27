@@ -14,6 +14,8 @@ import app.statedb.persistence.auth.ApiToken.AccessProfile;
 import app.statedb.persistence.auth.StackScope;
 import app.statedb.persistence.auth.StackScope.Mode;
 import app.statedb.persistence.authz.AuthorizationDeniedException;
+import app.statedb.persistence.drift.DriftStatus;
+import app.statedb.persistence.drift.DriftStatusFinder;
 import app.statedb.persistence.identity.ServiceAccountCreator;
 import app.statedb.persistence.stack.Project;
 import app.statedb.persistence.stack.Stack;
@@ -21,6 +23,7 @@ import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.tofu.TofuPlanTest;
 import app.statedb.persistence.tofu.TofuProjectWriter;
 import app.statedb.persistence.tofu.TofuWorkspaceCreator;
+import app.statedb.persistence.update.StackUpdate;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.path.json.JsonPath;
 import io.restassured.response.ExtractableResponse;
@@ -46,6 +49,8 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
   private static final String LINEAGE = "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d";
 
   @Inject ServiceAccountCreator creator;
+
+  @Inject DriftStatusFinder driftStatusFinder;
 
   @Inject TofuProjectWriter projects;
 
@@ -220,6 +225,118 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
   }
 
   @Test
+  void aPreviewTokenRunsAPulumiDriftCheck() {
+    String token = token(AccessProfile.preview, Mode.except, "prod");
+
+    // pulumi refresh --preview-only: a dry-run refresh, leased and completed like a preview.
+    String updateId = startRefresh(token, "dev", true).statusCode(200).extract().path("updateID");
+    String lease = lease(token, updateId).statusCode(200).extract().path("token");
+    String pet = "urn:pulumi:dev::app::random:index/randomPet:RandomPet::pet";
+    Map<String, Object> step =
+        Map.of("urn", pet, "type", "random:index/randomPet:RandomPet", "op", "refresh");
+    Map<String, Object> drifted =
+        Map.of(
+            "urn",
+            pet,
+            "type",
+            "random:index/randomPet:RandomPet",
+            "op",
+            "update",
+            "old",
+            Map.of("inputs", Map.of("length", 2)),
+            "new",
+            Map.of("inputs", Map.of("length", 3)),
+            "detailedDiff",
+            Map.of("length", Map.of("diffKind", "update", "inputDiff", true)));
+    given()
+        .header("Authorization", "update-token " + lease)
+        .contentType("application/json")
+        .body(
+            Map.of(
+                "events",
+                List.of(
+                    Map.of(
+                        "sequence",
+                        0,
+                        "timestamp",
+                        0,
+                        "resourcePreEvent",
+                        Map.of("metadata", step, "planning", true)),
+                    Map.of(
+                        "sequence",
+                        1,
+                        "timestamp",
+                        0,
+                        "resOutputsEvent",
+                        Map.of("metadata", drifted, "planning", true)),
+                    Map.of(
+                        "sequence",
+                        2,
+                        "timestamp",
+                        0,
+                        "summaryEvent",
+                        Map.of("resourceChanges", Map.of("update", 1))))))
+        .post(PULUMI + "dev/update/" + updateId + "/events/batch")
+        .then()
+        .statusCode(200);
+    given()
+        .header("Authorization", "update-token " + lease)
+        .contentType("application/json")
+        .body(Map.of("status", "succeeded"))
+        .post(PULUMI + "dev/update/" + updateId + "/complete")
+        .then()
+        .statusCode(200);
+
+    StackUpdate check =
+        requiringNew().call(() -> StackUpdate.<StackUpdate>findById(UUID.fromString(updateId)));
+    assertEquals(1, check.driftedResources);
+    assertEquals(0, check.driftedOutputs);
+    DriftStatus status = requiringNew().call(() -> driftStatusFinder.forStack(check.stackId));
+    assertEquals(DriftStatus.State.DRIFTED, status.state());
+    assertEquals(1, status.resources());
+
+    // An applied refresh writes state, and a scope still hides production.
+    startRefresh(token, "dev", false).statusCode(403);
+    startRefresh(token, "prod", true).statusCode(404);
+  }
+
+  @Test
+  void aPreviewTokenRecordsDriftChecksOnlyInItsScope() {
+    String token = token(AccessProfile.preview, Mode.except, "*-prod");
+    String path = TFE + "organizations/" + ORG + "/workspaces/";
+
+    String first =
+        tfe(token)
+            .contentType("application/json")
+            .body(TofuPlanTest.REFRESH_ONLY_PLAN)
+            .post(path + "net/drift-checks?run=42-1")
+            .then()
+            .statusCode(201)
+            .extract()
+            .path("data.id");
+    String retried =
+        tfe(token)
+            .contentType("application/json")
+            .body(TofuPlanTest.REFRESH_ONLY_PLAN)
+            .post(path + "net/drift-checks?run=42-1")
+            .then()
+            .statusCode(201)
+            .extract()
+            .path("data.id");
+    assertEquals(first, retried);
+
+    tfe(token)
+        .contentType("application/json")
+        .body(TofuPlanTest.REFRESH_ONLY_PLAN)
+        .post(path + "net-prod/drift-checks?run=42-1")
+        .then()
+        .statusCode(404);
+    // A drift check is not a plan an apply could link to.
+    apply(OWNER_TOKEN, net);
+    link(OWNER_TOKEN, first, null).statusCode(409);
+  }
+
+  @Test
   void aPreviewTokenRecordsPlansButCannotWrite() {
     String reader = token(AccessProfile.preview, Mode.all);
     String plan = uploadPlan(reader, 7).getString("data.id");
@@ -301,6 +418,23 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
         .contentType("application/json")
         .body(Map.of("name", "app", "runtime", "yaml", "config", Map.of()))
         .post(PULUMI + stack + "/" + kind)
+        .then();
+  }
+
+  private static ValidatableResponse startRefresh(String token, String stack, boolean dryRun) {
+    return pulumi(token)
+        .contentType("application/json")
+        .body(
+            Map.of(
+                "name",
+                "app",
+                "runtime",
+                "yaml",
+                "config",
+                Map.of(),
+                "options",
+                Map.of("dryRun", dryRun)))
+        .post(PULUMI + stack + "/refresh")
         .then();
   }
 

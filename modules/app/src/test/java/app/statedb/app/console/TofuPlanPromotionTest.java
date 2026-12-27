@@ -438,6 +438,18 @@ class TofuPlanPromotionTest extends DatabaseTest {
       assertNull(preview("-", "net", id).get("ciRun"), rejected[i]);
     }
 
+    JsonPath drift =
+        JsonPath.from(
+            api()
+                .contentType("application/json")
+                .body(TofuPlanTest.REFRESH_ONLY_PLAN)
+                .post(API + "net/drift-checks?" + ci)
+                .then()
+                .statusCode(201)
+                .extract()
+                .asString());
+    assertEquals(RUN, preview("-", "net", drift.getString("data.id")).getString("ciRun.url"));
+
     String verified =
         upload("net", TofuPlanTest.PLAN, "verify=true&plan=" + plan).getString("data.id");
     write(net, TOKEN, 1);

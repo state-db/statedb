@@ -1,5 +1,6 @@
 package app.statedb.persistence.stack;
 
+import app.statedb.persistence.drift.DriftStatus;
 import app.statedb.persistence.update.UpdateActorAttribution;
 import java.time.Instant;
 import java.util.UUID;
@@ -16,7 +17,8 @@ public record WorkspaceSummary(
     Long resourceCount,
     LastUpdate lastUpdate,
     Lock lock,
-    boolean failed) {
+    boolean failed,
+    DriftStatus drift) {
 
   public record LastUpdate(
       UUID id,

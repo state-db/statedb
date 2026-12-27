@@ -272,7 +272,12 @@ async function renderStack({
     );
   }
 
-  const { Provider, router } = createTestRouter(() => <Harness />);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { Provider, router } = createTestRouter(() => (
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>
+  ));
   render(<Provider />);
   await screen.findByRole("heading", { name: "prod" });
   return { onSelectStack, onForceUnlock, onCompact, onDeleteStack, router };
@@ -662,6 +667,119 @@ describe("Stack detail workspace", () => {
     const resources = await agentAct([{ ref: "Stack sections", action: "select", args: ["Resources"] }]);
     expect(resources.ok, resources.error?.message).toBe(true);
     expect(document.body.textContent).toContain("1 resource");
+  });
+
+  test("shows drift in the header and lists what the latest check found", async () => {
+    const drift = spyOn(api.workspaces, "drift").mockResolvedValue({
+      drift: {
+        status: "drifted",
+        resources: 2,
+        outputs: 1,
+        checkedAt: "2026-12-17T06:00:00Z",
+        checkId: "chk-1",
+        checkVersion: null,
+      },
+      windowSeconds: 604_800,
+      resources: [
+        {
+          urn: "urn:tofu:prod::aws:aws_db_instance::aws_db_instance.main",
+          name: "aws_db_instance.main",
+          type: "aws:aws_db_instance",
+          op: "update",
+          stateful: true,
+          paths: ["allocated_storage"],
+        },
+        {
+          urn: "urn:tofu:prod::local:local_file::local_file.marker",
+          name: "local_file.marker",
+          type: "local:local_file",
+          op: "delete",
+          stateful: false,
+          paths: [],
+        },
+      ],
+      outputs: [{ name: "endpoint", kind: "update" }],
+      truncated: false,
+    });
+    const detail = makeStackDetail({
+      kind: "tofu",
+      project: "default",
+      drift: {
+        status: "drifted",
+        resources: 2,
+        outputs: 1,
+        checkedAt: "2026-12-17T06:00:00Z",
+        checkId: "chk-1",
+        checkVersion: null,
+      },
+    });
+    await renderStack({ detail, isAdmin: false });
+
+    expect(screen.getAllByText("Drifted (2 resources, 1 output)").length).toBe(2);
+    const section = screen.getByRole("region", { name: "Drift" });
+    const list = await within(section).findByRole("list", { name: "Drifted resources" });
+    expect(drift).toHaveBeenCalledWith("acme", "-", "prod");
+    expect(within(list).getByText("aws_db_instance.main")).toBeTruthy();
+    expect(within(list).getByText("deleted")).toBeTruthy();
+    expect(within(section).getByRole("alert").textContent).toContain("Drift on 1 stateful resource");
+    expect(section.textContent).toContain("endpoint");
+    const link = within(section).getByRole("link", { name: "Open latest drift check of prod" });
+    expect(link.getAttribute("href")).toBe("/console/acme/-/workspaces/prod/plans/chk-1");
+    assertEveryControlNamed();
+  });
+
+  test("tells a stack with no recent drift check how to run one", async () => {
+    await renderStack({
+      detail: makeStackDetail({
+        drift: {
+          status: "unknown",
+          resources: 0,
+          outputs: 0,
+          checkedAt: null,
+          checkId: null,
+          checkVersion: null,
+        },
+      }),
+    });
+    expect(screen.getAllByText("Drift unknown").length).toBe(2);
+    expect(document.body.textContent).toContain("pulumi refresh --preview-only");
+    expect(screen.queryByRole("link", { name: /^Open latest drift check/ })).toBeNull();
+  });
+
+  test("names the window an expired drift check fell out of and keeps listing what it found", async () => {
+    const expired = {
+      status: "unknown" as const,
+      resources: 0,
+      outputs: 0,
+      checkedAt: "2026-12-01T06:00:00Z",
+      checkId: "chk-old",
+      checkVersion: null,
+    };
+    spyOn(api.workspaces, "drift").mockResolvedValue({
+      drift: expired,
+      windowSeconds: 604_800,
+      resources: [
+        {
+          urn: "urn:pulumi:prod::network::aws:ec2/securityGroup:SecurityGroup::web",
+          name: "web",
+          type: "aws:ec2/securityGroup:SecurityGroup",
+          op: "update",
+          stateful: false,
+          paths: ["ingress"],
+        },
+      ],
+      outputs: [],
+      truncated: false,
+    });
+    await renderStack({ detail: makeStackDetail({ drift: expired }) });
+    const section = screen.getByRole("region", { name: "Drift" });
+    const list = await within(section).findByRole("list", { name: "Drifted resources" });
+    expect(within(list).getByText("web")).toBeTruthy();
+    expect(screen.getAllByText("Drift unknown").length).toBe(2);
+    expect(section.textContent).toContain(
+      "The latest drift check no longer applies: it is older than 7 days, or state was written after it.",
+    );
+    expect(within(section).getByRole("link", { name: "Open latest drift check of prod" })).toBeTruthy();
   });
 
   test("lets a user who can rename the workspace edit its repository", async () => {

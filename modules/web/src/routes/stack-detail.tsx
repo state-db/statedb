@@ -6,6 +6,7 @@ import { toast } from "@ui-sdk/react/toast";
 
 import { EmptyState } from "@/components/console/EmptyState";
 import { StackActivityPanel } from "@/components/stack/StackActivityPanel";
+import { StackDriftSection } from "@/components/stack/StackDriftSection";
 import { StackHeader } from "@/components/stack/StackHeader";
 import { StackOutputsPanel } from "@/components/stack/StackOutputsPanel";
 import { StackResourcesPanel } from "@/components/stack/StackResourcesPanel";
@@ -119,6 +120,7 @@ export function StackDetailView({
 
       <div className="border-t pt-4 sm:pt-5">
         <TabsPanel value="resources" keepMounted>
+          <StackDriftSection detail={detail} />
           <StackResourcesPanel
             resources={detail.resources}
             workspaceKind={workspaceKind}

@@ -1,5 +1,6 @@
 package app.statedb.persistence.stack;
 
+import app.statedb.persistence.drift.DriftStatusFinder;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -29,6 +30,8 @@ import java.util.UUID;
 public class WorkspaceDirectoryFinder {
 
   @Inject EntityManager em;
+
+  @Inject DriftStatusFinder driftStatusFinder;
 
   // A stack's repository from its vcs:* tags, or the gitHub:* tags the Pulumi CLI sets.
   private static final String VCS_LATERAL_SQL =
@@ -72,6 +75,10 @@ public class WorkspaceDirectoryFinder {
             (tsv.present AND tsv.resource_count IS NULL) AS count_unknown,
             (l.stack_id IS NOT NULL OR lu.status = 'in-progress') AS is_running,
             (la.status = 'failed') AS is_failed,
+        """
+            + DriftStatusFinder.DRIFTED_SQL
+            + """
+            AS is_drifted,
             COALESCE(lu.started_at, s.updated_at) AS last_activity_at,
         """
             + VCS_COLUMNS_SQL
@@ -140,6 +147,7 @@ public class WorkspaceDirectoryFinder {
               COALESCE(SUM(vs.resource_count), 0)::bigint AS resource_count,
               COUNT(*) FILTER (WHERE vs.is_running)::bigint AS running_count,
               COUNT(*) FILTER (WHERE vs.is_failed)::bigint AS failed_count,
+              COUNT(*) FILTER (WHERE vs.is_drifted)::bigint AS drifted_count,
               MAX(vs.last_activity_at) AS last_activity_at
             FROM visible_stacks vs
             LEFT JOIN project_vcs pv ON pv.project_id = vs.project_id
@@ -178,6 +186,7 @@ public class WorkspaceDirectoryFinder {
               count_unknown,
               is_running,
               is_failed,
+              is_drifted,
               last_activity_at
             FROM visible_stacks
             WHERE project_kind = 'tofu'
@@ -201,6 +210,7 @@ public class WorkspaceDirectoryFinder {
               0,
               row.get("running_count", Number.class).longValue(),
               row.get("failed_count", Number.class).longValue(),
+              row.get("drifted_count", Number.class).longValue(),
               toInstant(row.get("last_activity_at")),
               List.of(),
               List.of()));
@@ -211,7 +221,9 @@ public class WorkspaceDirectoryFinder {
     long totalResources = 0;
     long totalRunning = 0;
     long totalFailed = 0;
+    long totalDrifted = 0;
     for (ProjectDirectoryEntry entry : entries) {
+      totalDrifted += entry.driftedCount();
       totalStacks += entry.stackCount();
       totalResources += entry.resourceCount();
       totalRunning += entry.runningCount();
@@ -220,7 +232,7 @@ public class WorkspaceDirectoryFinder {
 
     WorkspaceListFinder.WorkspaceOverview overview =
         new WorkspaceListFinder.WorkspaceOverview(
-            totalStacks, entries.size(), totalResources, totalFailed, totalRunning);
+            totalStacks, entries.size(), totalResources, totalFailed, totalRunning, totalDrifted);
     return new DirectoryResult(entries, overview);
   }
 
@@ -229,6 +241,7 @@ public class WorkspaceDirectoryFinder {
     Query query = em.createNativeQuery(sql, Tuple.class);
     query.setParameter("userId", userId);
     query.setParameter("orgName", orgName);
+    query.setParameter("driftSince", driftStatusFinder.since(Instant.now()));
     return query.getResultList();
   }
 
@@ -255,6 +268,7 @@ public class WorkspaceDirectoryFinder {
       boolean countUnknown,
       boolean running,
       boolean failed,
+      boolean drifted,
       Instant lastActivityAt) {
 
     static TerraformWorkspaceRow of(Tuple row) {
@@ -271,6 +285,7 @@ public class WorkspaceDirectoryFinder {
           Boolean.TRUE.equals(row.get("count_unknown")),
           Boolean.TRUE.equals(row.get("is_running")),
           Boolean.TRUE.equals(row.get("is_failed")),
+          Boolean.TRUE.equals(row.get("is_drifted")),
           toInstant(row.get("last_activity_at")));
     }
 
@@ -321,6 +336,7 @@ public class WorkspaceDirectoryFinder {
           workspaces.stream().filter(TerraformWorkspaceRow::countUnknown).count(),
           workspaces.stream().filter(TerraformWorkspaceRow::running).count(),
           workspaces.stream().filter(TerraformWorkspaceRow::failed).count(),
+          workspaces.stream().filter(TerraformWorkspaceRow::drifted).count(),
           workspaces.stream()
               .map(TerraformWorkspaceRow::lastActivityAt)
               .filter(Objects::nonNull)
@@ -515,6 +531,7 @@ public class WorkspaceDirectoryFinder {
       long unknownCount,
       long runningCount,
       long failedCount,
+      long driftedCount,
       Instant lastActivityAt,
       List<String> hcpProjects,
       List<String> workspaceNames) {}

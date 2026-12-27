@@ -139,6 +139,15 @@ resources and refresh activity behind one checkbox, so they cannot bury a
 meaningful change. A completed refresh that found nothing reports "No drift
 detected".
 
+A drift check (a dry-run refresh, from either CLI) shows its status as a badge
+on the stack header and in the home page tree and table, where a **Drifted**
+filter keeps the projects with drifted stacks and lists those stacks first. The resources tab opens with a drift section
+that lists the latest check's drifted resources and outputs and links to the
+check. The drift callout follows the destructive-changes callout: drift on a
+stateful type raises it to a caution, because the next apply may revert it.
+Kind-specific copy, such as how to run a check, lives in
+[workspace-kind.tsx](../modules/web/src/components/stack/workspace-kind.tsx).
+
 Stack output changes compare the old and new outputs of the
 `pulumi:pulumi:Stack` resource. When the stack had no prior outputs, every
 output is reported as unchanged.

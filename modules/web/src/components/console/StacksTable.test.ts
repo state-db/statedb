@@ -4,7 +4,7 @@ import { summarizeStacks } from "@/components/console/StacksTable";
 import type { Workspace } from "@/lib/api";
 
 const workspace = (resourceCount: number | null) =>
-  ({ org: "acme", project: "default", stack: "net", resourceCount, lastUpdate: null, lock: null }) as unknown as Workspace;
+  ({ org: "acme", project: "default", stack: "net", resourceCount, drift: null, lastUpdate: null, lock: null }) as unknown as Workspace;
 
 describe("summarizeStacks", () => {
   test("totals the known counts and flags a total that leaves out unreadable state", () => {

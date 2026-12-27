@@ -327,6 +327,39 @@ export interface Workspace {
   lastUpdate: WorkspaceLastUpdate | null;
   lock: WorkspaceLock | null;
   failed?: boolean;
+  /** Absent in responses that predate drift checks. */
+  drift?: DriftStatus;
+}
+
+/**
+ * A stack's drift from its latest drift check, which runs in the user's CI: `unknown` when no
+ * check has finished within the window.
+ */
+export interface DriftStatus {
+  status: "in-sync" | "drifted" | "unknown";
+  resources: number;
+  outputs: number;
+  checkedAt: string | null;
+  checkId: string | null;
+  /** Null when the latest check was a dry run. */
+  checkVersion: number | null;
+}
+
+export interface DriftedResource {
+  urn: string;
+  name: string;
+  type: string;
+  op: string;
+  stateful: boolean;
+  paths: string[];
+}
+
+export interface DriftDetail {
+  drift: DriftStatus;
+  windowSeconds: number;
+  resources: DriftedResource[];
+  outputs: { name: string; kind: string }[];
+  truncated: boolean;
 }
 
 /** Names one Terraform leaf of the directory; `project` narrows a repository leaf to one HCP project. */
@@ -353,6 +386,7 @@ export interface WorkspaceOverview {
   resources: number;
   failed: number;
   running: number;
+  drifted?: number;
 }
 
 /** The engine's summary of a run; Terraform plans also count the outputs they change. */
@@ -377,6 +411,7 @@ export interface ProjectDirectoryEntry {
   unknownCount?: number;
   runningCount: number;
   failedCount: number;
+  driftedCount?: number;
   lastActivityAt: string | null;
   /** A Terraform leaf's HCP projects. */
   hcpProjects?: string[];
@@ -470,6 +505,7 @@ export interface StackDetail {
   canRename: boolean;
   /** Whether the console can export the current state; absent in responses that predate it. */
   stateExportable?: boolean;
+  drift?: DriftStatus;
 }
 
 export interface UpdateHistoryRow {
@@ -850,7 +886,7 @@ export const api = {
       /** The kind to list, alone or with a project; Pulumi when omitted. */
       kind?: string;
       search?: string;
-      status?: "running" | "failed";
+      status?: "running" | "failed" | "drifted";
       page?: number;
     }) => {
       const params = new URLSearchParams();
@@ -910,6 +946,10 @@ export const api = {
     get: (org: string, project: string, stack: string) =>
       request<StackDetail>(
         `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}`,
+      ),
+    drift: (org: string, project: string, stack: string) =>
+      request<DriftDetail>(
+        `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}/drift`,
       ),
     exportState: (org: string, project: string, stack: string) =>
       request<{ version: number; deployment: Record<string, unknown> }>(

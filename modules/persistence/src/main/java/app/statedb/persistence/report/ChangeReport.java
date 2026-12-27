@@ -38,6 +38,7 @@ import java.util.UUID;
  * @param resources the resources that changed, in engine order
  * @param destructive the deletes and replacements among all changes, including any beyond {@code
  *     resources}
+ * @param drift every changed resource as drift, including any beyond {@code resources}
  * @param diagnostics counts of diagnostic events by severity
  * @param startedAt when the run started
  * @param endedAt when it ended, or null while in progress
@@ -58,10 +59,14 @@ public record ChangeReport(
     CountSource totalsSource,
     List<ResourceChange> resources,
     Destructive destructive,
+    Drift drift,
     Map<DiagnosticSeverity, Integer> diagnostics,
     Instant startedAt,
     Instant endedAt,
     boolean truncated) {
+
+  /** The {@link #kind} of a dry-run refresh, which checks for changes made outside the tool. */
+  public static final String DRIFT_CHECK = "drift check";
 
   public ChangeReport {
     tool = ReportText.requireNeutralized(tool, ReportLimits.MAX_FIELD_CODE_POINTS, "tool");
@@ -101,6 +106,7 @@ public record ChangeReport(
             totalsSource,
             resources,
             destructive,
+            drift,
             diagnostics,
             startedAt,
             endedAt,
@@ -205,6 +211,14 @@ public record ChangeReport(
         totals.put(REPLACE, substeps);
       }
       return totals;
+    }
+  }
+
+  /** What a drift check found changed outside the tool, for the callout that opens its report. */
+  public record Drift(int resources, int stateful, List<DestructiveChange> statefulResources) {
+
+    public Drift {
+      statefulResources = statefulResources == null ? List.of() : List.copyOf(statefulResources);
     }
   }
 

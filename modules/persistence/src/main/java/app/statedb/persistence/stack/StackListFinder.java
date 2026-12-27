@@ -1,5 +1,6 @@
 package app.statedb.persistence.stack;
 
+import app.statedb.persistence.drift.DriftStatusFinder;
 import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.lock.StackLock;
@@ -80,6 +81,8 @@ public class StackListFinder {
       """;
 
   @Inject EntityManager em;
+
+  @Inject DriftStatusFinder driftStatusFinder;
 
   public List<StackSummary> findVisibleToUser(UUID userId, String projectFilter) {
     return list(
@@ -174,7 +177,7 @@ public class StackListFinder {
         .toList();
   }
 
-  private static Predicate[] predicates(
+  private Predicate[] predicates(
       CriteriaBuilder cb,
       CriteriaQuery<?> query,
       StackCriteria criteria,
@@ -211,6 +214,10 @@ public class StackListFinder {
     } else if ("failed".equals(request.status())) {
       predicates.add(
           latestAppliedUpdateHasStatus(cb, query, criteria.stack(), StackUpdate.Status.FAILED));
+    } else if ("drifted".equals(request.status())) {
+      predicates.add(
+          latestDriftCheckDrifted(
+              cb, query, criteria.stack(), driftStatusFinder.since(request.now())));
     }
     predicates.add(readableByUser(cb, query, criteria.stack(), request.userId()));
     return predicates.toArray(Predicate[]::new);
@@ -287,6 +294,63 @@ public class StackListFinder {
     subquery.where(
         cb.equal(update.get("stackId"), stack.get("id")), cb.isFalse(update.get("dryRun")));
     return subquery;
+  }
+
+  /** {@link app.statedb.persistence.drift.DriftStatus#of}'s drifted rule, as a predicate. */
+  private static Predicate latestDriftCheckDrifted(
+      CriteriaBuilder cb, CriteriaQuery<?> query, Root<Stack> stack, Instant since) {
+    Subquery<Integer> subquery = query.subquery(Integer.class);
+    Root<StackUpdate> update = subquery.from(StackUpdate.class);
+    subquery.select(cb.literal(1));
+    subquery.where(
+        isDriftCheck(cb, stack, update),
+        cb.isTrue(update.get("dryRun")),
+        cb.greaterThanOrEqualTo(update.<Instant>get("endedAt"), since),
+        cb.greaterThan(
+            cb.sum(update.<Integer>get("driftedResources"), update.<Integer>get("driftedOutputs")),
+            0),
+        cb.equal(update.get("endedAt"), latestDriftCheckEndedAt(cb, query, stack)),
+        cb.not(cb.exists(stateWrittenAfter(cb, subquery, stack, update))));
+    return cb.exists(subquery);
+  }
+
+  private static Subquery<Integer> stateWrittenAfter(
+      CriteriaBuilder cb, Subquery<?> parent, Root<Stack> stack, Root<StackUpdate> check) {
+    Subquery<Integer> subquery = parent.subquery(Integer.class);
+    Root<StackUpdate> write = subquery.from(StackUpdate.class);
+    subquery.select(cb.literal(1));
+    subquery.where(
+        cb.equal(write.get("stackId"), stack.get("id")),
+        cb.isFalse(write.get("dryRun")),
+        cb.equal(write.get("status"), StackUpdate.Status.SUCCEEDED),
+        write
+            .get("kind")
+            .in(
+                StackUpdate.Kind.UPDATE,
+                StackUpdate.Kind.DESTROY,
+                StackUpdate.Kind.IMPORT,
+                StackUpdate.Kind.REFRESH),
+        cb.greaterThan(write.<Instant>get("endedAt"), check.<Instant>get("endedAt")));
+    return subquery;
+  }
+
+  private static Subquery<Instant> latestDriftCheckEndedAt(
+      CriteriaBuilder cb, CriteriaQuery<?> query, Root<Stack> stack) {
+    Subquery<Instant> subquery = query.subquery(Instant.class);
+    Root<StackUpdate> update = subquery.from(StackUpdate.class);
+    subquery.select(cb.greatest(update.<Instant>get("endedAt")));
+    subquery.where(isDriftCheck(cb, stack, update));
+    return subquery;
+  }
+
+  // A dry-run refresh without counts predates drift checks, so it is not one.
+  private static Predicate isDriftCheck(
+      CriteriaBuilder cb, Root<Stack> stack, Root<StackUpdate> update) {
+    return cb.and(
+        cb.equal(update.get("stackId"), stack.get("id")),
+        cb.equal(update.get("kind"), StackUpdate.Kind.REFRESH),
+        cb.equal(update.get("status"), StackUpdate.Status.SUCCEEDED),
+        cb.or(cb.isFalse(update.get("dryRun")), cb.isNotNull(update.get("driftedResources"))));
   }
 
   private static Predicate latestUpdateHasStatus(

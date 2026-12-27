@@ -490,6 +490,8 @@ CREATE TABLE public.stack_updates (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     dry_run boolean DEFAULT false NOT NULL,
     events_folded_at timestamp with time zone,
+    drifted_resources integer,
+    drifted_outputs integer,
     CONSTRAINT stack_updates_kind_check CHECK ((kind = ANY (ARRAY['update'::text, 'preview'::text, 'destroy'::text, 'refresh'::text, 'import'::text, 'rename'::text]))),
     CONSTRAINT stack_updates_status_check CHECK ((status = ANY (ARRAY['in-progress'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])))
 );
@@ -881,6 +883,13 @@ ALTER TABLE ONLY public.stack_state
     ADD CONSTRAINT stack_state_stack_id_key UNIQUE (stack_id);
 
 --
+-- Name: stack_updates stack_updates_drift_counts_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.stack_updates
+    ADD CONSTRAINT stack_updates_drift_counts_check CHECK ((((drifted_resources IS NULL) = (drifted_outputs IS NULL)) AND ((drifted_resources IS NULL) OR ((drifted_resources >= 0) AND (drifted_outputs >= 0))))) NOT VALID;
+
+--
 -- Name: stack_updates stack_updates_id_stack_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1232,6 +1241,12 @@ CREATE UNIQUE INDEX idx_updates_idempotency ON public.stack_updates USING btree 
 --
 
 CREATE INDEX idx_updates_in_progress ON public.stack_updates USING btree (stack_id) WHERE (status = 'in-progress'::text);
+
+--
+-- Name: idx_updates_refresh_ended; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_updates_refresh_ended ON public.stack_updates USING btree (stack_id, ended_at DESC) WHERE ((kind = 'refresh'::text) AND (status = 'succeeded'::text));
 
 --
 -- Name: idx_updates_stack_started_created; Type: INDEX; Schema: public; Owner: -

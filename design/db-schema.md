@@ -103,7 +103,7 @@ snapshot pointer.
 
 | Table | Role |
 | --- | --- |
-| `stack_updates` | Run metadata, attribution, status, version, and journal boundaries |
+| `stack_updates` | Run metadata, attribution, status, version, journal boundaries, and drift counts |
 | `stack_locks` | One renewable update lease per stack |
 | `stack_state` | Mutable state head and the shared row lock for state changes |
 
