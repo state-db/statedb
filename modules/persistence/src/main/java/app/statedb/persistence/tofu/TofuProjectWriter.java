@@ -46,13 +46,17 @@ public class TofuProjectWriter {
         .firstResultOptional();
   }
 
+  /** The organization's default project, if it was created. */
+  public static Optional<Project> findDefault(UUID orgId) {
+    return Project.find("orgId = ?1 and kind = ?2 and isDefault = true", orgId, Workspace.Kind.tofu)
+        .firstResultOptional();
+  }
+
   /** The project that receives workspaces created without one, created on first use. */
   @Transactional
   public Project defaultProject(UUID orgId) {
     lock(orgId);
-    Optional<Project> existing =
-        Project.find("orgId = ?1 and kind = ?2 and isDefault = true", orgId, Workspace.Kind.tofu)
-            .firstResultOptional();
+    Optional<Project> existing = findDefault(orgId);
     if (existing.isPresent()) {
       return existing.get();
     }

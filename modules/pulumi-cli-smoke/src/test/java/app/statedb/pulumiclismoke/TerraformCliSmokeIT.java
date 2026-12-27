@@ -402,6 +402,41 @@ class TerraformCliSmokeIT {
     assertEquals("second", run("/work/restore", "terraform output -raw second").getStdout());
   }
 
+  // The tfe provider manages a project and a workspace and reads another workspace's outputs.
+  @Test
+  void terraformTfeProvider() throws Exception {
+    startCli(TERRAFORM);
+    run("/work/cloud", "terraform init -input=false");
+    run("/work/cloud", "terraform apply -auto-approve -input=false");
+
+    // The provider comes from the public registry, which the test CA alone cannot verify.
+    Container.ExecResult tools =
+        cli.execInContainer(
+            "sh",
+            "-c",
+            "env -u SSL_CERT_FILE apk add --no-cache ca-certificates"
+                + " && cat /etc/ssl/certs/ca-certificates.crt /certs/ca.pem > /certs/all.pem");
+    assertEquals(0, tools.getExitCode(), tools::getStderr);
+    String terraform = "SSL_CERT_FILE=/certs/all.pem terraform";
+    run("/work/tfe", terraform + " init -input=false");
+    run("/work/tfe", terraform + " apply -auto-approve -input=false");
+    assertEquals("10.0.0.0/16", run("/work/tfe", "terraform output -raw cidr").getStdout());
+    assertEquals("hunter2", run("/work/tfe", "terraform output -raw password").getStdout());
+    assertEquals("apps", projectOf("consumer"));
+    String ids = run("/work/tfe", "terraform output -json ids").getStdout();
+    assertTrue(ids.contains("\"network\"") && ids.contains("\"consumer\""), ids);
+    assertTrue(
+        run("/work/tfe", "terraform output -raw default_project").getStdout().startsWith("prj-"));
+
+    // The workspace reads back the settings the provider sent, so nothing drifts.
+    Container.ExecResult clean =
+        attempt("/work/tfe", terraform + " plan -input=false -detailed-exitcode");
+    assertEquals(0, clean.getExitCode(), clean::getStdout);
+
+    run("/work/tfe", terraform + " destroy -auto-approve -input=false");
+    assertEquals(List.of("network"), workspaceNames());
+  }
+
   private HttpResponse<String> tfe(String method, String path, String body) throws Exception {
     return HttpClient.newHttpClient()
         .send(
@@ -1290,6 +1325,7 @@ class TerraformCliSmokeIT {
                 Transferable.of("credentials \"" + host + "\" {\n  token = \"" + TOKEN + "\"\n}\n"),
                 "/certs/cli.tfrc")
             .withCopyToContainer(Transferable.of(cloudConfig(host)), "/work/cloud/main.tf")
+            .withCopyToContainer(Transferable.of(tfeConfig(host)), "/work/tfe/main.tf")
             .withCopyToContainer(Transferable.of(edgeConfig(host)), "/work/edge/main.tf")
             .withCopyToContainer(Transferable.of(remoteConfig(host)), "/work/remote/main.tf")
             .withCopyToContainer(Transferable.of(vaultConfig(host)), "/work/vault/main.tf")
@@ -1338,6 +1374,64 @@ class TerraformCliSmokeIT {
     }
     """
         .formatted(host, ORG);
+  }
+
+  // Pins the provider release whose go-tfe calls the API implements.
+  private static String tfeConfig(String host) {
+    return """
+    terraform {
+      required_providers {
+        tfe = {
+          source  = "hashicorp/tfe"
+          version = "0.84.0"
+        }
+      }
+    }
+
+    provider "tfe" {
+      hostname     = "%s"
+      token        = "%s"
+      organization = "%s"
+    }
+
+    data "tfe_organization" "this" {}
+
+    resource "tfe_project" "apps" {
+      name = "apps"
+    }
+
+    resource "tfe_workspace" "consumer" {
+      name       = "consumer"
+      project_id = tfe_project.apps.id
+    }
+
+    data "tfe_workspace_ids" "all" {
+      names      = ["*"]
+      depends_on = [tfe_workspace.consumer]
+    }
+
+    data "tfe_outputs" "network" {
+      workspace = "network"
+    }
+
+    output "cidr" {
+      value = data.tfe_outputs.network.nonsensitive_values.cidr
+    }
+
+    output "password" {
+      value     = data.tfe_outputs.network.values.password
+      sensitive = true
+    }
+
+    output "default_project" {
+      value = data.tfe_organization.this.default_project_id
+    }
+
+    output "ids" {
+      value = data.tfe_workspace_ids.all.ids
+    }
+    """
+        .formatted(host, TOKEN, ORG);
   }
 
   private static String edgeConfig(String host) {

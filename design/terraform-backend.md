@@ -384,7 +384,7 @@ chosen version's state as a new version:
 
 The new version's run records `restoredFrom` in its metadata, and the write
 records `state.rollback` in the same transaction. go-tfe and the CLIs do not
-call either endpoint; scripts can.
+call either endpoint; the `tfe` provider and scripts can.
 
 Encrypted state, and readable state over encrypted state, is restored with a
 forced upload of the chosen version's own bytes. `tofu state push` cannot do it:
@@ -507,6 +507,57 @@ masked. Runs have no log, configuration, or options; the console names applied
 runs `State vN` and uploaded plans `Plan`, and PR reports title them
 `Terraform plan` or `OpenTofu plan`.
 
+## The `tfe` provider
+
+The `tfe` provider (v0.84.0, go-tfe v1.112.0) manages projects and workspaces
+and reads outputs through the same routes. It discovers `tfe.v2.2` but passes
+go-tfe only the host, and go-tfe always calls `/api/v2/`
+(`internal/client/client.go`, `tfe.go` `NewClient`), so `TfeApiPathAlias`
+rewrites `/api/v2/` to `/tfe/api/v2/` before routing. The console API's paths
+under `/api/` never start with `v2/`. The provider makes these calls:
+
+| Provider use | Calls |
+| --- | --- |
+| Configure | Discovery (`tfe.v2.2`), `GET ping` |
+| `tfe_outputs` | `GET organizations/:org/workspaces/:name?include=outputs`, then `GET state-version-outputs/:id` per sensitive output |
+| `tfe_workspace` | `POST organizations/:org/workspaces`, `GET workspaces/:id?include=effective_tag_bindings`, `PATCH workspaces/:id`, `POST workspaces/:id/actions/safe-delete` or `DELETE workspaces/:id` |
+| `tfe_project` | `POST organizations/:org/projects`, `GET projects/:id?include=effective_tag_bindings`, `PATCH projects/:id`, `DELETE projects/:id` |
+| `tfe_workspace_ids` | `GET organizations/:org/workspaces`, every page |
+| `tfe_organization` data source | `GET organizations/:org` |
+
+`include=outputs` relates `workspace-outputs` resources and returns them in
+`included`. They share the id of the current state version's output, because
+the provider reads a sensitive value with that id; their sensitive values are
+null, as in `current-state-version-outputs` and `state-versions/:id/outputs`.
+Other `include` values are ignored, so the provider reads no tag bindings.
+
+`TfeWorkspaceSettings` holds the remote-run settings a workspace reports. They
+are the provider's schema defaults, so a `tfe_workspace` that leaves them unset
+plans no changes after it is read back. A create or update sending another
+value returns 422, as does a `description`, `vcs-repo`, agent pool, SSH key,
+source, legacy `tags` relationship, or a `name` other than the workspace's:
+state-db does not store them, and accepting them would drift on the next plan.
+`terraform-version` is the exception. The CLIs send it to pin a new workspace's
+version, so it is accepted, and a workspace reports `latest`.
+`global-remote-state` is reported true because state reads follow stack grants,
+so the provider never lists remote state consumers. Projects refuse a
+description, auto-destroy duration, tag bindings, and an execution mode other
+than `local`, and agent pools. The organization reports `external-id`
+(`org-<id>`), which the data source uses as its id, and relates its default
+project only when it exists and the caller's project list would show it.
+
+`tfe_outputs` reads every sensitive output by id while it evaluates, so a
+caller without `stack:DecryptSecrets` cannot read a workspace with any
+sensitive output, even through `nonsensitive_values`.
+
+Routes of features state-db does not model (runs, plans and applies,
+configuration versions, variables and variable sets, notification
+configurations, run triggers, agent pools, OAuth clients and tokens, policy
+sets and checks, run tasks, teams and team access, SSH keys, and registry
+modules and providers) return 422 with the feature's name. A 404 would tell the provider
+that a resource it manages was deleted. Creating, updating, or deleting an
+organization through the API returns 422.
+
 ## Not implemented
 
 - `login.v1` OAuth login; `terraform login` uses the tokens page instead.
@@ -523,13 +574,16 @@ in Terraform and OpenTofu makes it (`internal/cloud`, go-tfe v1.101.0 and
 v1.112.0). `TofuStateDocumentTest` pins the console rendering and secret
 masking, and `TofuConsoleRunsTest` the run changes, redacted export, and
 `account/details`, plan uploads, verification, and their PR report.
-`TofuPlanTest` pins plan conversion and masking, and `TofuPlanPromotionTest`
+The same test replays the `tfe` provider's calls, including refused settings and
+routes. `TofuPlanTest` pins plan conversion and masking, and `TofuPlanPromotionTest`
 promotion by plan id, head-commit matching, the apply-link checks and run-link
 validation. `TerraformCliSmokeIT` in `pulumi-cli-smoke` runs the real Terraform and
 OpenTofu CLIs against the application, including `login`, applying a saved
 plan, and the action's script planning, verifying and applying on merge, by
 plan id and before merge (including a push while the job plans and a merge
 that plans further changes), refusing fork pull requests, running a sandbox
-from creation to deletion.
+from creation to deletion, and the
+`tfe` provider creating a project and a workspace, reading another workspace's
+outputs with `tfe_outputs`, planning no changes, and destroying them.
 `GitHubStub` stands in for the GitHub REST calls the script makes; they are
 not exercised against GitHub itself.

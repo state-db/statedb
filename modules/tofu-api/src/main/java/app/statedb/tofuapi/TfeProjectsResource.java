@@ -18,6 +18,7 @@ import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.PATCH;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.core.MediaType;
@@ -47,14 +48,16 @@ public class TfeProjectsResource {
     return JsonApi.document(projectAccess.representation(project, organization));
   }
 
-  /** Renames the project; other attributes are accepted without being stored. */
+  /** Renames the project; settings state-db does not store are refused. */
   @PATCH
   @Consumes(MediaType.WILDCARD)
   @Authorize(action = "stack:Create", loader = TofuProjectEntityLoader.class)
   public Response update(String body) {
     Project project = authorized.subject(Project.class);
     Organization organization = requireManage(project);
-    JsonNode name = JsonApi.read(body).path("data").path("attributes").path("name");
+    JsonNode data = JsonApi.read(body).path("data");
+    TfeWorkspaceSettings.checkProject(data);
+    JsonNode name = data.path("attributes").path("name");
     if (name.isMissingNode() || name.isNull()) {
       return JsonApi.document(projectAccess.representation(project, organization));
     }
@@ -86,6 +89,32 @@ public class TfeProjectsResource {
       throw JsonApi.failure(409, "project cannot be deleted", e.getMessage());
     }
     return Response.noContent().build();
+  }
+
+  @GET
+  @Path("{feature: varsets}{rest: (/.*)?}")
+  public Response unsupportedGet(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @POST
+  @Path("{feature: varsets}{rest: (/.*)?}")
+  @Consumes(MediaType.WILDCARD)
+  public Response unsupportedPost(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @PATCH
+  @Path("{feature: varsets}{rest: (/.*)?}")
+  @Consumes(MediaType.WILDCARD)
+  public Response unsupportedPatch(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
+  }
+
+  @DELETE
+  @Path("{feature: varsets}{rest: (/.*)?}")
+  public Response unsupportedDelete(@PathParam("feature") String feature) {
+    throw JsonApi.unsupported(feature);
   }
 
   private Organization requireManage(Project project) {

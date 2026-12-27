@@ -26,8 +26,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.core.Response;
 import java.net.URI;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -71,10 +73,8 @@ public class TfeRepresentations {
     a.put("name", ref.stackName());
     a.put("terraform-version", "latest");
     a.put("locked", locks.isLocked(ref.stackId()));
-    a.put("execution-mode", "local");
-    a.put("operations", false);
-    a.put("auto-apply", false);
     a.put("environment", "default");
+    TfeWorkspaceSettings.report(a);
     a.put("resource-count", current.map(TofuStateVersion.Head::resourceCount).orElse(0));
     a.putArray("tag-names");
     JsonApi.timestamp(a, "created-at", stack.createdAt);
@@ -115,6 +115,47 @@ public class TfeRepresentations {
     // The tfe provider's html_url.
     links.put("self-html", rules.consolePath(ref));
     return workspace;
+  }
+
+  /** The workspace with its current outputs included, as {@code include=outputs} asks. */
+  public Response workspaceWithOutputs(StackRef ref) {
+    ObjectNode workspace = workspace(ref);
+    List<ObjectNode> outputs =
+        TofuStateVersion.current(ref.stackId())
+            .map(
+                version ->
+                    version
+                        .document()
+                        .map(
+                            doc ->
+                                doc.outputs().values().stream()
+                                    .map(o -> workspaceOutput(version, o))
+                                    .toList())
+                        .orElse(List.<ObjectNode>of()))
+            .orElse(List.of());
+    JsonApi.relateAll(workspace, "outputs", outputs);
+    return JsonApi.document(200, workspace, outputs);
+  }
+
+  // Shares the state version output's id, which the tfe provider reads a sensitive value by.
+  private ObjectNode workspaceOutput(TofuStateVersion version, TofuStateDocument.Output output) {
+    ObjectNode node =
+        JsonApi.resource("workspace-outputs", TofuIds.output(version.id, output.name()));
+    ObjectNode a = JsonApi.attributes(node);
+    a.put("name", output.name());
+    a.put("sensitive", output.sensitive());
+    a.put("output-type", shapeOf(output.type()));
+    if (output.sensitive()) {
+      a.putNull("value");
+    } else {
+      a.set("value", output.value());
+    }
+    return node;
+  }
+
+  /** Whether a comma-separated {@code include} query names {@code name}. */
+  static boolean includes(String include, String name) {
+    return include != null && Arrays.asList(include.split(",")).contains(name);
   }
 
   /** Path prefix of the upload URLs, outside the token-authenticated API. */

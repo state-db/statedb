@@ -53,9 +53,33 @@ public final class JsonApi {
   }
 
   public static Response document(int status, ObjectNode data) {
+    return document(status, data, List.of());
+  }
+
+  /** A document with the related resources an {@code include} query asked for. */
+  public static Response document(int status, ObjectNode data, List<ObjectNode> included) {
     ObjectNode document = NODES.objectNode();
     document.set("data", data);
+    if (!included.isEmpty()) {
+      ArrayNode array = document.putArray("included");
+      included.forEach(array::add);
+    }
     return write(status, document);
+  }
+
+  /** Relates {@code resource} to many resources of one type. */
+  public static void relateAll(ObjectNode resource, String name, List<ObjectNode> related) {
+    ArrayNode data = ((ObjectNode) resource.get("relationships")).putObject(name).putArray("data");
+    related.forEach(
+        r -> data.addObject().put("id", r.get("id").asText()).put("type", r.get("type").asText()));
+  }
+
+  /** An HCP Terraform feature state-db does not model; go-tfe would read a 404 as deleted. */
+  public static WebApplicationException unsupported(String feature) {
+    return failure(
+        422,
+        "not supported by state-db",
+        feature + " is not supported: state-db stores state and runs no plans or applies");
   }
 
   /** A list document with the pagination meta go-tfe reads to stop paging. */

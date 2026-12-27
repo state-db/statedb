@@ -741,6 +741,162 @@ class TofuCloudBackendContractTest extends DatabaseTest {
         .body("stacks", org.hamcrest.Matchers.empty());
   }
 
+  /** The calls the tfe provider v0.84.0 (go-tfe v1.112.0) makes for its workspace resources. */
+  @Test
+  void tfeProviderWorkspaceAndOutputs() {
+    String api = "/api/v2/";
+    api().get(api + "ping").then().statusCode(204).header("TFP-API-Version", "2.6");
+    given()
+        .get(api + "organizations/" + ORG)
+        .then()
+        .statusCode(401)
+        .body("errors[0].status", org.hamcrest.Matchers.equalTo("401"));
+    jsonApi()
+        .body(Map.of("data", Map.of("type", "organizations", "attributes", Map.of("name", "x"))))
+        .post(api + "organizations")
+        .then()
+        .statusCode(422);
+
+    // tfe_workspace sends its defaults on create and reads them back unchanged.
+    Map<String, Object> defaults = new java.util.HashMap<>();
+    defaults.put("name", "producer");
+    defaults.put("allow-destroy-plan", true);
+    defaults.put("auto-apply-run-trigger", false);
+    defaults.put("file-triggers-enabled", true);
+    defaults.put("queue-all-runs", true);
+    defaults.put("speculative-enabled", true);
+    defaults.put("structured-run-output-enabled", true);
+    defaults.put("working-directory", "");
+    defaults.put("setting-overwrites", Map.of("execution-mode", false, "agent-pool", false));
+    String id =
+        json(
+                jsonApi()
+                    .body(Map.of("data", Map.of("type", "workspaces", "attributes", defaults)))
+                    .post(api + "organizations/" + ORG + "/workspaces"),
+                201)
+            .getString("data.id");
+    JsonPath read =
+        json(
+            api().queryParam("include", "effective_tag_bindings").get(api + "workspaces/" + id),
+            200);
+    for (String name :
+        List.of(
+            "allow-destroy-plan",
+            "file-triggers-enabled",
+            "queue-all-runs",
+            "speculative-enabled",
+            "structured-run-output-enabled",
+            "global-remote-state")) {
+      assertTrue(read.getBoolean("data.attributes." + name), name);
+    }
+    assertEquals("", read.getString("data.attributes.working-directory"));
+    assertEquals(
+        "/console/" + ORG + "/-/workspaces/producer", read.getString("data.links.self-html"));
+
+    JsonPath org = json(api().get(api + "organizations/" + ORG), 200);
+    assertTrue(org.getString("data.attributes.external-id").startsWith("org-"));
+    assertTrue(org.getString("data.relationships.default-project.data.id").startsWith("prj-"));
+    // A guest who sees no workspace in the default project is not told its id.
+    db.seedMember(ORG, "tf-guest", OrgMember.Role.guest, "guest-token");
+    JsonPath hidden = json(as("guest-token").get(api + "organizations/" + ORG), 200);
+    assertNull(hidden.get("data.relationships.default-project"));
+
+    // Remote-run settings, legacy tags and renames are refused rather than dropped.
+    for (Map<String, Object> data :
+        List.<Map<String, Object>>of(
+            Map.of("attributes", Map.of("execution-mode", "remote")),
+            Map.of("attributes", Map.of("auto-apply", true)),
+            Map.of("attributes", Map.of("vcs-repo", Map.of("identifier", "acme/infra"))),
+            Map.of("attributes", Map.of("description", "network")),
+            Map.of("attributes", Map.of("hyok-enabled", true)),
+            Map.of("attributes", Map.of("name", "renamed")),
+            Map.of(
+                "relationships",
+                Map.of("tags", Map.of("data", List.of(Map.of("type", "tags", "id", "prod"))))))) {
+      Map<String, Object> body = new java.util.HashMap<>(data);
+      body.put("type", "workspaces");
+      Response refused = jsonApi().body(Map.of("data", body)).patch(api + "workspaces/" + id);
+      String title = json(refused, 422).getString("errors[0].title");
+      assertEquals("unsupported workspace setting", title, data::toString);
+    }
+    // The name the provider sends with every update is accepted unchanged.
+    jsonApi()
+        .body(
+            Map.of(
+                "data",
+                Map.of(
+                    "type",
+                    "workspaces",
+                    "attributes",
+                    Map.of("name", "producer", "global-remote-state", true))))
+        .patch(api + "workspaces/" + id)
+        .then()
+        .statusCode(200);
+    for (String path :
+        List.of(
+            "workspaces/" + id + "/vars",
+            "workspaces/" + id + "/relationships/tags",
+            "organizations/" + ORG + "/agent-pools",
+            "organizations/" + ORG + "/tasks",
+            "runs/run-1",
+            "teams/team-1")) {
+      api().get(api + path).then().statusCode(422);
+    }
+    jsonApi().body("{}").post(api + "runs").then().statusCode(422);
+    api()
+        .queryParam("filter[tagged][0][key]", "env")
+        .get(api + "organizations/" + ORG + "/workspaces")
+        .then()
+        .statusCode(422);
+    jsonApi()
+        .body(
+            Map.of(
+                "data",
+                Map.of("type", "projects", "attributes", Map.of("name", "p", "description", "x"))))
+        .post(api + "organizations/" + ORG + "/projects")
+        .then()
+        .statusCode(422);
+
+    api().post(api + "workspaces/" + id + "/actions/lock").then().statusCode(200);
+    JsonPath version = json(upload(id, stateVersion(1, state(1))), 201);
+    api().post(api + "workspaces/" + id + "/actions/unlock").then().statusCode(200);
+
+    // tfe_outputs reads the workspace with its outputs, then each sensitive value by id.
+    JsonPath withOutputs =
+        json(
+            api()
+                .queryParam("include", "outputs")
+                .get(api + "organizations/" + ORG + "/workspaces/producer"),
+            200);
+    assertEquals(
+        List.of("workspace-outputs", "workspace-outputs"),
+        withOutputs.getList("data.relationships.outputs.data.type"));
+    assertEquals(List.of("endpoint", "password"), withOutputs.getList("included.attributes.name"));
+    assertEquals("https://example.test", withOutputs.getString("included[0].attributes.value"));
+    assertEquals("string", withOutputs.getString("included[0].attributes.output-type"));
+    assertTrue(withOutputs.getBoolean("included[1].attributes.sensitive"));
+    Map<String, Object> masked = withOutputs.getMap("included[1].attributes");
+    assertTrue(masked.containsKey("value") && masked.get("value") == null, masked::toString);
+    String secretPath = api + "state-version-outputs/" + withOutputs.getString("included[1].id");
+    assertEquals("hunter2", json(api().get(secretPath), 200).getString("data.attributes.value"));
+    // Reading secrets is part of read access; a guest without a grant is not told it exists.
+    db.seedMember(ORG, "tf-viewer", OrgMember.Role.viewer, "viewer-token");
+    as("viewer-token").get(secretPath).then().statusCode(200);
+    as("guest-token").get(secretPath).then().statusCode(404);
+
+    JsonPath page =
+        json(
+            api()
+                .queryParam("page[size]", 1)
+                .queryParam("page[number]", 2)
+                .get(api + "state-versions/" + version.getString("data.id") + "/outputs"),
+            200);
+    assertEquals(List.of("password"), page.getList("data.attributes.name"));
+    assertTrue(page.getMap("data[0].attributes").containsKey("value"));
+    assertNull(page.get("data[0].attributes.value"));
+    assertEquals(2, page.getInt("meta.pagination.total-count"));
+  }
+
   private String createWorkspace(String name) {
     return json(
             jsonApi()

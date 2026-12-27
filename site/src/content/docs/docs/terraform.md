@@ -100,6 +100,51 @@ Each state write appears in the workspace's activity as a state version
 (`State v3`), labeled with the CLI and version that wrote it. Its page lists the
 resources and outputs that changed since the previous version.
 
+## The `tfe` provider
+
+The [`tfe` provider](https://registry.terraform.io/providers/hashicorp/tfe/latest)
+manages projects and workspaces and reads outputs through the same API. Point it
+at statedb with `hostname` and a statedb token; statedb serves the provider's
+`/api/v2/` paths. Version 0.84.0 is tested.
+
+```hcl
+provider "tfe" {
+  hostname     = "statedb.example.com"
+  organization = "acme"
+}
+
+resource "tfe_project" "apps" {
+  name = "apps"
+}
+
+resource "tfe_workspace" "api" {
+  name       = "api"
+  project_id = tfe_project.apps.id
+}
+
+data "tfe_outputs" "network" {
+  workspace = "network"
+}
+```
+
+| Resource or data source | Support |
+| --- | --- |
+| `tfe_outputs` | Reads the workspace's current outputs. If any output is sensitive, the provider reads its value, so the caller needs permission to read secrets even for `nonsensitive_values` |
+| `tfe_workspace` | `name`, `project_id`, and `force_delete`. Other settings keep their defaults; a value other than the default, such as `description`, `vcs_repo`, `execution_mode`, `auto_apply`, `agent_pool_id`, `tag_names`, or `tags`, is refused with 422. A changed `name` is refused. `terraform_version` is accepted but reads back as `latest`, so leave it unset |
+| `tfe_project` | `name`. `description`, `auto_destroy_activity_duration`, and `tags` are refused with 422 |
+| `tfe_workspace_ids` | By `names`, including `*` wildcards. `tag_names` and `tag_filters.include` are refused with 422; `exclude_tags` and `tag_filters.exclude` exclude nothing |
+| `tfe_organization` (data source) | `name`, `external_id`, and `default_project_id`, which is empty until the default project exists or when you cannot see it. The resource cannot create, change, or delete organizations |
+
+Every workspace runs locally and allows global remote state, since access to
+state follows statedb grants. Routes for runs, variables and variable sets,
+configuration versions, VCS OAuth clients, agent pools, policy sets, teams, and
+SSH keys return 422 with the reason.
+
+The API also serves `GET /state-versions/{id}/outputs` and
+`GET /workspaces/{id}/current-state-version-outputs`, which return sensitive
+values as `null`, and `GET /state-version-outputs/{id}`, which returns the value
+to callers who can read secrets.
+
 ## State history and rollback
 
 The workspace's **History** tab lists every state version with its serial, the
@@ -116,7 +161,7 @@ dialog opened. Versions of another lineage cannot be restored, and nothing can
 be restored over or from client-side encrypted state. `tofu state push` cannot
 restore it either, so restore it through the API as described below.
 
-Scripts can list versions with `GET /state-versions`
+Scripts and the `tfe` provider can list versions with `GET /state-versions`
 and roll back with HCP Terraform's `PATCH /workspaces/{id}/state-versions`
 while holding the workspace lock. Restoring needs the organization owner role.
 
