@@ -18,8 +18,16 @@ stops the new task with a nonzero exit status.
 
 `StateDbFlywayConfiguration` enforces this path. It rejects configuration that
 disables Flyway or migrate-at-start, enables clean, repair, or baseline-on-migrate,
-allows out-of-order migrations, or changes the schema, history table, or
-location. After startup it fails if any migration is still pending.
+allows out-of-order migrations, or changes the schema, history table, ignore
+patterns, or location. After startup it fails if any migration is still pending.
+
+A release accepts applied migrations newer than the ones it packages
+(`ignoreMigrationPatterns("*:future")`), so an image can start on a database that
+a later release migrated. A changed checksum or a missing earlier migration still
+stops startup, and a packaged migration that is not yet applied is still pending.
+The pattern also covers a newer migration recorded as failed, on purpose: when an
+upgrade fails in a nontransactional migration, the older release must still be able
+to restart, while the release that packages that migration refuses to start.
 
 Migration connections set a ten-second lock timeout and a two-minute statement
 timeout, so a new task fails instead of waiting indefinitely behind an
@@ -31,6 +39,37 @@ ready, which bounds the whole startup migration chain.
 The `beforeMigrate.sql` callback runs on every startup and checks the PostgreSQL
 feature floor. Keep it fast and safe to repeat. Hibernate schema generation stays
 disabled.
+
+## History table and rollback
+
+Migrations are recorded in `public.statedb_schema_history`. Releases up to 0.2.0
+record them in Flyway's default `public.flyway_schema_history` and refuse to start
+when it lists a version they do not package, so a database that a later release
+migrated could not return to them without SQL access. Operators often have none.
+
+The `afterConnect.sql` callback runs before Flyway reads its history table. When
+`statedb_schema_history` is missing and `flyway_schema_history` exists, it copies
+the old table under a transaction-scoped advisory lock, so replicas starting
+together copy once. It copies only a complete 0.2.0 history, with V001 to V003
+successful and no failed row; otherwise startup fails and creates nothing, because
+the earlier release is still migrating under its own Flyway lock and a partial copy
+would never be corrected. A later start retries. A fresh database never gets
+`flyway_schema_history`, and the old table is never modified: 0.2.0 starts against
+it as it left it. A database that already holds migrations in
+`flyway_schema_history` beyond 0.2.0's, such as one built from an unreleased
+commit, is copied as it is and cannot return to 0.2.0.
+
+Rollback to a release that packages fewer migrations is therefore an image
+replacement, provided every migration since that release keeps the previous
+schema usable. Two rules follow:
+
+- Add versioned `V*.sql` migrations only. An older image classifies an applied
+  repeatable migration it does not package as missing, which fails its startup.
+- Keep the [rolling replacement](#rolling-replacement) sequence, because the
+  rolled-back image runs against the newer schema.
+
+The callback and the old table can be removed once direct upgrades from 0.2.0 are
+no longer supported.
 
 ## Migration rules
 
@@ -44,8 +83,8 @@ its progress in the database and uses a lock or row-claim protocol across
 replicas. Old and new images must stay correct while the backfill is incomplete,
 and no migration may mark the conversion finished before the worker completes it.
 
-Use repeatable `R__*.sql` migrations only for replaceable definitions such as
-views or functions. The schema generator and the release gate both include them.
+Do not add repeatable `R__*.sql` migrations; see
+[History table and rollback](#history-table-and-rollback).
 
 A nontransactional migration, such as one using `CREATE INDEX CONCURRENTLY`,
 contains only nontransactional statements and has a sibling script configuration
@@ -88,15 +127,24 @@ the committed file is stale.
 
 ## Release verification
 
-`bin/release-gate` compares the candidate's `flyway_schema_history` with the
+`bin/release-gate` compares the candidate's `statedb_schema_history` with the
 migration files in the release source. It starts two candidate replicas against
 one database to verify concurrent startup and migration convergence; both must
 become ready and report a successful execution of every packaged migration.
 
 When a previous image is supplied, the gate starts it first, keeps it running
 through the candidate's migration, and then requires it to complete an
-authenticated Pulumi write lifecycle. Without a previous image, the gate reports
-the upgrade check as skipped.
+authenticated Pulumi write lifecycle. While both releases run, it moves the
+Pulumi CLI's traffic from one to the other in the middle of a 30-resource
+`pulumi up`, through a proxy that picks the release per request, once in each
+direction. The update must finish, and the same update must have had successful
+journal or checkpoint writes served by both releases before the stack is
+destroyed. It then replaces both candidate replicas with
+a cold start of the previous image on the migrated database, with no SQL in
+between, and requires it to become ready and complete `stack init`, `up`,
+`rename`, `destroy`, and `rm`. Finally a candidate starts again on the same
+database and both history tables must be unchanged. Without a previous image, the
+gate reports the upgrade check as skipped.
 
 Release notes must state the schema changes, migration duration, backup
 requirements, and irreversible steps. [Releases](release.md) describes the

@@ -80,10 +80,11 @@ quarkus:
     baseline-on-migrate: false
     out-of-order: false
     ignore-missing-migrations: false
-    ignore-future-migrations: false
+    # Accept applied migrations newer than this image so a rolled-back release can start.
+    ignore-migration-patterns: "*:future"
     default-schema: public
     schemas: public
-    table: flyway_schema_history
+    table: statedb_schema_history
     create-schemas: false
     # Stop DDL that waits indefinitely behind an application transaction. A
     # startup statement must finish within the two-minute migration budget.
