@@ -193,6 +193,15 @@ describe("Admin operations page", () => {
     );
   });
 
+  test("shows a Terraform workspace lock, which has no update or expiry", async () => {
+    renderPage({ locks: [lock("network", { update: null, expiresAt: "2126-06-01T10:00:00Z" })], jobs: [] });
+    await screen.findByRole("table", { name: "Active locks" });
+
+    expect(screen.getByText("Terraform lock")).toBeTruthy();
+    expect(screen.getByText("When unlocked")).toBeTruthy();
+    expect(namedControls()).toContain("Force unlock acme/infra/network (#-network)");
+  });
+
   test("shows empty states", async () => {
     renderPage({ locks: [], jobs: [] });
     expect(await screen.findByText("No stacks are locked")).toBeTruthy();

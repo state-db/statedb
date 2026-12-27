@@ -1,18 +1,20 @@
 # Audit log
 
 The audit log has two tables. `audit_events` records management actions on
-stacks, tokens, memberships, and sign-in: who broke a lock, who imported state,
-and who changed a token's scope. `audit_data_access` records every state and secret read, rolled
+stacks, Terraform workspaces, tokens, memberships, and sign-in: who
+broke a lock, who imported or overwrote state, and who changed a token's
+scope. `audit_data_access` records every state and secret read, rolled
 up into 15-minute buckets.
 
 ## Management events
 
 | Action | Recorded by | Detail |
 | --- | --- | --- |
-| `lock.force_unlock` | Console force-unlock (`StackLockCanceller#forceCancelLock`) | `lockId`, `lockedBy`, `updateId` or `own` |
+| `lock.force_unlock` | Console force-unlock (`StackLockCanceller#forceCancelLock`); TFE `actions/force-unlock` (`TofuWorkspaceLock#forceUnlock`) | `lockId`, `lockedBy`, `updateId` or `own` |
 | `update.cancel` | `pulumi cancel` (`StackLockCanceller#forceCancelUpdate`) | `updateId`, `kind`, `status` |
 | `state.import` | Pulumi `stack import` and the `state` commands built on it (`StackImporter`) | `updateId`, `version`, `resources` |
-| `stack.delete` | `StackDeleter`, from the Pulumi API or the console | `force` |
+| `state.force_write` | A forced Terraform state write that lowers the serial, changes the lineage, or replaces the current serial (`TofuStateWriter`) | `serial`, `previousSerial`, `lineageChanged` |
+| `stack.delete` | `StackDeleter`, from the Pulumi API, the TFE API, or the console | `force` |
 | `stack.rename` | `StackRenamer` | `from`, `to` |
 | `token.create`, `token.revoke` | `ServiceAccountCreator`, `ServiceAccountRevoker`; personal CLI tokens in `CliTokenMinter` and `DELETE /api/tokens/{id}` | access profile, stack scope and patterns, expiry; `kind` and `expiresAt` for personal tokens |
 | `member.add`, `member.role_change`, `member.remove` | `OrgMembershipWriter` | `role`, or `from` and `to` |
@@ -25,7 +27,7 @@ log.
 
 Not recorded:
 
-- Journal, checkpoint, and event writes of a normal run.
+- Journal, checkpoint, event, and Terraform state writes of a normal run.
 - Console page views. The console renders Pulumi secrets as masked badges; it
   has no reveal path.
 - Cedar grant changes. Grants have no application write path; they change
@@ -41,13 +43,17 @@ detail. The detail never holds secret values, token material, or state content.
 | Action | Recorded by | Items | Detail |
 | --- | --- | --- | --- |
 | `state.export` | Pulumi `GET .../export` and `.../export/{version}`; console export | 0 | `via` (`api` or `console`), `versions` |
+| `state.download` | TFE `state-versions/{id}/download` | 0 | `stateVersions`, `serials` |
 | `secrets.decrypt` | Pulumi `decrypt` (1) and `batch-decrypt` (values returned) | values decrypted | |
+| `output.read_sensitive` | TFE `state-version-outputs/{id}` for a sensitive output | 1 | `outputs`, `stateVersions` |
 
 Every read is recorded, including the reads a run makes. The Pulumi CLI exports
 state and decrypts secrets during `up`, `preview`, `refresh`, and `destroy`, but
 neither request carries an update id or lease token, and `refresh` and
 `destroy` read before they create their update, so a read cannot be tied to a
 run. The user agent names the CLI command, but the client controls it.
+Terraform and OpenTofu lock a workspace without creating a run, so holding the
+lock does not mark a download as part of one.
 
 `DataAccessLog` keeps one row per 15-minute bucket for each target, action,
 actor user, credential, and API token. A read runs one `INSERT ... ON CONFLICT
@@ -55,7 +61,7 @@ DO UPDATE` that adds one to `request_count`, adds its items to `item_count`,
 moves `last_seen_at`, appends the client IP to `client_ips` if it is new and
 the list holds fewer than 16 addresses, and replaces `last_user_agent`. Each
 detail key holds a list of the distinct values its reads named, in first-seen
-order, so a row names every value read in its bucket.
+order, so a row names every output read in its bucket.
 `audit_data_access_merge_detail` appends a value that is new to its list while
 the list holds fewer than 16 values; once the list is full, it counts the read
 under `more.<key>` instead, as in `{"outputs": [...], "more": {"outputs": 3}}`.
@@ -91,7 +97,8 @@ committed action therefore always has its event, and an action that fails or
 rolls back has none. Refused attempts that end the request, such as a wrong
 break-glass password, use `recordAttempt`. An OIDC sign-in records its event in
 the transaction that provisions the user, during code-flow completion and
-before Quarkus issues the session cookie.
+before Quarkus issues the session cookie. A refused Terraform force-unlock
+commits its `denied` event with the transaction that found the lock.
 
 `trg_audit_events_append_only` rejects `UPDATE`, `DELETE`, and `TRUNCATE` on
 `audit_events`. `trg_audit_data_access_monotonic` rejects `TRUNCATE` and

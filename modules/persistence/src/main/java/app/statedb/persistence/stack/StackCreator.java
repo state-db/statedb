@@ -32,10 +32,28 @@ public class StackCreator {
     NameGrammar.requireValid("project name", projectName);
     NameGrammar.requireValid("stack name", stackName);
     UUID projectId = projectUpserter.upsert(orgId, projectName);
+    return insert(orgId, orgName, projectId, projectName, stackName, tags, Workspace.Kind.pulumi);
+  }
 
+  /** Creates a stack of {@code kind} in an existing project of the same kind. */
+  @Transactional
+  public StackRef createInProject(Project project, String orgName, String stackName) {
+    NameGrammar.requireValid("stack name", stackName);
+    return insert(
+        project.orgId, orgName, project.id, project.name, stackName, Map.of(), project.kind);
+  }
+
+  private StackRef insert(
+      UUID orgId,
+      String orgName,
+      UUID projectId,
+      String projectName,
+      String stackName,
+      Map<String, String> tags,
+      Workspace.Kind kind) {
     Workspace workspace = new Workspace();
     workspace.orgId = orgId;
-    workspace.kind = Workspace.Kind.pulumi;
+    workspace.kind = kind;
     workspace.persist();
 
     Stack stack = new Stack();
@@ -43,6 +61,7 @@ public class StackCreator {
     stack.projectId = projectId;
     stack.name = stackName;
     stack.workspaceId = workspace.id;
+    stack.kind = kind;
     stack.version = 0;
     stack.tags = tags;
     try {
@@ -69,6 +88,6 @@ public class StackCreator {
         0,
         null,
         stack.visibility,
-        Workspace.Kind.pulumi);
+        kind);
   }
 }

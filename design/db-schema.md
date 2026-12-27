@@ -76,7 +76,11 @@ rolling upgrade. For the same reason `projects.kind` and
 name, because the console uses it as the Terraform path segment. Each
 organization has at most one `is_default` Terraform project. A workspace is the tool-neutral inventory
 identity the console lists; each stack has exactly one. Its kind is `pulumi` or
-`tofu`.
+`tofu`. A `tofu` stack is a Terraform or OpenTofu workspace whose state lives in
+`tofu_state_versions`, ordered by `version`; pending two-step uploads live in
+`tofu_state_uploads`. For state it cannot read, `redacted_state` holds the
+CLI's JSON renderings with sensitive values removed.
+[Terraform and OpenTofu backend](terraform-backend.md) describes both.
 
 `stacks.org_id` and `stacks.kind` exist so composite foreign keys can keep a
 stack's project and workspace in the same organization and of the same kind.

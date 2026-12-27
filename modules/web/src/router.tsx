@@ -67,6 +67,15 @@ const userSettingsTokensRedirectRoute = createRoute({
   },
 });
 
+// `terraform login` and `tofu login` open /app/settings/tokens to have a token pasted back.
+const terraformLoginTokensRedirectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/app/settings/tokens",
+  beforeLoad: () => {
+    throw redirect({ to: "/console/account/tokens", replace: true });
+  },
+});
+
 const stackRedirectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$org/$project/$stack",
@@ -391,6 +400,7 @@ const routeTree = rootRoute.addChildren([
   rootIndexRedirectRoute,
   accountTokensRedirectRoute,
   userSettingsTokensRedirectRoute,
+  terraformLoginTokensRedirectRoute,
   stackRedirectRoute,
   updateRedirectRoute,
   previewRedirectRoute,

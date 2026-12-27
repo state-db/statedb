@@ -6,7 +6,7 @@ import app.statedb.persistence.audit.DataAccessAction;
 import app.statedb.persistence.audit.DataAccessLog;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
-import app.statedb.persistence.authz.StackEntityLoader;
+import app.statedb.persistence.authz.PulumiStackEntityLoader;
 import app.statedb.persistence.stack.AssembledDeployment;
 import app.statedb.persistence.stack.StackAssembler;
 import app.statedb.persistence.stack.StackRef;
@@ -33,7 +33,7 @@ public class StackExportResource {
   @Inject DataAccessLog dataAccess;
 
   @GET
-  @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Read", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public ExportDto export() {
     StackRef ref = authorized.subject(StackRef.class);
@@ -53,7 +53,7 @@ public class StackExportResource {
    */
   @GET
   @Path("/{version}")
-  @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Read", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public ExportDto exportVersion(@PathParam("version") int version) {
     StackRef ref = authorized.subject(StackRef.class);

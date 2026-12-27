@@ -104,7 +104,7 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
       },
       { id: "holder", header: "Locked by", sortValue: (lock) => holderLabel(lock).toLowerCase(), cell: (lock) => <LockHolder lock={lock} /> },
       { id: "acquired", header: "Acquired", className: "whitespace-nowrap", sortValue: (lock) => lock.acquiredAt, cell: (lock) => <SdkTimestamp value={lock.acquiredAt} /> },
-      { id: "expires", header: "Expires", sortValue: (lock) => lock.expiresAt, cell: (lock) => <Countdown expiresAt={lock.expiresAt} /> },
+      { id: "expires", header: "Expires", sortValue: (lock) => lock.expiresAt, cell: (lock) => lock.update ? <Countdown expiresAt={lock.expiresAt} /> : "When unlocked" },
       { id: "update", header: "Update", cell: (lock) => <UpdateLink lock={lock} /> },
       {
         id: "action",
@@ -120,9 +120,9 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
               triggerLabel={`Force unlock ${path} (#${shortId})`}
               triggerClassName={sdkButtonClass("destructive", "sm", "whitespace-nowrap")}
               title={`Confirm unlock of ${path} (#${shortId})?`}
-              description={`Held by ${holderLabel(lock)}, acquired ${formatDistanceToNow(new Date(lock.acquiredAt), { addSuffix: true })}. This cancels the update and releases its lease. A Pulumi process that is still running fails on its next request.`}
+              description={`Held by ${holderLabel(lock)}, acquired ${formatDistanceToNow(new Date(lock.acquiredAt), { addSuffix: true })}. ${lock.update ? "This cancels the update and releases its lease. A Pulumi process that is still running fails on its next request." : "This releases the Terraform workspace lock. A Terraform or OpenTofu run that is still going fails when it next writes state."}`}
               confirmLabel="Release lock"
-              agentConfirmation={`Cancels the running update on ${path} and releases its lock; a Pulumi process still running fails`}
+              agentConfirmation={lock.update ? `Cancels the running update on ${path} and releases its lock; a Pulumi process still running fails` : `Releases the Terraform workspace lock on ${path}; a run still going fails when it next writes state`}
               pendingAnnouncement="Releasing lock"
               onConfirm={() => forceUnlock(lock).catch(() => undefined)}
             />
@@ -134,7 +134,7 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
   );
 
   return (
-    <Section title="Active locks" description="Live Pulumi update leases. Expired leases are excluded.">
+    <Section title="Active locks" description="Live Pulumi update leases and Terraform workspace locks. Expired leases are excluded.">
       {query.isLoading ? (
         <TableSkeleton />
       ) : query.error && !query.data ? (
@@ -162,7 +162,7 @@ function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) 
             rowKey={(lock) => lock.lockId}
             columns={columns}
             emptyTitle="No stacks are locked"
-            emptyDescription="Stacks with a running Pulumi update appear here."
+            emptyDescription="Stacks with a running Pulumi update or a locked Terraform workspace appear here."
           />
         </>
       )}
@@ -268,15 +268,19 @@ function StackLink({
 }
 
 function UpdateLink({ lock }: { lock: AdminLock }) {
+  const update = lock.update;
+  if (!update) {
+    return <span className="text-muted-foreground">Terraform lock</span>;
+  }
   const path = stackPath(lock);
-  const shortId = lock.update.id.slice(-8);
-  return lock.update.preview ? (
+  const shortId = update.id.slice(-8);
+  return update.preview ? (
     <Button
       aria-label={`Open preview (#${shortId}) for ${path}`}
       render={
         <Link
           to="/console/$org/$project/$stack/previews/$updateId"
-          params={{ ...lock, updateId: lock.update.id }}
+          params={{ ...lock, updateId: update.id }}
         />
       }
       className={cn("inline-flex whitespace-nowrap rounded hover:underline", focusRing)}
@@ -285,16 +289,16 @@ function UpdateLink({ lock }: { lock: AdminLock }) {
     </Button>
   ) : (
     <Button
-      aria-label={`Open update #${lock.update.version} (#${shortId}) for ${path}`}
+      aria-label={`Open update #${update.version} (#${shortId}) for ${path}`}
       render={
         <Link
           to="/console/$org/$project/$stack/updates/$version"
-          params={{ ...lock, version: String(lock.update.version) }}
+          params={{ ...lock, version: String(update.version) }}
         />
       }
       className={cn("inline-flex whitespace-nowrap rounded hover:underline", focusRing)}
     >
-      Update #{lock.update.version}
+      Update #{update.version}
     </Button>
   );
 }

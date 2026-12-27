@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import app.statedb.persistence.stack.StackAlreadyExistsException;
 import app.statedb.persistence.stack.StackNotEmptyException;
 import app.statedb.persistence.stack.StackNotFoundException;
+import app.statedb.persistence.stack.Workspace;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.Map;
@@ -38,9 +39,17 @@ class StackExceptionMappersTest {
   void notEmptyMapperReturnsTheBadRequestTheCliRecognizes() {
     Response response =
         new StackNotEmptyExceptionMapper()
-            .toResponse(new StackNotEmptyException(ORG, PROJECT, STACK));
+            .toResponse(new StackNotEmptyException(ORG, PROJECT, STACK, Workspace.Kind.pulumi));
     assertEnvelope(
         response, Response.Status.BAD_REQUEST, "Bad Request: Stack still contains resources.");
+  }
+
+  @Test
+  void notEmptyMapperNamesATerraformWorkspaceAWorkspace() {
+    Response response =
+        new StackNotEmptyExceptionMapper()
+            .toResponse(new StackNotEmptyException(ORG, PROJECT, STACK, Workspace.Kind.tofu));
+    assertEnvelope(response, Response.Status.BAD_REQUEST, "workspace is not empty");
   }
 
   private static void assertEnvelope(Response response, Response.Status status, String message) {

@@ -34,6 +34,8 @@ public class AdminOrganizationsResource {
           "api",
           "pulumi",
           "tofu",
+          "tfe",
+          "app",
           "console",
           "assets",
           "cli-login",

@@ -1,6 +1,7 @@
 package app.statedb.app.console;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.not;
@@ -60,6 +61,19 @@ class ConsoleCacheHeadersTest {
         .statusCode(200)
         .header("Cache-Control", containsString("immutable"))
         .header("Cache-Control", not(containsString("no-store")));
+  }
+
+  @Test
+  void apiAndTerraformResponsesAreLeftAlone() {
+    for (String path : new String[] {"/.well-known/terraform.json", "/tfe/api/v2/ping"}) {
+      given()
+          .when()
+          .get(path)
+          .then()
+          .statusCode(anyOf(equalTo(200), equalTo(204)))
+          .header("Cache-Control", not(equalTo("no-store")))
+          .body(not(containsString("<div id=\"root\">")));
+    }
   }
 
   private static Response page(String path) {

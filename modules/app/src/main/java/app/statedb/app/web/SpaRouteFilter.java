@@ -14,10 +14,10 @@ import jakarta.enterprise.event.Observes;
  * take over. This registers a last-resort GET handler that reroutes those requests to {@code
  * /index.html}; it runs only after Quarkus's static-resource handler has missed.
  *
- * <p>It deliberately does NOT match {@code /api/*}, {@code /pulumi/*}, or {@code /q/*} so unknown
- * API paths keep their normal JSON 404 (returning an HTML page there would confuse the Pulumi CLI),
- * and it skips paths whose last segment looks like a file (has a dot) so a missing asset still 404s
- * instead of yielding the app shell.
+ * <p>It deliberately does NOT match {@code /api/*}, {@code /pulumi/*}, {@code /tfe/*}, or {@code
+ * /q/*} so unknown API paths keep their normal JSON 404 (returning an HTML page there would confuse
+ * the Pulumi CLI), and it skips paths whose last segment looks like a file (has a dot) so a missing
+ * asset still 404s instead of yielding the app shell.
  */
 @ApplicationScoped
 public class SpaRouteFilter {
@@ -28,7 +28,10 @@ public class SpaRouteFilter {
   }
 
   static boolean isServerPath(String path) {
-    return path.startsWith("/api") || path.startsWith("/pulumi") || path.startsWith("/q/");
+    return path.startsWith("/api")
+        || path.startsWith("/pulumi")
+        || path.startsWith("/tfe/")
+        || path.startsWith("/q/");
   }
 
   private void fallbackToIndex(RoutingContext rc) {

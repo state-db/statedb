@@ -53,6 +53,7 @@ it directly.
 | `BackendInspectionSmokeIT` | `about`, `project ls`, `stack ls --all` / `--organization`, `logs`, `console` |
 | `WatchSmokeIT` | `watch` (detached; first deploy must complete and land in history) |
 | `UnsupportedFeatureSmokeIT` | endpoints we 501 (`schedule list`, `webhook list`, `org search`, `policy ls`, `env ls`) |
+| `TerraformCliSmokeIT` | Terraform and OpenTofu: `init`, `apply`, `output`, lock contention, `force-unlock`, `workspace new/list/select/delete`; OpenTofu client-side encrypted state and its redacted copy; serves TLS, which the CLIs require |
 
 The test classes in this module define command coverage, including unsupported
 operations.

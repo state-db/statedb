@@ -56,6 +56,7 @@ export default defineConfig({
           items: [
             { label: "Quickstart", slug: "docs/quickstart" },
             { label: "Migrate stacks", slug: "docs/migration" },
+            { label: "Terraform and OpenTofu", slug: "docs/terraform" },
           ],
         },
         {

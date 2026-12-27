@@ -516,6 +516,52 @@ CREATE TABLE public.stacks (
 );
 
 --
+-- Name: tofu_state_uploads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tofu_state_uploads (
+    id uuid NOT NULL,
+    stack_id uuid NOT NULL,
+    state_version_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    api_token_id uuid,
+    serial bigint NOT NULL,
+    lineage text NOT NULL,
+    md5 text NOT NULL,
+    force boolean NOT NULL,
+    client text NOT NULL,
+    redacted_state jsonb,
+    token_hash bytea NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    finalized_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tofu_state_uploads_md5_check CHECK ((md5 ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT tofu_state_uploads_serial_check CHECK ((serial >= 0))
+);
+
+--
+-- Name: tofu_state_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tofu_state_versions (
+    id uuid NOT NULL,
+    stack_id uuid NOT NULL,
+    update_id uuid NOT NULL,
+    version integer NOT NULL,
+    serial bigint NOT NULL,
+    lineage text NOT NULL,
+    md5 text NOT NULL,
+    state bytea NOT NULL,
+    resource_count integer,
+    redacted_state jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tofu_state_versions_md5_check CHECK ((md5 ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT tofu_state_versions_resource_count_check CHECK ((resource_count >= 0)),
+    CONSTRAINT tofu_state_versions_serial_check CHECK ((serial >= 0))
+);
+ALTER TABLE ONLY public.tofu_state_versions ALTER COLUMN state SET COMPRESSION lz4;
+
+--
 -- Name: update_event_archives; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -877,6 +923,34 @@ ALTER TABLE ONLY public.stacks
     ADD CONSTRAINT stacks_workspace_id_key UNIQUE (workspace_id);
 
 --
+-- Name: tofu_state_uploads tofu_state_uploads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_uploads
+    ADD CONSTRAINT tofu_state_uploads_pkey PRIMARY KEY (id);
+
+--
+-- Name: tofu_state_uploads tofu_state_uploads_state_version_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_uploads
+    ADD CONSTRAINT tofu_state_uploads_state_version_key UNIQUE (state_version_id);
+
+--
+-- Name: tofu_state_versions tofu_state_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_versions
+    ADD CONSTRAINT tofu_state_versions_pkey PRIMARY KEY (id);
+
+--
+-- Name: tofu_state_versions tofu_state_versions_stack_version_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_versions
+    ADD CONSTRAINT tofu_state_versions_stack_version_key UNIQUE (stack_id, version);
+
+--
 -- Name: update_event_archives update_event_archives_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1104,6 +1178,30 @@ CREATE INDEX idx_snapshots_stack_created ON public.snapshots USING btree (stack_
 --
 
 CREATE UNIQUE INDEX idx_stack_locks_token_hash ON public.stack_locks USING btree (lock_token_hash);
+
+--
+-- Name: idx_tofu_state_uploads_api_token; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_tofu_state_uploads_api_token ON public.tofu_state_uploads USING btree (api_token_id);
+
+--
+-- Name: idx_tofu_state_uploads_stack; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_tofu_state_uploads_stack ON public.tofu_state_uploads USING btree (stack_id, expires_at);
+
+--
+-- Name: idx_tofu_state_uploads_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_tofu_state_uploads_user ON public.tofu_state_uploads USING btree (user_id);
+
+--
+-- Name: idx_tofu_state_versions_update; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_tofu_state_versions_update ON public.tofu_state_versions USING btree (update_id, stack_id);
 
 --
 -- Name: idx_update_events_created; Type: INDEX; Schema: public; Owner: -
@@ -1447,6 +1545,41 @@ ALTER TABLE ONLY public.stacks
 
 ALTER TABLE ONLY public.stacks
     ADD CONSTRAINT stacks_workspace_kind_fkey FOREIGN KEY (workspace_id, org_id, kind) REFERENCES public.workspaces(id, org_id, kind) ON DELETE CASCADE;
+
+--
+-- Name: tofu_state_uploads tofu_state_uploads_api_token_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_uploads
+    ADD CONSTRAINT tofu_state_uploads_api_token_id_fkey FOREIGN KEY (api_token_id) REFERENCES public.api_tokens(id) ON DELETE SET NULL;
+
+--
+-- Name: tofu_state_uploads tofu_state_uploads_stack_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_uploads
+    ADD CONSTRAINT tofu_state_uploads_stack_id_fkey FOREIGN KEY (stack_id) REFERENCES public.stacks(id) ON DELETE CASCADE;
+
+--
+-- Name: tofu_state_uploads tofu_state_uploads_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_uploads
+    ADD CONSTRAINT tofu_state_uploads_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: tofu_state_versions tofu_state_versions_stack_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_versions
+    ADD CONSTRAINT tofu_state_versions_stack_id_fkey FOREIGN KEY (stack_id) REFERENCES public.stacks(id) ON DELETE CASCADE;
+
+--
+-- Name: tofu_state_versions tofu_state_versions_update_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tofu_state_versions
+    ADD CONSTRAINT tofu_state_versions_update_fkey FOREIGN KEY (update_id, stack_id) REFERENCES public.stack_updates(id, stack_id) ON DELETE CASCADE;
 
 --
 -- Name: update_event_archives update_event_archives_update_id_stack_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

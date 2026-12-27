@@ -19,11 +19,11 @@ afterEach(() => {
   window.history.replaceState(null, "", "/console/acme/platform/prod");
 });
 
-function stubFetch(status: number) {
+function stubFetch(status: number, body = status === 200 ? "{}" : "") {
   let sentHeaders: Headers | undefined;
   global.fetch = ((_url: string, init?: RequestInit) => {
     sentHeaders = new Headers(init?.headers);
-    return Promise.resolve(new Response(status === 200 ? "{}" : "", { status }));
+    return Promise.resolve(new Response(body, { status }));
   }) as typeof fetch;
   return () => sentHeaders;
 }
@@ -38,6 +38,17 @@ describe("api request", () => {
       error = caught;
     }
     expect(error).toBeInstanceOf(UnauthorizedError);
+  });
+
+  test("reports the message of a Pulumi-shaped error body", async () => {
+    stubFetch(400, JSON.stringify({ code: 400, message: "workspace is not empty" }));
+    let error: unknown;
+    try {
+      await api.user.get();
+    } catch (caught) {
+      error = caught;
+    }
+    expect((error as Error).message).toBe("workspace is not empty");
   });
 
   test("marks every request as a JavaScript fetch", async () => {

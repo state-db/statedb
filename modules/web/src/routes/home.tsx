@@ -83,8 +83,6 @@ export function FirstRunOnboarding() {
           <CommandBlock command="pulumi up" copyLabel="Copy pulumi up command" />
         </OnboardingStep>
       </ol>
-
-      <p className="text-center text-xs text-muted-foreground">OpenTofu support is planned.</p>
     </div>
   );
 }

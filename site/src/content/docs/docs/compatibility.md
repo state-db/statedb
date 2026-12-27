@@ -56,6 +56,8 @@ These are tested reference points, not a guarantee about every release in
 between. Before adopting a different CLI version, read its release notes and run
 `./dev protocol` against it.
 
-## OpenTofu
+## Terraform and OpenTofu
 
-Not supported. statedb does not implement the OpenTofu HTTP backend protocol.
+Terraform and OpenTofu connect with the `cloud` block or the `remote` backend.
+[Terraform and OpenTofu](/docs/terraform/) lists the supported commands and
+limits. The `http` backend is not implemented.

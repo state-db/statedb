@@ -284,6 +284,8 @@ run_isolated_task() {
     done
     step "protocol: docker pull"
     docker pull "$pulumi_image"
+    docker pull hashicorp/terraform:1.10.5
+    docker pull ghcr.io/opentofu/opentofu:1.9.0
     step protocol
     "$MVNW" -f modules/pom.xml -pl pulumi-cli-smoke -am verify \
       -Dsurefire.skip=true \

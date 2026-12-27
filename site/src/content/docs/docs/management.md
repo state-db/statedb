@@ -101,7 +101,8 @@ last error and retry count. Compaction does not block the CLI, so queued jobs ar
 Organization owners see their own organizations; site administrators can also
 see every organization at once, including console sign-ins and personal CLI
 tokens. **Management** lists one row per action. **State & secret access**
-lists state exports and secret decryption, with one row per actor, credential, and target for each 15-minute
+lists state exports and downloads, secret decryption, and sensitive output
+reads, with one row per actor, credential, and target for each 15-minute
 window: its request count, the secrets or outputs read, the names of the
 outputs and state versions read, and the client addresses. Filter by action,
 credential, actor, target, or period. **Audit log** on a stack

@@ -3,7 +3,9 @@
 state-db is a self-hosted Pulumi state backend and web console. Pulumi CLI
 compatibility is the primary contract: when observed CLI behavior, fixtures,
 and prose disagree, verify against the Pulumi source and real CLI, then update
-the stale artifact. OpenTofu support is not implemented.
+the stale artifact. Terraform and OpenTofu connect through the HCP
+Terraform-compatible API in `tofu-api`; the CLIs' `cloud` backend is that
+contract.
 
 ## Repository map
 
@@ -13,6 +15,7 @@ Read only the documents relevant to the task:
 - `design/architecture.md` — module boundaries and request flow.
 - `design/db-schema.md` — schema rationale; Flyway migrations are authoritative.
 - `design/pulumi-state-lifecycle.md` — updates, journals, events, and compaction.
+- `design/terraform-backend.md` — Terraform/OpenTofu workspaces, locks, and state.
 - `api-snapshots/pulumi/` and `tools/pulumi/recorder/fixtures/` — captured wire
   evidence. `modules/pulumi-cli-smoke/README.md` owns real-CLI verification.
 - `design/auth.md`, `design/stack-sharing.md`, `design/secrets.md`, and

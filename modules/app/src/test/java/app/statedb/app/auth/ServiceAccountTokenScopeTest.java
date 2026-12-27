@@ -3,40 +3,66 @@ package app.statedb.app.auth;
 import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import app.statedb.app.DatabaseTest;
+import app.statedb.app.TerraformStates;
 import app.statedb.persistence.auth.ApiToken.AccessProfile;
 import app.statedb.persistence.auth.StackScope;
 import app.statedb.persistence.auth.StackScope.Mode;
+import app.statedb.persistence.authz.AuthorizationDeniedException;
 import app.statedb.persistence.identity.ServiceAccountCreator;
+import app.statedb.persistence.stack.Project;
+import app.statedb.persistence.stack.Stack;
+import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.tofu.TofuProjectWriter;
+import app.statedb.persistence.tofu.TofuWorkspaceCreator;
 import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.path.json.JsonPath;
+import io.restassured.response.ExtractableResponse;
+import io.restassured.response.Response;
 import io.restassured.response.ValidatableResponse;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** Service-account tokens narrowed when minted. */
+/** Service-account tokens narrowed when minted, on both CLI surfaces. */
 @QuarkusTest
 class ServiceAccountTokenScopeTest extends DatabaseTest {
 
   private static final String ORG = "scoped-ci";
   private static final String OWNER_TOKEN = "scoped-ci-owner";
+  private static final String TFE = "/tfe/api/v2/";
   private static final String PULUMI = "/pulumi/api/stacks/" + ORG + "/app/";
+  private static final String LINEAGE = "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d";
 
   @Inject ServiceAccountCreator creator;
 
+  @Inject TofuProjectWriter projects;
+
+  @Inject TofuWorkspaceCreator workspaceCreator;
+
   private UUID orgId;
+  private String net;
+  private String netProd;
+  private int serial;
 
   @BeforeEach
   void seed() {
     orgId = db.seedOwner(ORG, OWNER_TOKEN).orgId();
     db.seedStack(ORG, "app", "dev");
     db.seedStack(ORG, "app", "prod");
+    net = createWorkspace("net");
+    netProd = createWorkspace("net-prod");
+    serial = 0;
   }
 
   @Test
@@ -60,6 +86,99 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
     String unscoped =
         requiringNew().call(() -> creator.create(orgId, "legacy", 30, null).rawToken());
     pulumi(unscoped).get(PULUMI + "prod").then().statusCode(200);
+  }
+
+  @Test
+  void aTerraformTokenReachesOnlyTheWorkspacesItsScopeIncludes() {
+    String token = token(AccessProfile.stack_lifecycle, Mode.only, "net", "net-*");
+
+    tfe(token).get(TFE + "organizations/" + ORG + "/workspaces/net").then().statusCode(200);
+    apply(token, net);
+    tfe(token)
+        .get(TFE + "organizations/" + ORG + "/workspaces")
+        .then()
+        .statusCode(200)
+        .body("data.attributes.name", containsInAnyOrder("net", "net-prod"));
+
+    String devOnly = token(AccessProfile.stack_lifecycle, Mode.except, "*-prod");
+    tfe(devOnly).get(TFE + "organizations/" + ORG + "/workspaces/net-prod").then().statusCode(404);
+    tfe(devOnly).post(TFE + "workspaces/" + netProd + "/actions/lock").then().statusCode(404);
+    createWorkspace(devOnly, "net-prod").statusCode(403);
+    createWorkspace(devOnly, "net-dev").statusCode(201);
+    tfe(devOnly)
+        .get(TFE + "organizations/" + ORG + "/workspaces")
+        .then()
+        .statusCode(200)
+        .body("data.attributes.name", containsInAnyOrder("net", "net-dev"));
+  }
+
+  @Test
+  void aScopedTokenCannotMoveWorkspacesOrRenameProjects() {
+    String project =
+        tfe(OWNER_TOKEN)
+            .contentType("application/vnd.api+json")
+            .body(TerraformStates.project("network"))
+            .post(TFE + "organizations/" + ORG + "/projects")
+            .then()
+            .statusCode(201)
+            .extract()
+            .path("data.id");
+    String token = token(AccessProfile.stack_lifecycle, Mode.only, "default/*");
+
+    tfe(token)
+        .get(TFE + "organizations/" + ORG + "/projects")
+        .then()
+        .statusCode(200)
+        .body("data.attributes.name", containsInAnyOrder("default"));
+    tfe(token)
+        .contentType("application/vnd.api+json")
+        .body(TerraformStates.moveTo(project))
+        .patch(TFE + "workspaces/" + net)
+        .then()
+        .statusCode(403);
+    tfe(token)
+        .contentType("application/vnd.api+json")
+        .body(TerraformStates.project("renamed"))
+        .patch(TFE + "projects/" + project)
+        .then()
+        .statusCode(403);
+    // The CLI creates a project it does not see listed; one in scope comes back.
+    String network = token(AccessProfile.stack_lifecycle, Mode.only, "network/*");
+    createProject(network, "network").statusCode(201).body("data.id", equalTo(project));
+  }
+
+  // The scope check on a new workspace sees the project as it is under the organization's lock.
+  @Test
+  void aProjectRenamedAfterItWasReadIsCheckedUnderItsNewName() {
+    // Read before the rename, as the request reads the project it names.
+    Project stale = requiringNew().call(() -> projects.create(orgId, "allowed"));
+    requiringNew().run(() -> projects.rename(orgId, stale.id, "blocked"));
+
+    StackScope allowed = StackScope.parse(Mode.only, List.of("allowed/*"));
+    assertThrows(
+        AuthorizationDeniedException.class,
+        () -> workspaceCreator.create(orgId, ORG, stale, "created", allowed));
+    assertEquals(0, requiringNew().call(() -> Stack.count("projectId", stale.id)));
+
+    StackScope blocked = StackScope.parse(Mode.only, List.of("blocked/*"));
+    StackRef ref = workspaceCreator.create(orgId, ORG, stale, "created", blocked);
+    assertEquals("blocked", ref.projectName());
+  }
+
+  @Test
+  void aProjectOutsideTheScopeIsRefusedWhetherOrNotItExists() {
+    createProject(OWNER_TOKEN, "network").statusCode(201);
+    String token = token(AccessProfile.stack_lifecycle, Mode.only, "default/*");
+
+    ExtractableResponse<Response> existing = createProject(token, "network").extract();
+    ExtractableResponse<Response> absent = createProject(token, "absent").extract();
+    assertEquals(403, existing.statusCode());
+    assertEquals(existing.statusCode(), absent.statusCode());
+    assertEquals(existing.asString(), absent.asString());
+    tfe(OWNER_TOKEN)
+        .get(TFE + "organizations/" + ORG + "/projects")
+        .then()
+        .body("data.attributes.name", containsInAnyOrder("default", "network"));
   }
 
   @Test
@@ -96,6 +215,23 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
     lease(token, real).statusCode(403);
   }
 
+  @Test
+  void aPreviewTokenCannotWriteTerraformState() {
+    String reader = token(AccessProfile.preview, Mode.all);
+
+    JsonPath workspace =
+        JsonPath.from(
+            tfe(reader)
+                .get(TFE + "organizations/" + ORG + "/workspaces/net")
+                .then()
+                .statusCode(200)
+                .extract()
+                .asString());
+    assertEquals(false, workspace.getBoolean("data.attributes.permissions.can-lock"));
+    tfe(reader).post(TFE + "workspaces/" + net + "/actions/lock").then().statusCode(403);
+    stateVersion(reader, net).statusCode(403);
+  }
+
   // --- helpers ---
 
   private String token(AccessProfile profile, Mode mode, String... patterns) {
@@ -130,5 +266,53 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
 
   private static RequestSpecification pulumi(String token) {
     return given().header("Authorization", "token " + token);
+  }
+
+  private static RequestSpecification tfe(String token) {
+    return given().header("Authorization", "Bearer " + token);
+  }
+
+  private static ValidatableResponse createProject(String token, String name) {
+    return tfe(token)
+        .contentType("application/vnd.api+json")
+        .body(TerraformStates.project(name))
+        .post(TFE + "organizations/" + ORG + "/projects")
+        .then();
+  }
+
+  private static String createWorkspace(String name) {
+    return JsonPath.from(createWorkspace(OWNER_TOKEN, name).statusCode(201).extract().asString())
+        .getString("data.id");
+  }
+
+  private static ValidatableResponse createWorkspace(String token, String name) {
+    return tfe(token)
+        .contentType("application/vnd.api+json")
+        .body(TerraformStates.workspace(name))
+        .post(TFE + "organizations/" + ORG + "/workspaces")
+        .then();
+  }
+
+  // What the CLI sends for an apply: lock, write the state version, unlock.
+  private void apply(String token, String workspace) {
+    tfe(token).post(TFE + "workspaces/" + workspace + "/actions/lock").then().statusCode(200);
+    stateVersion(token, workspace).statusCode(201);
+    tfe(token).post(TFE + "workspaces/" + workspace + "/actions/unlock").then().statusCode(200);
+  }
+
+  private ValidatableResponse stateVersion(String token, String workspace) {
+    int next = ++serial;
+    byte[] state =
+        ("{\"version\": 4, \"terraform_version\": \"1.9.0\", \"serial\": %d, \"lineage\": \"%s\","
+                + " \"outputs\": {}, \"resources\": []}")
+            .formatted(next, LINEAGE)
+            .getBytes(StandardCharsets.UTF_8);
+    return tfe(token)
+        .contentType("application/vnd.api+json")
+        .header("User-Agent", "OpenTofu/1.9.0")
+        .header("Terraform-Version", "1.9.0")
+        .body(TerraformStates.stateVersion(state, next, LINEAGE, false, Map.of()))
+        .post(TFE + "workspaces/" + workspace + "/state-versions")
+        .then();
   }
 }

@@ -51,12 +51,16 @@ A preview lease writes nothing but events.
 The stack scope (`all`, `except`, or `only` with name patterns) narrows a
 service token inside its organization, like the credential's single-org scope
 narrows it to one organization. It is applied in Java before authorization:
-`StackReadAuthorizer` hides a stack outside the scope, the Pulumi list
-route drops it, and the create route refuses a name outside it with 403
+`StackReadAuthorizer` hides a stack outside the scope, the Pulumi and Terraform
+list routes drop it, and the create routes refuse a name outside it with 403
 before the uniqueness check, so a hidden name is not revealed as taken. Console
 sessions and CLI login tokens always reach every stack their roles allow.
 Replicas from before the scope and `preview` profile ignore them, so mint scoped or
 preview-only tokens only after every replica runs the new image.
+
+A pattern names no kind: `project/stack` matches a Pulumi stack through its
+project and a Terraform workspace through its HCP project, so `net/*` covers
+both `net` projects.
 
 ## Console sessions
 

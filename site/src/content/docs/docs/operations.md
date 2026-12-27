@@ -103,17 +103,19 @@ database that pauses when idle will not pause while statedb is running.
 ## Audit log
 
 statedb records sensitive actions in its database. Management events cover
-force-unlocks, `pulumi cancel`, `pulumi stack import`, stack deletes and
+force-unlocks, `pulumi cancel`, `pulumi stack import`, forced Terraform state
+writes that go back a serial or change lineage, stack and workspace deletes and
 renames, service token and personal CLI token creation and revocation, membership
 changes, organization creation and deletion, and console sign-ins, including
 break-glass. Each event names the actor, the client address, and the user
 agent, plus the token, organization, and target when the action has them.
 
-State and secret access records every state export and secret
-decryption, including those made by `up` and `preview`. Reads by one actor and credential on one
-stack are counted together in 15-minute windows, with the number
-of requests, the number of secrets read, up to 16 client
-addresses, and up to 16 names of the state versions read. Secret
+State and secret access records every state export and download, secret
+decryption, and sensitive Terraform output read, including those made by
+`up`, `preview`, `plan`, and `apply`. Reads by one actor and credential on one
+stack or workspace are counted together in 15-minute windows, with the number
+of requests, the number of secrets or outputs read, up to 16 client
+addresses, and up to 16 names of the outputs and state versions read. Secret
 values, state, and tokens are never stored.
 
 Owners and site administrators read both under **Manage → Audit log** in the

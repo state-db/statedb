@@ -3,7 +3,7 @@ package app.statedb.pulumiapi.stack;
 import app.statedb.persistence.RequestValidationException;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
-import app.statedb.persistence.authz.StackEntityLoader;
+import app.statedb.persistence.authz.PulumiStackEntityLoader;
 import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.update.StackHistoryFinder;
 import app.statedb.persistence.update.StackUpdate;
@@ -37,7 +37,7 @@ public class StackHistoryResource {
   @Inject AuthorizedResource authorized;
 
   @GET
-  @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Read", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public HistoryDto history(
       @QueryParam("page") @DefaultValue("0") int page,

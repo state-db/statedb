@@ -48,6 +48,12 @@ public final class AuthorizationPath {
     return required(variable);
   }
 
+  /** Whether this route binds {@code variable}, for loaders that serve several route shapes. */
+  public boolean has(String variable) {
+    List<String> values = parameters.get(variable);
+    return values != null && !values.isEmpty();
+  }
+
   private String required(String variable) {
     List<String> values = parameters.get(variable);
     if (values == null || values.isEmpty()) {

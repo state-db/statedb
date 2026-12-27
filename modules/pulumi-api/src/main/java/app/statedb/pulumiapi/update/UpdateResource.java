@@ -5,7 +5,7 @@ import app.statedb.persistence.authz.AuthorizationDeniedException;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
-import app.statedb.persistence.authz.StackEntityLoader;
+import app.statedb.persistence.authz.PulumiStackEntityLoader;
 import app.statedb.persistence.authz.StackReadAuthorizer;
 import app.statedb.persistence.lock.Lease;
 import app.statedb.persistence.lock.StackLockAcquirer;
@@ -52,7 +52,7 @@ public class UpdateResource {
 
   @POST
   @Path("/update")
-  @Authorize(action = "stack:Lock", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Lock", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public StartUpdateResponse startUpdate(
@@ -66,7 +66,7 @@ public class UpdateResource {
 
   @POST
   @Path("/preview")
-  @Authorize(action = "stack:Preview", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Preview", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public StartUpdateResponse startPreview(
@@ -80,7 +80,7 @@ public class UpdateResource {
 
   @POST
   @Path("/destroy")
-  @Authorize(action = "stack:Lock", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Lock", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public StartUpdateResponse startDestroy(
@@ -94,7 +94,7 @@ public class UpdateResource {
 
   @POST
   @Path("/refresh")
-  @Authorize(action = "stack:Lock", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Lock", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public StartUpdateResponse startRefresh(
@@ -108,7 +108,7 @@ public class UpdateResource {
 
   @POST
   @Path("/update/{updateID}")
-  @Authorize(action = "stack:Preview", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Preview", loader = PulumiStackEntityLoader.class)
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   public AcquireLockResponse acquireLock(
@@ -150,7 +150,7 @@ public class UpdateResource {
 
   @GET
   @Path("/update/{updateID}")
-  @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Read", loader = PulumiStackEntityLoader.class)
   @Produces(MediaType.APPLICATION_JSON)
   public UpdateResultsResponse getUpdate(
       @PathParam("org") String org,
@@ -176,7 +176,7 @@ public class UpdateResource {
 
   @POST
   @Path("/update/{updateID}/cancel")
-  @Authorize(action = "stack:Lock", loader = StackEntityLoader.class)
+  @Authorize(action = "stack:Lock", loader = PulumiStackEntityLoader.class)
   public Response forceCancelUpdate(
       @PathParam("org") String org,
       @PathParam("project") String project,

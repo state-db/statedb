@@ -27,16 +27,18 @@ public class OperationalInventoryFinder {
     return em.createQuery(
             """
             SELECT new app.statedb.persistence.operations.ActiveLockView(
-              l.id, s.id, o.name, p.name, s.name, l.lockedBy,
+              l.id, s.id, o.name, p.name, s.name, s.kind, l.lockedBy,
               holder.id, holder.iss, holder.displayName, holder.email,
               l.lockedAt, l.heartbeatAt, l.expiresAt,
-              u.id, u.kind, u.version, u.dryRun)
+              u.id, u.kind, coalesce(u.version, 0), coalesce(u.dryRun, false))
               FROM StackLock l
               JOIN Stack s ON s.id = l.stackId
               JOIN Project p ON p.id = s.projectId
               JOIN Organization o ON o.id = s.orgId
-              JOIN StackUpdate u ON u.id = l.updateId
-              LEFT JOIN User holder ON holder.id = u.startedByUserId
+              LEFT JOIN StackUpdate u ON u.id = l.updateId
+              LEFT JOIN User holder
+                ON holder.id = u.startedByUserId
+                OR (l.updateId IS NULL AND l.lockedBy = concat('user:', cast(holder.id AS String)))
              WHERE l.expiresAt > :now
              ORDER BY l.lockedAt
             """,

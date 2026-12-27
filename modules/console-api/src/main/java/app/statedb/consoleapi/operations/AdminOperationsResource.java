@@ -106,17 +106,20 @@ public class AdminOperationsResource {
             lock.holderEmail(),
             lock.lockedBy());
     UpdateDto update =
-        new UpdateDto(
-            lock.updateId(),
-            lock.updateKind().wireValue(),
-            lock.dryRun() ? null : lock.updateVersion(),
-            lock.dryRun());
+        lock.updateId() == null
+            ? null
+            : new UpdateDto(
+                lock.updateId(),
+                lock.updateKind().wireValue(),
+                lock.dryRun() ? null : lock.updateVersion(),
+                lock.dryRun());
     return new LockDto(
         lock.lockId(),
         lock.stackId(),
         lock.org(),
         lock.project(),
         lock.stack(),
+        lock.kind().name(),
         holder,
         lock.lockedAt(),
         lock.heartbeatAt(),
@@ -150,6 +153,7 @@ public class AdminOperationsResource {
       String org,
       String project,
       String stack,
+      String kind,
       HolderDto holder,
       Instant acquiredAt,
       Instant heartbeatAt,
