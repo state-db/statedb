@@ -841,7 +841,8 @@ describe("Stack detail workspace", () => {
       detail: makeStackDetail({ kind: "tofu", project: "default" }),
       activity: [
         row("pulumi-replacements", { resourceChanges: { replace: 2, same: 1 } }),
-        row("plan", { resourceChanges: { delete: 1, replace: 1 } }),
+        row("plan", { resourceChanges: { delete: 1, move: 1, replace: 1 } }),
+        row("outputs-only", { resourceChanges: { same: 3 }, outputChanges: 1 }),
         row("import", { resourceChanges: { import: 1, same: 2 } }),
         row("forget", { resourceChanges: { discard: 2 } }),
         row("nothing", { resourceChanges: { same: 3 } }),
@@ -853,11 +854,14 @@ describe("Stack detail workspace", () => {
     expect(rows[0].textContent).not.toContain("No changes");
     expect(rows[1].textContent).toContain("-1");
     expect(rows[1].textContent).toContain("±1");
-    expect(rows[2].textContent).toContain("1 imported");
+    expect(rows[1].textContent).toContain("→1");
+    expect(rows[2].textContent).toContain("1 output changed");
     expect(rows[2].textContent).not.toContain("No changes");
-    expect(rows[3].textContent).toContain("2 forgotten");
+    expect(rows[3].textContent).toContain("1 imported");
     expect(rows[3].textContent).not.toContain("No changes");
-    expect(rows[4].textContent).toContain("No changes");
+    expect(rows[4].textContent).toContain("2 forgotten");
+    expect(rows[4].textContent).not.toContain("No changes");
+    expect(rows[5].textContent).toContain("No changes");
   });
 
   test("offers a state download only when the workspace has state to export", async () => {

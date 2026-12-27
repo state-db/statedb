@@ -1,0 +1,107 @@
+name: state-db Terraform
+description: >-
+  Plans a state-db workspace for review, applies a fresh plan only when it makes the same changes as
+  the reviewed plan (on merge, before merge, or by plan id), and runs pull request sandbox
+  workspaces.
+inputs:
+  mode:
+    description: >-
+      `plan` on pull requests; `apply` on pushes to the default branch, on an open pull request,
+      or with `plan-id`; `destroy-sandbox` when a sandbox's pull request closes.
+    required: true
+  hostname:
+    description: The state-db host in the configuration's `cloud` block, such as `statedb.example.com`.
+    required: true
+  organization:
+    description: The state-db organization.
+    required: true
+  workspace:
+    description: The workspace name. A sandbox takes its name from `workspace-template`.
+    default: ""
+  token:
+    description: >-
+      A state-db token. Plan mode with `lock: false` works with a preview-only service token;
+      apply mode needs a deploy token. Sandboxes need a `stack_lifecycle` token scoped to the
+      sandbox names.
+    required: true
+  lock:
+    description: >-
+      Lock the workspace while planning. Set `false` in plan mode to plan with a preview-only token;
+      apply and destroy-sandbox always lock.
+    default: "true"
+  cli:
+    description: "`terraform` or `tofu`; it must be on the PATH."
+    default: terraform
+  working-directory:
+    description: The directory with the configuration.
+    default: .
+  plan-args:
+    description: >-
+      Extra arguments for `plan`, such as `-var-file=prod.tfvars`. A plan that only invokes actions
+      (`-invoke`) has no changes to review and is refused.
+    default: ""
+  comment:
+    description: >-
+      Comment the plan on the pull request with `github-token`. Skipped when the organization's
+      state-db GitHub App comments it.
+    default: "true"
+  github-token:
+    description: Posts the comment and reads the pull request.
+    default: ${{ github.token }}
+  pull-request:
+    description: >-
+      The pull request number, when the event does not carry it. In apply mode, an open pull
+      request applies the plan reviewed for its head commit before merge. Outside `pull_request`
+      events the job reads its checked-out commit with git, so it needs a git checkout.
+    default: ""
+  plan-id:
+    description: >-
+      In apply mode, the recorded plan to promote: the fresh plan must make the same changes, and
+      the plan must belong to this workspace and not be applied yet. No pull request is read.
+    default: ""
+  sandbox:
+    description: >-
+      `true` to plan and apply in the pull request's own workspace, created before `init`.
+      The configuration's `cloud` block names no `workspaces`; the action sets `TF_WORKSPACE`.
+    default: "false"
+  workspace-template:
+    description: >-
+      The sandbox workspace name. `{number}` is the pull request number, and `{owner}` and `{repo}`
+      name the repository, so sandboxes of two repositories in one organization differ.
+    default: pr-{owner}_{repo}-{number}
+  project:
+    description: The Terraform project a sandbox is created in; the default project when empty.
+    default: ""
+outputs:
+  plan-id:
+    description: The plan's id in state-db; in apply mode, the plan made just before applying.
+    value: ${{ steps.run.outputs.plan-id }}
+  workspace:
+    description: The sandbox workspace name.
+    value: ${{ steps.run.outputs.workspace }}
+  console-url:
+    description: The plan's page, or after apply, the applied state version's page.
+    value: ${{ steps.run.outputs.console-url }}
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_HOSTNAME: ${{ inputs.hostname }}
+        INPUT_ORGANIZATION: ${{ inputs.organization }}
+        INPUT_WORKSPACE: ${{ inputs.workspace }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_LOCK: ${{ inputs.lock }}
+        INPUT_CLI: ${{ inputs.cli }}
+        INPUT_PLAN_ARGS: ${{ inputs.plan-args }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_PULL_REQUEST: ${{ inputs.pull-request }}
+        INPUT_PLAN_ID: ${{ inputs.plan-id }}
+        INPUT_SANDBOX: ${{ inputs.sandbox }}
+        INPUT_WORKSPACE_TEMPLATE: ${{ inputs.workspace-template }}
+        INPUT_PROJECT: ${{ inputs.project }}
+      run: "${{ github.action_path }}/statedb-terraform.sh"

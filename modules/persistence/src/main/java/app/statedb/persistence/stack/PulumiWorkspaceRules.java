@@ -5,6 +5,7 @@ import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.report.RunChanges;
 import app.statedb.persistence.report.SecretSentinel;
 import app.statedb.persistence.update.StackUpdate;
+import app.statedb.persistence.vcs.CiRunLinks;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkus.hibernate.orm.panache.PanacheQuery;
@@ -29,6 +30,7 @@ public class PulumiWorkspaceRules implements WorkspaceRules {
 
   @Inject StackAssembler assembler;
   @Inject StackImporter importer;
+  @Inject CiRunLinks ciRuns;
 
   @Override
   public Workspace.Kind kind() {
@@ -238,6 +240,15 @@ public class PulumiWorkspaceRules implements WorkspaceRules {
   @Override
   public Map<String, Object> runMetadata(StackUpdate update) {
     return update.metadata == null ? Map.of() : update.metadata;
+  }
+
+  // The CLI fills ci.build.url and ci.system from its own CI detection.
+  @Override
+  @SuppressWarnings("unchecked")
+  public Optional<CiRunLinks.CiRun> ciRun(StackRef ref, StackUpdate update) {
+    return update.metadata != null && update.metadata.get("environment") instanceof Map<?, ?> env
+        ? ciRuns.read(ref.orgId(), (Map<String, Object>) env)
+        : Optional.empty();
   }
 
   @Override

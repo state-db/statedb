@@ -32,7 +32,10 @@ export interface ChangeSummary {
   updated: number;
   deleted: number;
   replaced: number;
+  moved: number;
   unchanged: number;
+  /** Outputs a Terraform plan changes; the engine counts these apart from resources. */
+  outputs: number;
   imported: number;
   /** Resources dropped from state without being deleted. */
   forgotten: number;
@@ -40,15 +43,18 @@ export interface ChangeSummary {
 
 export function summarizeChanges(summary: RunChangeSummary | null | undefined): ChangeSummary | null {
   const changes = summary?.resourceChanges;
-  if (!changes) return null;
+  const outputs = Number(summary?.outputChanges ?? 0) || 0;
+  if (!changes && outputs === 0) return null;
   const count = (op: string) => Number(changes?.[op] ?? 0) || 0;
-  const totals = changeTotals(changes);
+  const totals = changeTotals(changes ?? {});
   return {
     created: totals.create,
     updated: totals.update,
     deleted: totals.delete,
     replaced: totals.replace,
+    moved: count("move"),
     unchanged: totals.same,
+    outputs,
     // Only the plain steps: a replacement's import-replacement and discard-replaced are its own.
     imported: count("import"),
     forgotten: count("discard"),
@@ -57,5 +63,5 @@ export function summarizeChanges(summary: RunChangeSummary | null | undefined): 
 
 /** What a run changes: everything but the resources it leaves alone. */
 export function changeTotal(counts: ChangeSummary): number {
-  return counts.created + counts.updated + counts.deleted + counts.replaced + counts.imported + counts.forgotten;
+  return counts.created + counts.updated + counts.deleted + counts.replaced + counts.moved + counts.outputs + counts.imported + counts.forgotten;
 }

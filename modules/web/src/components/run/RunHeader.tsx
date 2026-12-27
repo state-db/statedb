@@ -1,3 +1,4 @@
+import { Button } from "@ui-sdk/react/button";
 import {
   Menu,
   MenuContent,
@@ -34,12 +35,14 @@ import {
   resolveRunRuntimeInfo,
   resolveRunSummary,
   runTitle,
+  terraformReview,
   type RunEventFeedState,
 } from "@/components/run/run-model";
 import {
   SdkInfoTooltip,
   SdkStatusPill,
   SdkTimestamp,
+  SdkToneBadge,
 } from "@/components/sdk/controls";
 import {
   sdkButtonClass,
@@ -114,6 +117,8 @@ export function RunHeader({
   );
 
   const title = run.message?.trim() || runTitle(run);
+  const review = workspaceKind.planReview ? terraformReview(run.metadata) : null;
+  const ciRunCaption = run.ciRun ? workspaceKind.ciRunCaption(run.ciRun) : null;
   const changeParts = useMemo(() => {
     const parts: { count: number; label: string }[] = [];
     if (summaryInfo.counts.replaced > 0) {
@@ -128,11 +133,20 @@ export function RunHeader({
     if (summaryInfo.counts.created > 0) {
       parts.push({ count: summaryInfo.counts.created, label: "created" });
     }
+    if (summaryInfo.counts.moved > 0) {
+      parts.push({ count: summaryInfo.counts.moved, label: "moved" });
+    }
     if (summaryInfo.counts.imported > 0) {
       parts.push({ count: summaryInfo.counts.imported, label: "imported" });
     }
     if (summaryInfo.counts.forgotten > 0) {
       parts.push({ count: summaryInfo.counts.forgotten, label: "forgotten" });
+    }
+    if (summaryInfo.counts.outputs > 0) {
+      parts.push({
+        count: summaryInfo.counts.outputs,
+        label: summaryInfo.counts.outputs === 1 ? "output changed" : "outputs changed",
+      });
     }
     if (summaryInfo.counts.unchanged > 0 || parts.length === 0) {
       parts.push({ count: summaryInfo.counts.unchanged, label: "unchanged" });
@@ -291,6 +305,54 @@ export function RunHeader({
               )}
             </dd>
           </div>
+          {review && (
+            <div className="min-w-0">
+              <dt className="text-[11px] font-medium text-muted-foreground">Review</dt>
+              <dd className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                {review.pullRequest && (
+                  <span className="text-foreground">PR #{review.pullRequest}</span>
+                )}
+                {review.commit && (
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {review.commit.slice(0, 7)}
+                  </span>
+                )}
+                {review.planId && (
+                  <Button
+                    render={workspaceKind.runLink(org, project, stack, {
+                      id: review.planId,
+                      version: null,
+                    })}
+                    className={sdkButtonClass("outline", "sm")}
+                  >
+                    {review.role === "applied" ? "Open applied plan" : "Open reviewed plan"}
+                  </Button>
+                )}
+                {review.matches !== null && (
+                  <SdkToneBadge tone={review.matches ? "success" : "destructive"}>
+                    {review.matches ? "Matches review" : "Differs from review"}
+                  </SdkToneBadge>
+                )}
+              </dd>
+            </div>
+          )}
+          {run.ciRun && (
+            <div className="min-w-0">
+              <dt className="text-[11px] font-medium text-muted-foreground">CI</dt>
+              <dd className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                {ciRunCaption && (
+                  <span className="min-w-0 wrap-anywhere text-foreground">{ciRunCaption}</span>
+                )}
+                <Button
+                  render={<a href={run.ciRun.url} target="_blank" rel="noreferrer" />}
+                  className={sdkButtonClass("outline", "sm")}
+                >
+                  Open CI run
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </Button>
+              </dd>
+            </div>
+          )}
         </dl>
 
         {run.status === "failed" && (

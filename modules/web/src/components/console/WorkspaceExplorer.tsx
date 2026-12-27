@@ -1516,11 +1516,22 @@ function RecentUpdateItemRow({
               </span>
             )}
             {counts.deleted > 0 && <span className="text-destructive">-{counts.deleted}</span>}
+            {counts.moved > 0 && (
+              <span className="text-muted-foreground">
+                →{counts.moved}
+                <span className="sr-only"> moved</span>
+              </span>
+            )}
             {counts.imported > 0 && (
               <span className="font-sans text-muted-foreground">{counts.imported} imported</span>
             )}
             {counts.forgotten > 0 && (
               <span className="font-sans text-muted-foreground">{counts.forgotten} forgotten</span>
+            )}
+            {counts.outputs > 0 && (
+              <span className="font-sans text-warning">
+                {counts.outputs} {counts.outputs === 1 ? "output" : "outputs"} changed
+              </span>
             )}
           </span>
         )}

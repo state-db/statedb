@@ -119,7 +119,7 @@ class WorkspaceRulesTest extends DatabaseTest {
 
     assertEquals("OpenTofu", tofu.reportTool(plan));
     assertEquals("Terraform", tofu.reportTool(apply));
-    assertEquals("preview", tofu.reportRunKind(plan));
+    assertEquals("plan", tofu.reportRunKind(plan));
     assertEquals("update", tofu.reportRunKind(apply));
     assertEquals("OpenTofu 1.9.0", tofu.clientLabel(plan.runtime));
     assertEquals("Terraform 1.10.5", tofu.clientLabel(apply.runtime));

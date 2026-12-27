@@ -22,6 +22,8 @@ import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.stack.PulumiWorkspaceRules;
 import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.stack.Workspace;
+import app.statedb.persistence.tofu.TofuPlan;
+import app.statedb.persistence.tofu.TofuWorkspaceRules;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -63,6 +65,7 @@ class ReportGoldenTest extends DatabaseTest {
 
   @Inject ChangeReportDeriver deriver;
   @Inject PulumiWorkspaceRules pulumi;
+  @Inject TofuWorkspaceRules tofu;
   // The application's own mapper, so the serialized shape asserted here is the shape the
   // endpoint actually returns rather than a default mapper's approximation of it.
   @Inject ObjectMapper mapper;
@@ -110,7 +113,12 @@ class ReportGoldenTest extends DatabaseTest {
   @Test
   void rendersTheDestructiveCallout() throws Exception {
     List<Executable> checks = new ArrayList<>();
-    for (String corpus : List.of("events-plain-delete", "events-no-destructive")) {
+    for (String corpus :
+        List.of(
+            "plan-stateful-replace",
+            "events-plain-delete",
+            "plan-many-deletes",
+            "events-no-destructive")) {
       String body = renderCallout(corpus);
       String name = corpus.substring(corpus.indexOf('-') + 1);
       String golden = "modules/app/src/test/resources/report/report-" + name + ".md";
@@ -120,33 +128,43 @@ class ReportGoldenTest extends DatabaseTest {
   }
 
   private String renderCallout(String corpus) throws Exception {
+    boolean terraform = corpus.startsWith("plan-");
     StackRef ref =
         new StackRef(
             UUID.nameUUIDFromBytes(corpus.getBytes(StandardCharsets.UTF_8)),
             UUID.nameUUIDFromBytes("workspace".getBytes(StandardCharsets.UTF_8)),
             UUID.nameUUIDFromBytes("org".getBytes(StandardCharsets.UTF_8)),
             "shop-org",
-            "shop",
-            "dev",
+            terraform ? "infra" : "shop",
+            terraform ? "prod" : "dev",
             0,
             null,
             "internal",
-            Workspace.Kind.pulumi);
+            terraform ? Workspace.Kind.tofu : Workspace.Kind.pulumi);
     StackUpdate update = new StackUpdate();
     update.id = UUID.nameUUIDFromBytes(("update-" + corpus).getBytes(StandardCharsets.UTF_8));
     update.stackId = ref.stackId();
     update.kind = StackUpdate.Kind.PREVIEW;
     update.status = StackUpdate.Status.SUCCEEDED;
     update.dryRun = true;
+    update.runtime = terraform ? "terraform 1.10.5" : null;
     update.startedAt = STARTED;
     update.endedAt = ENDED;
 
     List<StoredEvent> events = new ArrayList<>();
-    for (JsonNode raw : new ObjectMapper().readTree(resource("/report/" + corpus + ".json"))) {
-      events.add(stored(raw));
+    if (terraform) {
+      byte[] body = resource("/report/" + corpus + ".json").readAllBytes();
+      for (JsonNode raw : TofuPlan.parse(body).orElseThrow().events("prod")) {
+        events.add(stored(raw));
+      }
+    } else {
+      for (JsonNode raw : new ObjectMapper().readTree(resource("/report/" + corpus + ".json"))) {
+        events.add(stored(raw));
+      }
     }
 
-    ChangeReport report = deriver.derive(ref, update, events, ReportLimits.defaults(), pulumi);
+    ChangeReport report =
+        deriver.derive(ref, update, events, ReportLimits.defaults(), terraform ? tofu : pulumi);
     return renderer.render(report, CONSOLE, ReportLimits.defaults()).body();
   }
 

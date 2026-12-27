@@ -7,6 +7,7 @@ import app.statedb.persistence.audit.AuditActor;
 import app.statedb.persistence.audit.AuditDetail;
 import app.statedb.persistence.audit.AuditEvent;
 import app.statedb.persistence.audit.AuditLog;
+import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackRowLocks;
 import app.statedb.persistence.stack.StackState;
@@ -92,6 +93,7 @@ public class TofuStateWriter {
     }
 
     StackState stackState = StackState.find("stackId", stackId).singleResult();
+    Optional<StackLock> lock = locks.current(stackId);
     // Postgres stamps the lock, so the run's other times come from the same clock.
     Instant now = DatabaseClock.now();
     StackUpdate update = new StackUpdate();
@@ -102,10 +104,14 @@ public class TofuStateWriter {
     update.startJournalSeq = stackState.journalSeq;
     update.endJournalSeq = stackState.journalSeq;
     update.runtime = metadata.client();
-    update.metadata = updateMetadata;
+    // Only a restore passes metadata; off the lock, it ends the writes of the apply before it.
+    update.metadata =
+        updateMetadata != null
+            ? updateMetadata
+            : lock.<Map<String, Object>>map(l -> Map.of(WRITE_LOCK, l.id.toString())).orElse(null);
     update.startedByUserId = userId;
     update.startedByApiTokenId = apiTokenId;
-    update.startedAt = startedAt(stackId, head, now);
+    update.startedAt = startedAt(lock, head, now);
     update.endedAt = now;
     update.persistAndFlush();
 
@@ -239,6 +245,9 @@ public class TofuStateWriter {
   /** Update metadata naming the state version a restore wrote again. */
   public static final String RESTORED_FROM = "restoredFrom";
 
+  /** Update metadata naming the workspace lock of a write; one apply's snapshots share one lock. */
+  public static final String WRITE_LOCK = "lock";
+
   private static StateRollbackException refused(String message) {
     return new StateRollbackException(StateRollbackException.Reason.REFUSED, message);
   }
@@ -265,8 +274,9 @@ public class TofuStateWriter {
   }
 
   // The CLI writes state when it finishes, so a run spans from its lock or the previous write.
-  private Instant startedAt(UUID stackId, Optional<TofuStateVersion.Head> head, Instant now) {
-    Instant start = locks.current(stackId).map(lock -> lock.lockedAt).orElse(now);
+  private static Instant startedAt(
+      Optional<StackLock> lock, Optional<TofuStateVersion.Head> head, Instant now) {
+    Instant start = lock.map(l -> l.lockedAt).orElse(now);
     Instant previous = head.map(TofuStateVersion.Head::createdAt).orElse(null);
     if (previous != null && previous.isAfter(start)) {
       start = previous;

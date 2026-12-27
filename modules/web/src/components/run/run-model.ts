@@ -194,7 +194,9 @@ export function changeSummary(run: RunDetail): RunSummaryCounts {
       updated: 0,
       deleted: 0,
       replaced: 0,
+      moved: 0,
       unchanged: 0,
+      outputs: 0,
       imported: 0,
       forgotten: 0,
     }
@@ -216,7 +218,9 @@ export function resolveRunSummary(run: RunDetail): {
     updated: 0,
     deleted: 0,
     replaced: 0,
+    moved: 0,
     unchanged: run.changes.unchanged.length,
+    outputs: run.summary?.outputChanges ?? 0,
     imported: 0,
     forgotten: 0,
   };
@@ -226,6 +230,7 @@ export function resolveRunSummary(run: RunDetail): {
     else if (category === "update" || category === "refresh") counts.updated += 1;
     else if (category === "delete") counts.deleted += 1;
     else if (category === "replace") counts.replaced += 1;
+    else if (item.op === "move") counts.moved += 1;
     else if (item.op === "import") counts.imported += 1;
     else if (item.op === "discard") counts.forgotten += 1;
   }
@@ -234,6 +239,21 @@ export function resolveRunSummary(run: RunDetail): {
     counts,
     label: run.changesTruncated ? `${baseLabel} · partial` : baseLabel,
   };
+}
+
+/** The name a moved resource had before the move, after the URN's structural `::` delimiters. */
+export function movedFromName(change: Pick<RunResourceChange, "movedFrom">): string | null {
+  const urn = change.movedFrom;
+  if (!urn) return null;
+  const delimiters = urn.startsWith("urn:pulumi:") ? 3 : urn.startsWith("urn:tofu:") ? 2 : 0;
+  let start = 0;
+  for (let i = 0; i < delimiters && start >= 0; i += 1) {
+    const at = urn.indexOf("::", start);
+    start = at < 0 ? -1 : at + 2;
+  }
+  if (start < 0 || delimiters === 0) start = urn.lastIndexOf("::") + 2;
+  const name = urn.slice(start);
+  return name.length > 0 ? name : null;
 }
 
 export const DESTRUCTIVE_CALLOUT_LIMIT = 10;
@@ -688,6 +708,7 @@ function operationMarker(op: string): string {
     "discard-replaced": "<<",
     import: "= ",
     "import-replacement": "=>",
+    move: "→ ",
   };
   return markers[op] ?? "› ";
 }
@@ -704,6 +725,7 @@ function operationVerb(op: string, complete: boolean): string {
     refresh: ["refreshing", "refreshed"],
     import: ["importing", "imported"],
     discard: ["forgetting", "forgotten"],
+    move: ["moving", "moved"],
     same: ["unchanged", "unchanged"],
   };
   return (verbs[op] ?? [op, op])[complete ? 1 : 0];
@@ -747,6 +769,7 @@ function conceptualSummaryCounts(changes: Record<string, unknown>) {
     update: counts.updated,
     delete: counts.deleted,
     replace: counts.replaced,
+    move: counts.moved,
     same: counts.unchanged,
     import: counts.imported,
     discard: counts.forgotten,
@@ -782,4 +805,40 @@ function diagnosticInfo(count?: { errors: number; warnings: number; messages: nu
     .filter(([value]) => Number(value) > 0)
     .map(([value, label]) => `${value} ${label}${value === 1 ? "" : "s"}`)
     .join(", ");
+}
+
+/** Where a Terraform run came from in CI: its pull request, commit, and linked plan. */
+export interface TerraformReview {
+  pullRequest: string | null;
+  commit: string | null;
+  /** The plan this apply applied, or the reviewed plan this merge plan was checked against. */
+  planId: string | null;
+  role: "reviewed" | "verified" | "applied";
+  /** Whether the merge plan made the same changes as the reviewed plan; null when not checked. */
+  matches: boolean | null;
+}
+
+export function terraformReview(metadata: Record<string, unknown>): TerraformReview | null {
+  const environment = asRecord(metadata.environment);
+  const plan = asRecord(metadata.plan);
+  const pullRequest = typeof environment["ci.pr.number"] === "string" ? environment["ci.pr.number"] : null;
+  const commit = typeof environment["git.head"] === "string" ? environment["git.head"] : null;
+  const matches = typeof plan.matches === "boolean" ? plan.matches : null;
+  if (typeof plan.applied === "string") {
+    return { pullRequest, commit, planId: plan.applied, role: "applied", matches };
+  }
+  if (typeof plan.verifies === "string" || matches !== null) {
+    const planId = typeof plan.verifies === "string" ? plan.verifies : null;
+    return { pullRequest, commit, planId, role: "verified", matches };
+  }
+  if (pullRequest || commit) {
+    return { pullRequest, commit, planId: null, role: "reviewed", matches: null };
+  }
+  return null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }

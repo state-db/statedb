@@ -18,6 +18,7 @@ import app.statedb.persistence.identity.ServiceAccountCreator;
 import app.statedb.persistence.stack.Project;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.tofu.TofuPlanTest;
 import app.statedb.persistence.tofu.TofuProjectWriter;
 import app.statedb.persistence.tofu.TofuWorkspaceCreator;
 import io.quarkus.test.junit.QuarkusTest;
@@ -54,6 +55,9 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
   private String net;
   private String netProd;
   private int serial;
+  // The state version before the latest apply, and the latest; an apply link names the former.
+  private String prior = "none";
+  private String latest = "none";
 
   @BeforeEach
   void seed() {
@@ -216,8 +220,9 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
   }
 
   @Test
-  void aPreviewTokenCannotWriteTerraformState() {
+  void aPreviewTokenRecordsPlansButCannotWrite() {
     String reader = token(AccessProfile.preview, Mode.all);
+    String plan = uploadPlan(reader, 7).getString("data.id");
 
     JsonPath workspace =
         JsonPath.from(
@@ -230,6 +235,57 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
     assertEquals(false, workspace.getBoolean("data.attributes.permissions.can-lock"));
     tfe(reader).post(TFE + "workspaces/" + net + "/actions/lock").then().statusCode(403);
     stateVersion(reader, net).statusCode(403);
+    tfe(reader)
+        .contentType("application/json")
+        .body(TofuPlanTest.PLAN)
+        .post(plans() + "?verify=true&pull-request=7")
+        .then()
+        .statusCode(403);
+
+    apply(OWNER_TOKEN, net);
+    tfe(reader).post(plans() + "/" + plan + "/apply?pull-request=7").then().statusCode(403);
+  }
+
+  @Test
+  void anApplyLinksToAPlanRecordedWithAnotherToken() {
+    String reader = token(AccessProfile.preview, Mode.all);
+    String writer = token(AccessProfile.deploy, Mode.only, "net");
+    String plan = uploadPlan(reader, 7).getString("data.id");
+    apply(writer, net);
+
+    link(writer, plan, 8)
+        .statusCode(409)
+        .body("errors[0].detail", equalTo("the plan was not recorded for pull request #8"));
+    link(writer, plan, null).statusCode(409);
+    link(writer, plan, 7).statusCode(201).body("data.type", equalTo("applies"));
+    link(writer, plan, 7)
+        .statusCode(409)
+        .body(
+            "errors[0].detail",
+            equalTo("the apply after the prior state version is already linked to a plan"));
+  }
+
+  @Test
+  void anApplyLinksOnlyTheCallersApplyMadeAfterThePlan() {
+    String writer = token(AccessProfile.deploy, Mode.all);
+    apply(writer, net);
+    String plan = uploadPlan(writer, 7).getString("data.id");
+    link(writer, plan, 7)
+        .statusCode(409)
+        .body(
+            "errors[0].detail",
+            equalTo("the apply after the prior state version finished before the plan"));
+
+    apply(OWNER_TOKEN, net);
+    link(writer, plan, 7)
+        .statusCode(409)
+        .body(
+            "errors[0].detail",
+            equalTo("the apply after the prior state version was made by another identity"));
+
+    link(writer, UUID.randomUUID().toString(), 7)
+        .statusCode(409)
+        .body("errors[0].detail", equalTo("the plan is not a plan uploaded for this workspace"));
   }
 
   // --- helpers ---
@@ -272,6 +328,29 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
     return given().header("Authorization", "Bearer " + token);
   }
 
+  private static String plans() {
+    return TFE + "organizations/" + ORG + "/workspaces/net/plans";
+  }
+
+  private static JsonPath uploadPlan(String token, int pullRequest) {
+    return JsonPath.from(
+        tfe(token)
+            .contentType("application/json")
+            .body(TofuPlanTest.PLAN)
+            .post(plans() + "?cli=opentofu&pull-request=" + pullRequest)
+            .then()
+            .statusCode(201)
+            .extract()
+            .asString());
+  }
+
+  private ValidatableResponse link(String token, String plan, Integer pullRequest) {
+    String query = pullRequest == null ? "" : "&pull-request=" + pullRequest;
+    return tfe(token)
+        .post(plans() + "/" + plan + "/apply?prior-state-version=" + prior + query)
+        .then();
+  }
+
   private static ValidatableResponse createProject(String token, String name) {
     return tfe(token)
         .contentType("application/vnd.api+json")
@@ -296,7 +375,8 @@ class ServiceAccountTokenScopeTest extends DatabaseTest {
   // What the CLI sends for an apply: lock, write the state version, unlock.
   private void apply(String token, String workspace) {
     tfe(token).post(TFE + "workspaces/" + workspace + "/actions/lock").then().statusCode(200);
-    stateVersion(token, workspace).statusCode(201);
+    prior = latest;
+    latest = stateVersion(token, workspace).statusCode(201).extract().path("data.id");
     tfe(token).post(TFE + "workspaces/" + workspace + "/actions/unlock").then().statusCode(200);
   }
 

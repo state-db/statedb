@@ -37,10 +37,17 @@ describe("summarizeChanges", () => {
           "delete-replaced": 1,
           delete: 2,
           update: 3,
+          move: 4,
           same: 5,
         },
       }),
-    ).toEqual({ created: 1, updated: 3, deleted: 2, replaced: 1, unchanged: 5, imported: 0, forgotten: 0 });
+    ).toEqual({ created: 1, updated: 3, deleted: 2, replaced: 1, moved: 4, unchanged: 5, outputs: 0, imported: 0, forgotten: 0 });
+  });
+
+  test("counts outputs the plan changes", () => {
+    const counts = summarizeChanges({ resourceChanges: { same: 3 }, outputChanges: 1 });
+    expect(counts?.outputs).toBe(1);
+    expect(changeTotal(counts!)).toBe(1);
   });
 
   test("counts an import or a discard as one change, and a replacement's own substeps once", () => {
@@ -68,7 +75,7 @@ describe("summarizeChanges", () => {
 
   test("totals what changed, not what stayed", () => {
     expect(
-      changeTotal({ created: 1, updated: 1, deleted: 1, replaced: 1, unchanged: 9, imported: 1, forgotten: 1 }),
-    ).toBe(6);
+      changeTotal({ created: 1, updated: 1, deleted: 1, replaced: 1, moved: 1, unchanged: 9, outputs: 1, imported: 1, forgotten: 1 }),
+    ).toBe(8);
   });
 });

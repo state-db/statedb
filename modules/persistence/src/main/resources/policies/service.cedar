@@ -13,7 +13,8 @@ permit(
     Action::"stack:ReadOnlyAccess",
     Action::"stack:Lock",
     Action::"stack:EncryptSecrets",
-    Action::"stack:Preview"
+    Action::"stack:Preview",
+    Action::"stack:RecordPlan"
   ],
   resource
 );
@@ -25,7 +26,8 @@ permit(
   action in [
     Action::"stack:ReadOnlyAccess",
     Action::"stack:EncryptSecrets",
-    Action::"stack:Preview"
+    Action::"stack:Preview",
+    Action::"stack:RecordPlan"
   ],
   resource
 );

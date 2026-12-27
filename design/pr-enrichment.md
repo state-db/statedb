@@ -75,7 +75,9 @@ own.
 ## Queue lifecycle
 
 The transaction that ends a run enqueues its report: completion, graceful or
-forced cancellation, and forced unlock. A run abandoned through an expired lease
+forced cancellation, and forced unlock. A Terraform plan uploaded from CI is
+recorded as a finished preview and enqueued in the same transaction
+([Terraform backend](terraform-backend.md#plans-from-ci)). A run abandoned through an expired lease
 produces no report. Enqueue reads the tags refreshed when the update started and
 needs all of the following, otherwise it writes nothing:
 
@@ -166,9 +168,18 @@ belong to `Markdown`, so the JSON form of the report keeps the real values.
 `GET /api/updates/{updateId}/report` serves the same report to a reader of the
 stack, as `format=json` (the sanitized model) or `format=markdown`.
 
+The report's last line links the console page and, when the run recorded one,
+the CI run (`WorkspaceRules#ciRun`). That URL comes from the client, so
+`CiRunLinks` accepts only a GitHub Actions run URL on the organization's VCS
+hosts and the renderer emits the link rebuilt from its parts; any other value
+stays out of the report. The Terraform action's own comment carries the same
+report, and after an apply before merge it appends the state version and the
+CI run.
+
 ### Destructive changes
 
-A preview that deletes, replaces, or discards resources opens with a GitHub alert before the change list; the console's
+A preview or plan that deletes, replaces, or discards resources (Terraform
+`forget`) opens with a GitHub alert before the change list; the console's
 preview page shows the same callout above its tabs. Applied runs have none,
 because the callout exists to stop an apply, not to describe one.
 `ChangeReportDeriver` counts the destructive changes over every changed
@@ -177,11 +188,13 @@ ten, stateful first and then in review order. The renderer names those and
 says how many more there are.
 
 `StatefulTypes` is the one list of resource types that hold data, matched by
-type name against the whole Pulumi token. Any stateful delete or replace
+type name: Pulumi tokens against the whole type, and Terraform resource types
+against the part after the provider prefix. Any stateful delete or replace
 turns the alert from `WARNING` into `CAUTION`. `RunChangeDeriver` marks each
 change `stateful` and, for a replacement, records `replaceReasons`: the
 engine's step `keys` (the provider's `replaces`), then every other path whose
-diff kind forces replacement. The report keeps three reasons and the count of the rest.
+diff kind forces replacement, which for a Terraform plan comes from
+`replace_paths`. The report keeps three reasons and the count of the rest.
 Names, types, and reasons pass through `ReportText` and are emitted as code
 spans, and the callout is one budgeted section, so it appears whole or not at
 all.

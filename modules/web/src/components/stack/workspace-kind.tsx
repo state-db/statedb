@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 
 import { maskSecrets, type StackTab } from "@/components/stack/stack-model";
-import type { PulumiResource, StackDetail, UpdateHistoryRow } from "@/lib/api";
+import type { CiRun, PulumiResource, StackDetail, UpdateHistoryRow } from "@/lib/api";
 
 type Checkpoint = { version: number; deployment: Record<string, unknown> };
 
@@ -42,6 +42,10 @@ export interface WorkspaceKindRules {
   /** Runs record engine events, so they have a log and configuration. */
   runLog: boolean;
   filtersRunsByKind: boolean;
+  /** Runs carry the commit, pull request, and plan they were reviewed with. */
+  planReview: boolean;
+  /** What names a run's CI run beside its link: the CI system, or the workflow and job. */
+  ciRunCaption(run: CiRun): string | null;
   settingsSection: "compaction" | "connect";
   emptyResourcesHint: string;
   emptyOutputsHint: string;
@@ -93,6 +97,9 @@ export const PULUMI_WORKSPACE: WorkspaceKindRules = {
       : `Open ${capitalize(row.kind)} (v${row.version})`,
   runLog: true,
   filtersRunsByKind: true,
+  planReview: false,
+  // The Pulumi CLI reports its CI system but not the workflow or job.
+  ciRunCaption: (run) => run.system,
   settingsSection: "compaction",
   emptyResourcesHint: "Run pulumi up on this stack to deploy resources.",
   emptyOutputsHint: "Export values with pulumi.export(...).",
@@ -153,6 +160,8 @@ export const TOFU_WORKSPACE: WorkspaceKindRules = {
       : `Open State (v${row.version})`,
   runLog: false,
   filtersRunsByKind: false,
+  planReview: true,
+  ciRunCaption: (run) => [run.workflow, run.job].filter(Boolean).join(" / ") || null,
   settingsSection: "connect",
   emptyResourcesHint: "Run terraform apply in this workspace to deploy resources.",
   emptyOutputsHint: "Declare output blocks in the configuration.",

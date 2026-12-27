@@ -327,6 +327,12 @@ function ChangeSummary({ summary }: { summary: UpdateHistoryRow["summary"] }) {
         </SdkToneBadge>
       )}
       {counts.deleted > 0 && <SdkToneBadge tone="destructive">-{counts.deleted}</SdkToneBadge>}
+      {counts.moved > 0 && (
+        <SdkToneBadge tone="muted">
+          →{counts.moved}
+          <span className="sr-only"> moved</span>
+        </SdkToneBadge>
+      )}
       {counts.imported > 0 && (
         <SdkToneBadge tone="muted" className="font-sans">
           {counts.imported} imported
@@ -335,6 +341,11 @@ function ChangeSummary({ summary }: { summary: UpdateHistoryRow["summary"] }) {
       {counts.forgotten > 0 && (
         <SdkToneBadge tone="muted" className="font-sans">
           {counts.forgotten} forgotten
+        </SdkToneBadge>
+      )}
+      {counts.outputs > 0 && (
+        <SdkToneBadge tone="warning" className="font-sans">
+          {counts.outputs} {counts.outputs === 1 ? "output" : "outputs"} changed
         </SdkToneBadge>
       )}
     </span>

@@ -27,7 +27,7 @@ import java.util.UUID;
  * @param version applied-update version, or null for a dry run, which has none
  * @param coordinates org/project/stack names, sanitized — they are user-chosen too
  * @param tool the CLI that ran it: {@code Pulumi}, {@code Terraform} or {@code OpenTofu}
- * @param kind the operation kind ({@code preview}, {@code update}, ...)
+ * @param kind the operation kind ({@code preview}, {@code update}, a Terraform {@code plan}, ...)
  * @param status the run's terminal (or in-progress) status
  * @param dryRun whether this was a preview pass
  * @param result the engine's own result from its summary event, absent when the run has no summary
@@ -133,6 +133,7 @@ public record ChangeReport(
     REPLACE("±", "replace", 1),
     SAME("=", "unchanged", 4),
     /** A change outside the five, such as an import or a refresh. */
+    MOVE("→", "move", 4),
     OTHER("?", "other", 4);
 
     private final String glyph;
@@ -171,6 +172,7 @@ public record ChangeReport(
         case DELETE -> DELETE;
         case SAME -> SAME;
         case REPLACE -> REPLACE;
+        case MOVE -> MOVE;
         default -> !op.isChange() ? null : op.isReplacementSubstep() ? REPLACE : OTHER;
       };
     }
@@ -266,6 +268,7 @@ public record ChangeReport(
    * @param op what the engine did, or is going to do, to it
    * @param properties the changed property paths, sorted, bounded
    * @param propertiesTruncated whether more paths changed than are carried here
+   * @param movedFrom the name the resource had before a planned move, sanitized, or null
    */
   public record ResourceChange(
       String urn,
@@ -273,12 +276,15 @@ public record ChangeReport(
       String name,
       Op op,
       List<PropertyChange> properties,
-      boolean propertiesTruncated) {
+      boolean propertiesTruncated,
+      String movedFrom) {
 
     public ResourceChange {
       urn = ReportText.requireNeutralized(urn, ReportLimits.MAX_FIELD_CODE_POINTS, "urn");
       type = ReportText.requireNeutralized(type, ReportLimits.MAX_FIELD_CODE_POINTS, "type");
       name = ReportText.requireNeutralized(name, ReportLimits.MAX_FIELD_CODE_POINTS, "name");
+      movedFrom =
+          ReportText.requireNeutralized(movedFrom, ReportLimits.MAX_FIELD_CODE_POINTS, "movedFrom");
       properties = properties == null ? List.of() : List.copyOf(properties);
     }
   }
@@ -354,6 +360,8 @@ public record ChangeReport(
     REMOVE_PENDING_REPLACE("remove-pending-replace"),
     IMPORT("import"),
     IMPORT_REPLACEMENT("import-replacement"),
+    /** A Terraform resource whose address changes and nothing else; not a Pulumi step. */
+    MOVE("move"),
     DIFF("diff"),
     EXTEND_PARAMETERIZE("extend-parameterize"),
     /** An op this build does not know. A newer CLI's addition, or a malformed event. */

@@ -93,7 +93,9 @@ public class UpdateReportResource {
             .derive(ref, update, stream.events(), limits, rules)
             .withTruncated(stream.truncated());
 
-    Object payload = json ? report : renderer.render(report, consoleLink(ref, update), limits);
+    URI ciRun = rules.ciRun(ref, update).map(run -> URI.create(run.url())).orElse(null);
+    Object payload =
+        json ? report : renderer.render(report, consoleLink(ref, update), ciRun, limits);
     return Response.ok(payload, MediaType.APPLICATION_JSON_TYPE).build();
   }
 

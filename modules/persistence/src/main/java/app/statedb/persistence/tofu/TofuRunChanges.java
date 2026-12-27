@@ -7,11 +7,13 @@ import app.statedb.persistence.report.SecretSentinel;
 import app.statedb.persistence.report.StatefulTypes;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 
 /** The changes a Terraform run made, in the model the console renders for Pulumi runs. */
@@ -19,50 +21,110 @@ public final class TofuRunChanges {
 
   private TofuRunChanges() {}
 
+  /**
+   * What the plan applied by the run named for one resource. The state still decides what happened:
+   * a planned action shows only when the state carries its effect.
+   *
+   * @param op a replace, import, forget or read; any other action is read from the state alone
+   * @param movedFrom the URN the resource moved from, or null
+   * @param replacing the attributes that forced a replacement
+   */
+  public record Planned(ChangeReport.Op op, String movedFrom, Set<String> replacing) {
+
+    public Planned {
+      replacing = replacing == null ? Set.of() : Set.copyOf(replacing);
+    }
+  }
+
   public static RunChanges between(
       Optional<TofuStateDocument> before,
       Optional<TofuStateDocument> after,
       String workspace,
       int maxSecretScanDepth) {
+    return between(before, after, workspace, maxSecretScanDepth, Map.of());
+  }
+
+  /** As above, with the plan's named changes by URN; a missing plan reads the states alone. */
+  public static RunChanges between(
+      Optional<TofuStateDocument> before,
+      Optional<TofuStateDocument> after,
+      String workspace,
+      int maxSecretScanDepth,
+      Map<String, Planned> plan) {
     Map<String, JsonNode> old = resources(before, workspace);
     Map<String, JsonNode> current = resources(after, workspace);
     Map<String, JsonNode> oldRaw = raw(before, workspace);
     Map<String, JsonNode> currentRaw = raw(after, workspace);
+    // The plan names a retyped resource under its new type, so fall back to the address.
+    Map<String, Planned> byAddress = new HashMap<>();
+    plan.forEach(
+        (urn, planned) -> byAddress.putIfAbsent(RunChangeDeriver.resourceName(urn), planned));
     List<RunChanges.ResourceChange> changed = new ArrayList<>();
     List<RunChanges.ResourceChange> unchanged = new ArrayList<>();
+    List<String> moved = new ArrayList<>();
     int sequence = 0;
     for (Map.Entry<String, JsonNode> entry : current.entrySet()) {
-      JsonNode previous = old.get(entry.getKey());
+      String urn = entry.getKey();
+      Planned planned = plan.getOrDefault(urn, byAddress.get(RunChangeDeriver.resourceName(urn)));
+      String source =
+          old.containsKey(urn) || planned == null ? null : oldUrn(planned.movedFrom(), old);
+      boolean movedHere = source != null && !current.containsKey(source) && !moved.contains(source);
+      if (movedHere) {
+        moved.add(source);
+      }
+      String oldUrn = movedHere ? source : urn;
+      JsonNode previous = old.get(oldUrn);
       JsonNode next = entry.getValue();
+      boolean replaced =
+          previous != null && planned != null && planned.op() == ChangeReport.Op.REPLACE;
       List<RunChanges.PropertyChange> properties =
           properties(
               previous == null ? null : previous.path("outputs"),
               next.path("outputs"),
-              oldRaw.get(entry.getKey()),
-              currentRaw.get(entry.getKey()),
+              oldRaw.get(oldUrn),
+              currentRaw.get(urn),
+              replaced ? planned.replacing() : Set.of(),
               maxSecretScanDepth);
+      ChangeReport.Op planOp = planned == null ? null : planned.op();
       ChangeReport.Op op =
           previous == null
-              ? ChangeReport.Op.CREATE
-              : properties.isEmpty() ? ChangeReport.Op.SAME : ChangeReport.Op.UPDATE;
-      RunChanges.ResourceChange change = change(sequence++, entry.getKey(), next, op, properties);
+              ? planOp == ChangeReport.Op.IMPORT ? ChangeReport.Op.IMPORT : ChangeReport.Op.CREATE
+              : properties.isEmpty()
+                  ? movedHere ? ChangeReport.Op.MOVE : ChangeReport.Op.SAME
+                  : replaced ? ChangeReport.Op.REPLACE : ChangeReport.Op.UPDATE;
+      Set<String> reasons =
+          op == ChangeReport.Op.REPLACE
+              ? replaceReasons(planned.replacing(), properties)
+              : Set.of();
+      RunChanges.ResourceChange change =
+          change(sequence++, urn, next, op, properties, reasons, movedHere ? source : null);
       (op == ChangeReport.Op.SAME ? unchanged : changed).add(change);
     }
     for (Map.Entry<String, JsonNode> entry : old.entrySet()) {
-      if (!current.containsKey(entry.getKey())) {
+      if (!current.containsKey(entry.getKey()) && !moved.contains(entry.getKey())) {
         JsonNode previous = entry.getValue();
+        Planned planned =
+            plan.getOrDefault(
+                entry.getKey(), byAddress.get(RunChangeDeriver.resourceName(entry.getKey())));
+        ChangeReport.Op op =
+            planned != null && planned.op() == ChangeReport.Op.DISCARD
+                ? ChangeReport.Op.DISCARD
+                : ChangeReport.Op.DELETE;
         changed.add(
             change(
                 sequence++,
                 entry.getKey(),
                 previous,
-                ChangeReport.Op.DELETE,
+                op,
                 properties(
                     previous.path("outputs"),
                     null,
                     oldRaw.get(entry.getKey()),
                     null,
-                    maxSecretScanDepth)));
+                    Set.of(),
+                    maxSecretScanDepth),
+                Set.of(),
+                null));
       }
     }
     return new RunChanges(
@@ -75,6 +137,31 @@ public final class TofuRunChanges {
             rawOutputs(before),
             rawOutputs(after),
             maxSecretScanDepth));
+  }
+
+  // The plan's forcing attributes, minus any whose value the state masks.
+  private static Set<String> replaceReasons(
+      Set<String> replacing, List<RunChanges.PropertyChange> properties) {
+    Set<String> reasons = new TreeSet<>();
+    for (String path : replacing) {
+      String top = path.split("[.\\[]", 2)[0];
+      if (properties.stream().anyMatch(p -> p.path().equals(top) && !p.secret())) {
+        reasons.add(path);
+      }
+    }
+    return reasons;
+  }
+
+  // The plan names the old address under the new type, so match the old state by address.
+  private static String oldUrn(String planned, Map<String, JsonNode> old) {
+    if (planned == null || old.containsKey(planned)) {
+      return planned;
+    }
+    String address = RunChangeDeriver.resourceName(planned);
+    return old.keySet().stream()
+        .filter(urn -> RunChangeDeriver.resourceName(urn).equals(address))
+        .findFirst()
+        .orElse(null);
   }
 
   private static Map<String, JsonNode> resources(
@@ -110,7 +197,9 @@ public final class TofuRunChanges {
       String urn,
       JsonNode resource,
       ChangeReport.Op op,
-      List<RunChanges.PropertyChange> properties) {
+      List<RunChanges.PropertyChange> properties,
+      Set<String> replaceReasons,
+      String movedFrom) {
     String type = resource.path("type").asText();
     return new RunChanges.ResourceChange(
         sequence,
@@ -120,12 +209,18 @@ public final class TofuRunChanges {
         op.wireValue(),
         properties,
         StatefulTypes.matches(type),
-        List.of());
+        List.copyOf(replaceReasons),
+        movedFrom);
   }
 
   // Raw values decide what changed, so a rotated secret shows; only masked values are returned.
   private static List<RunChanges.PropertyChange> properties(
-      JsonNode before, JsonNode after, JsonNode rawBefore, JsonNode rawAfter, int maxDepth) {
+      JsonNode before,
+      JsonNode after,
+      JsonNode rawBefore,
+      JsonNode rawAfter,
+      Set<String> replacing,
+      int maxDepth) {
     List<RunChanges.PropertyChange> properties = new ArrayList<>();
     for (String key : keys(before, after)) {
       JsonNode old = before == null ? null : before.get(key);
@@ -137,10 +232,11 @@ public final class TofuRunChanges {
         old = old == null ? null : TofuStateDocument.secret();
         next = next == null ? null : TofuStateDocument.secret();
       }
+      ChangeReport.DiffKind kind = diffKind(old, next);
       properties.add(
           new RunChanges.PropertyChange(
               key,
-              diffKind(old, next).wireValue(),
+              (replacing.contains(key) ? forcingReplacement(kind) : kind).wireValue(),
               false,
               SecretSentinel.containsSecret(old, maxDepth)
                   || SecretSentinel.containsSecret(next, maxDepth),
@@ -227,6 +323,15 @@ public final class TofuRunChanges {
       return ChangeReport.DiffKind.ADD;
     }
     return next == null ? ChangeReport.DiffKind.DELETE : ChangeReport.DiffKind.UPDATE;
+  }
+
+  private static ChangeReport.DiffKind forcingReplacement(ChangeReport.DiffKind kind) {
+    return switch (kind) {
+      case ADD -> ChangeReport.DiffKind.ADD_REPLACE;
+      case DELETE -> ChangeReport.DiffKind.DELETE_REPLACE;
+      case UPDATE -> ChangeReport.DiffKind.UPDATE_REPLACE;
+      default -> kind;
+    };
   }
 
   private static TreeSet<String> keys(JsonNode before, JsonNode after) {

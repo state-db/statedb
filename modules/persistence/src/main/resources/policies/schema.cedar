@@ -2,7 +2,7 @@
 // `guest` is the additive-only base tier — it matches no static policy; the
 // share-template guard keys on it ("any human member"). `admin` is the
 // break-glass role and inherits from nothing. A service-account token holds `service`
-// (deploy) or `service_preview` (preview only); `service_stack_lifecycle` marks a
+// (deploy) or `service_preview` (preview and plan only); `service_stack_lifecycle` marks a
 // deploy token's lifecycle profile and grants nothing alone.
 entity Role in [Role];
 
@@ -113,6 +113,12 @@ action "stack:Rename" in ["stack:WriteAccess"] appliesTo {
 
 // Starts and leases a Pulumi preview, which records update history but never writes state.
 action "stack:Preview" in ["stack:WriteAccess"] appliesTo {
+  principal: [User],
+  resource: [Stack]
+};
+
+// Records a Terraform plan for review; it writes plan history and can queue a PR report.
+action "stack:RecordPlan" in ["stack:WriteAccess"] appliesTo {
   principal: [User],
   resource: [Stack]
 };

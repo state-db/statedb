@@ -164,8 +164,8 @@ class StateChangeAuditTest extends DatabaseTest {
     assertEquals("network", moved.detail.path("to").asText());
 
     UUID stackId = TofuIds.parseWorkspace(id).orElseThrow();
-    repositories.link(stackId, "acme/infra", "net");
-    repositories.link(stackId, "acme/infra", "net");
+    repositories.link(stackId, null, "acme/infra", "net");
+    repositories.link(stackId, null, "acme/infra", "net");
     AuditEvent linked = AuditEvents.only(AuditAction.REPOSITORY_SET);
     assertEquals("acme/infra", linked.detail.path("repository").asText());
     repositories.unlink(stackId);

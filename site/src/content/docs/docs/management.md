@@ -130,7 +130,8 @@ When an organization connects the statedb GitHub App on the **Integrations**
 page, statedb comments a report on a pull request when a preview or update runs
 on its head commit and the stack's `vcs:*` tags name its repository. Pulumi
 records the commit when it recognizes the CI system, or from the `PULUMI_CI_*`
-variables when `PULUMI_CI_SYSTEM` is set.
+variables when `PULUMI_CI_SYSTEM` is set. Terraform and OpenTofu plans are reported through the
+[GitHub Action](/docs/terraform/#cicd-with-github-actions).
 
 When a preview deletes, replaces, or discards resources, the report and the
 preview's console page open with a callout above the change list. It counts
@@ -144,7 +145,7 @@ in [`StatefulTypes`](https://github.com/state-db/statedb/blob/main/modules/persi
 
 To keep a reviewed preview from turning into an unreviewed `pulumi up`:
 
-- Run pull request previews with a **Preview only** service token,
+- Run pull request previews with a **Preview and plan only** service token,
   which cannot lock or write state.
 - Keep the deploy token as a secret of a GitHub environment that only the
   default branch can deploy to, with required reviewers, and run `pulumi up` in

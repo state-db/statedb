@@ -38,6 +38,122 @@ and `terraform-version: latest`. Both CLIs therefore run `plan` and `apply` on
 the client with any CLI version, and use state-db only to read, lock, and write
 state.
 
+### Plans from CI
+
+Because plans run on the client, state-db sees a plan only when CI uploads one.
+The `actions/terraform` GitHub Action runs the workflow; its routes are a
+state-db addition, as HCP Terraform has no plan upload.
+
+- `POST .../workspaces/{workspace}/plans` needs `stack:RecordPlan`, which a
+  preview-only service token holds, so pull-request CI can plan with
+  `-lock=false` and a token that cannot lock or write state. It takes the
+  `terraform show -json`
+  rendering of a saved plan. The action sends only `resource_changes` and
+  `output_changes`; variables, prior state and configuration stay on the
+  runner. `TofuPlan` converts the plan to the engine events a Pulumi preview
+  stores: a `resourcePre` step per resource change (unchanged resources by name
+  only; a resource whose only change is its address, from a `moved` block, is
+  a `move` step naming its `previous_address`), a `resOutputs` event on the `tofu:workspace` root carrying output
+  changes, and a summary. Sensitive values become the secret sentinel and
+  `after_unknown` values the unknown sentinel before any event is built. The
+  plan body is not stored.
+- `TofuPlanRecorder` writes a succeeded `preview` update with `dry_run` set, so
+  the console's preview route and `RunChangeDeriver` read it unchanged. Output
+  kinds come from the plan's actions (`outputDiffs`), because masked values
+  cannot show a sensitive change. `commit`, `pull-request` and `repository`
+  fill the same `git.head`, `ci.pr.*` and `vcs:*` keys the Pulumi CLI sends,
+  with `vcs:kind` set to `vcs-host` (`github.com` when omitted). A repository
+  on a host that `CiRunLinks#host` does not accept, the run-link rule below, is
+  dropped. The update is queued for a [PR report](pr-enrichment.md) when the
+  organization has a GitHub connection. The response carries the rendered
+  report and whether it was queued, so the action comments with the workflow's
+  `GITHUB_TOKEN` when no GitHub App is connected. As with Pulumi tags, any
+  caller allowed to upload can name the repository.
+- `metadata.plan.digest` is an HMAC-SHA256 of the plan's canonical changes:
+  for each changing resource and output, its actions, `before`, `after`,
+  `after_unknown` and `replace_paths`, unmasked. Its key is derived from the
+  service secrets keyset, so the digest is as hard to reverse as a stored
+  Pulumi secret is to read, and a changed sensitive value changes it. The
+  client request id is built from the digest, commit, pull request, repository
+  and run, so a retried upload returns the first, a concurrent duplicate is
+  retried into it, and the same plan on two pull requests is recorded for each.
+- Before an apply, `verify=true` also needs `stack:Lock`, since it gates the
+  apply. It records the fresh plan with `metadata.plan.verifies` (the reviewed
+  plan) and `matches`, and returns 409 unless the reviewed plan was never
+  applied and the digests are equal. A reviewed plan counts as applied when an
+  apply is linked to it or to a plan verified against it; that 409 names the
+  first such apply (`applied-version`, `applied-commit`, and its console and CI
+  run links). What the check compares against, and whether it approves the
+  run, depends on the apply:
+
+  | Apply | Reviewed plan | Approval |
+  | --- | --- | --- |
+  | Promotion, `plan=id` | A review plan of this workspace that names no pull request, so promotion cannot skip a pull request's head and state checks | One CI run per reviewed plan; a check from another run, or from a job without a run, is refused with `plan already approved` |
+  | Before merge, `pull-request=n&head=sha` | The newest plan for that commit, so a push after the review is refused | As for promotion |
+  | On merge, `pull-request=n` | The newest plan reviewed on the pull request | Not limited to one run: a run before merge that stopped short of applying does not hold back the merge check. When the merge commit plans no further changes, the action's merge job notes the earlier apply on the pull request instead of failing |
+
+  Only a passing check that makes changes is marked approved (`approved`) for
+  its CI run (`run`, the run URL without its attempt); a plan with no changes is
+  never applied or linked, so it is not approved. Checks lock the reviewed
+  plan's row first, so two concurrent runs cannot both be approved for a
+  promotion or a head, and a rerun of the approved run can retry a failed
+  apply. The request id is the digest, commit, pull request, repository, the
+  reviewed plan and the run, so a retry returns the first record and the same
+  fresh plan verified against two reviews is two records; without a run there
+  is no request id. Each plan stores the repository (`repository`,
+  `host/owner/name` as the client named it) and CI run (`run`) the client sent,
+  on any host, so plans from a GitHub Enterprise Server host without a
+  connection are still matched to their pull request's repository and run,
+  though their links are dropped. Applying the saved plan from the review
+  instead would need the plan file, which holds secrets, to be kept between
+  workflow runs. A verified plan is not reported to the pull request.
+- `POST .../plans/{id}/apply` (`stack:Lock`) links an apply to plan `id`,
+  writing `metadata.plan.applied`, `matches`, and the commit and pull request.
+  `prior-state-version` names the state version the apply started from
+  (`none` for none), which the action reads just before `apply`; a write after
+  it would make the saved plan stale. `TofuStateWriter` stores the workspace
+  lock each state version was written under (`metadata.lock`), and the CLI
+  writes all of one apply's snapshots under one lock, so the apply is the writes
+  after the prior version under the first one's lock; another job's later apply
+  with the same token is never linked. Planning and applying use different
+  tokens, so the link checks the plan and the apply instead of the token: the
+  plan was uploaded for this workspace and for the same pull request as the
+  call (or neither names one, as for a promoted plan), and a verified plan was
+  approved; the apply was started by the caller's identity, finished after the
+  plan, and is linked once; and neither plan `id` nor the plan it verifies was
+  linked before. Approval admits a run to link; the link is what records the
+  apply, and a reviewed plan is linked once. A 409 names the failed check. The console shows the link on the run page; the digest is
+  never returned. When the call names `repository` (and `root`, the
+  configuration's directory in it), `TofuWorkspaceRepository` sets the
+  workspace's `vcs:kind`, `vcs:owner`, `vcs:repo` and `vcs:root` tags, which
+  place it in the console's tree; `vcs-host` is accepted as for a plan, and a
+  console edit keeps the workspace's host. A plan upload never sets them, so a pull
+  request cannot move a workspace in the tree.
+- Plan, verify, apply-link calls take `run-url`, `workflow` and
+  `job`. `CiRunLinks` keeps the URL only when it is an `https` GitHub Actions
+  run (`/{owner}/{repo}/actions/runs/{id}[/attempts/{n}]`) on `github.com` or
+  an enabled `vcs_connections` host of the organization, rebuilt from those
+  parts; anything else is dropped without failing the upload. The action
+  builds the URL from `GITHUB_SERVER_URL`, so GitHub Enterprise Server runs
+  link once their host is a connection; `VcsAppRegistry` creates only the
+  `github.com` connection. The Pulumi CLI always reports a `github.com` URL
+  (`ci.build.url`), so a Pulumi run from GitHub Enterprise Server links to
+  `github.com`. Reports are queued only for a connection a `ReportPublisher`
+  supports, so the action comments itself for any other host. It is stored as
+  `ci.build.url`, the key the Pulumi CLI fills from its CI detection, beside
+  `ci.workflow` and `ci.job`. `WorkspaceRules#ciRun` revalidates it on read
+  for both kinds, and the run response's `ciRun` and the reports' link come
+  from it.
+- Pull request sandboxes are ordinary workspaces. The action creates one
+  through `POST /organizations/{org}/workspaces` before `init`, because the
+  `cloud` backend does not create a workspace that only `TF_WORKSPACE` names
+  (`validWorkspaceEnvVar`), and deletes it with `actions/safe-delete` after
+  `destroy`. A `stack_lifecycle` token scoped to the sandbox name pattern is
+  what keeps sandbox jobs off other workspaces; the server has no sandbox
+  marker. The default name, `pr-{owner}_{repo}-{number}`, holds the repository
+  (an owner has no `_`, so no two repositories on one host share a name), and
+  `destroy-sandbox` reads the pull request and leaves an open one's sandbox.
+
 ## Request flow
 
 ```text
@@ -279,7 +395,8 @@ and refuses with 409 when a newer version has been written since.
 | Set or clear a workspace's repository in the console | `stack:Rename` |
 | Read workspace, current or listed state versions, output list | `stack:Read` |
 | Download state, read a sensitive output | `stack:DecryptSecrets` |
-| Lock, unlock, upload state, update settings | `stack:Lock` |
+| Upload a plan for review | `stack:RecordPlan` |
+| Lock, unlock, upload state or a merge plan, update settings | `stack:Lock` |
 | Force-unlock another user's lock | `stack:Unlock` |
 | Roll back to an earlier state version | `stack:Rollback` and `stack:Lock` |
 | Delete workspace | `stack:Delete` |
@@ -312,8 +429,9 @@ in any project.
 Terraform pages live under `/console/{org}/-/`: a workspace at
 `workspaces/{name}`, its applied runs at `runs/{version}`, and plans at
 `plans/{id}`. The console API addresses a workspace as `/api/workspaces/{org}/-/{name}`.
-`WorkspaceRules#consolePath` and `#runConsolePath` build every server-side link.
-`-` is reserved as a Pulumi project name.
+`WorkspaceRules#consolePath` and `#runConsolePath` build every server-side link,
+including PR reports and the plan API's console link. `-` is reserved as a
+Pulumi project name.
 
 The stack detail endpoint renders the current state in the console's resource
 shape (`TofuStateDocument#consoleResources`): a `tofu:workspace` root that
@@ -352,7 +470,8 @@ The CLIs send no apply events, so an applied run's changes are the difference
 between its state version and the one before it (`TofuRunChanges`). Values are
 compared unmasked, so a changed sensitive value is reported, and returned
 masked. Runs have no log, configuration, or options; the console names applied
-runs `State vN` and uploaded plans `Plan`.
+runs `State vN` and uploaded plans `Plan`, and PR reports title them
+`Terraform plan` or `OpenTofu plan`.
 
 ## Not implemented
 
@@ -369,5 +488,14 @@ runs `State vN` and uploaded plans `Plan`.
 in Terraform and OpenTofu makes it (`internal/cloud`, go-tfe v1.101.0 and
 v1.112.0). `TofuStateDocumentTest` pins the console rendering and secret
 masking, and `TofuConsoleRunsTest` the run changes, redacted export, and
-`account/details`. `TerraformCliSmokeIT` in `pulumi-cli-smoke` runs the real
-Terraform and OpenTofu CLIs against the application, including `login`.
+`account/details`, plan uploads, verification, and their PR report.
+`TofuPlanTest` pins plan conversion and masking, and `TofuPlanPromotionTest`
+promotion by plan id, head-commit matching, the apply-link checks and run-link
+validation. `TerraformCliSmokeIT` in `pulumi-cli-smoke` runs the real Terraform and
+OpenTofu CLIs against the application, including `login`, applying a saved
+plan, and the action's script planning, verifying and applying on merge, by
+plan id and before merge (including a push while the job plans and a merge
+that plans further changes), refusing fork pull requests, running a sandbox
+from creation to deletion.
+`GitHubStub` stands in for the GitHub REST calls the script makes; they are
+not exercised against GitHub itself.

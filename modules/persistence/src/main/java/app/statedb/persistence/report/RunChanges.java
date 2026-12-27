@@ -24,6 +24,7 @@ public record RunChanges(
     outputs = outputs == null ? List.of() : List.copyOf(outputs);
   }
 
+  /** {@code movedFrom} is the URN the resource had before a planned move, or null. */
   public record ResourceChange(
       int sequence,
       String urn,
@@ -32,7 +33,8 @@ public record RunChanges(
       String op,
       List<PropertyChange> properties,
       boolean stateful,
-      List<String> replaceReasons) {
+      List<String> replaceReasons,
+      String movedFrom) {
 
     public ResourceChange {
       properties = properties == null ? List.of() : List.copyOf(properties);

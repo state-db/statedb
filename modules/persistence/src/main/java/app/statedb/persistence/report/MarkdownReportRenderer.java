@@ -25,8 +25,8 @@ import java.util.Locale;
  * <p><b>Every state-derived fragment is emitted as code.</b> Headings and counts use {@link
  * Markdown#code}; resource lines use a fenced {@link Markdown#diffBlock} so GitHub applies its
  * native diff colors. That is the render-time half of the sanitization contract — see {@link
- * Markdown} for why code rather than character-class escaping. The only link emitted is the console
- * link the caller supplied; nothing from state ever becomes a link target.
+ * Markdown} for why code rather than character-class escaping. The only links emitted are the
+ * console and CI run links the caller supplied; nothing from state ever becomes a link target.
  *
  * <p><b>No property values.</b> The report does not carry them (see {@link ChangeReport}), so this
  * renderer could not emit one if it tried. Rows are paths and change kinds.
@@ -59,13 +59,21 @@ public class MarkdownReportRenderer {
    * Markdown#isEmittableLink}.
    */
   public RenderedReport render(ChangeReport report, URI consoleLink, ReportLimits limits) {
+    return render(report, consoleLink, null, limits);
+  }
+
+  /** Renders {@code report}, linking the CI run the caller rebuilt from an accepted URL. */
+  public RenderedReport render(
+      ChangeReport report, URI consoleLink, URI ciRunLink, ReportLimits limits) {
     String title = title(report);
     String summaryLine = summaryLine(report);
 
-    String link =
+    String console =
         Markdown.isEmittableLink(consoleLink)
             ? "**" + Markdown.link(linkLabel(report), consoleLink) + "**"
             : null;
+    String ciRun = Markdown.isEmittableLink(ciRunLink) ? Markdown.link("CI run", ciRunLink) : null;
+    String link = console == null ? ciRun : ciRun == null ? console : console + " · " + ciRun;
 
     boolean linkOmitted = link != null && tailBytes(link) > limits.maxBodyBytes();
     if (linkOmitted) {
@@ -136,7 +144,12 @@ public class MarkdownReportRenderer {
   }
 
   private static String linkLabel(ChangeReport report) {
-    return report.dryRun() ? "View full preview in state-db →" : "View full run in state-db →";
+    if (!report.dryRun()) {
+      return "View full run in state-db →";
+    }
+    return "plan".equals(report.kind())
+        ? "View full plan in state-db →"
+        : "View full preview in state-db →";
   }
 
   private static String stackPath(ChangeReport report) {
@@ -209,7 +222,9 @@ public class MarkdownReportRenderer {
     if (destructive.stateful() > 0) {
       int stateful = destructive.stateful();
       callout
-          .append("> [!CAUTION]\n> **This preview deletes or replaces ")
+          .append("> [!CAUTION]\n> **This ")
+          .append("plan".equals(report.kind()) ? "plan" : "preview")
+          .append(" deletes or replaces ")
           .append(stateful)
           .append(stateful == 1 ? " stateful resource" : " stateful resources")
           .append(". Data in ")
@@ -296,6 +311,9 @@ public class MarkdownReportRenderer {
 
   private String row(ResourceChange resource) {
     StringBuilder properties = new StringBuilder();
+    if (resource.movedFrom() != null) {
+      properties.append("moved from ").append(Markdown.diffToken(resource.movedFrom()));
+    }
     for (PropertyChange property : resource.properties()) {
       if (properties.length() > 0) {
         properties.append(", ");
@@ -345,6 +363,7 @@ public class MarkdownReportRenderer {
       case REPLACE -> "±";
       case REFRESH -> "r";
       case IMPORT -> "i";
+      case MOVE -> "m";
       default -> "?";
     };
   }
