@@ -3,6 +3,7 @@ package app.statedb.pulumiclismoke;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -12,10 +13,14 @@ import app.statedb.persistence.identity.Organization;
 import app.statedb.persistence.identity.User;
 import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.stack.Stack;
+import app.statedb.persistence.tofu.TofuIds;
 import app.statedb.persistence.tofu.TofuStateVersion;
 import app.statedb.persistence.tofu.TofuWorkspaceLookup;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.testsupport.TestIdentity;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -26,11 +31,15 @@ import jakarta.persistence.EntityManager;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URL;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -71,6 +80,8 @@ class TerraformCliSmokeIT {
   @Inject EntityManager em;
 
   @Inject TofuWorkspaceLookup lookup;
+
+  private static final ObjectMapper JSON = new ObjectMapper();
 
   private GenericContainer<?> cli;
 
@@ -143,8 +154,274 @@ class TerraformCliSmokeIT {
     assertEquals(2, (int) latest("vault").resourceCount);
 
     // State commands send the full rendering too, so the count follows them.
+    TofuStateVersion encrypted = latest("vault");
+    String outputsBefore = run("/work/vault", "tofu output -json").getStdout();
     run("/work/vault", "tofu state rm terraform_data.secret");
     assertEquals(1, (int) latest("vault").resourceCount);
+
+    // The API restore refuses encrypted state, so a forced state upload writes the old bytes. The
+    // API reads outputs from a rendering, not from ciphertext, so without one it reports none.
+    forceWrite("vault", encrypted, false);
+    assertTrue(run("/work/vault", "tofu output -raw cidr").getStdout().contains("No outputs"));
+    forceWrite("vault", encrypted, true);
+    assertTrue(
+        run("/work/vault", "tofu state list").getStdout().contains("terraform_data.secret"),
+        "the restored state has its resource again");
+    assertEquals(outputsBefore, run("/work/vault", "tofu output -json").getStdout());
+    assertFalse(latest("vault").redactedState.toString().contains("hunter2"));
+    assertNull(latest("vault").resourceCount, "the outputs rendering carries no resource count");
+    Container.ExecResult clean =
+        attempt("/work/vault", "tofu plan -input=false -detailed-exitcode");
+    assertEquals(0, clean.getExitCode(), clean::getStdout);
+
+    // A readable version of a workspace that was encrypted since cannot be restored through the
+    // API or the CLI: state push cannot lower the serial, and a failed push keeps the lock.
+    String host = HOST + ":" + httpsUrl.getPort();
+    run("/work/migrate", "tofu init -input=false");
+    run("/work/migrate", "tofu apply -auto-approve -input=false");
+    TofuStateVersion readable = latest("migrate");
+    useMigrateConfig(host, true, true);
+    run("/work/migrate", "tofu apply -auto-approve -input=false");
+    TofuStateVersion ciphertext = latest("migrate");
+    assertTrue(encrypted(ciphertext), "the apply encrypted the workspace");
+
+    String migrate = workspaceId("migrate");
+    assertEquals(200, tfe("POST", "workspaces/" + migrate + "/actions/lock", "").statusCode());
+    assertEquals(
+        422,
+        tfe("PATCH", "workspaces/" + migrate + "/state-versions", rollbackBody(readable))
+            .statusCode());
+    assertEquals(200, tfe("POST", "workspaces/" + migrate + "/actions/unlock", "").statusCode());
+    cli.copyFileToContainer(Transferable.of(readable.state), "/work/migrate/old.tfstate");
+    Container.ExecResult push = attempt("/work/migrate", "tofu state push old.tfstate");
+    assertTrue(push.getStderr().contains("over newer state"), push::getStderr);
+    assertEquals(0, lockCount("migrate"));
+    Container.ExecResult forcedPush =
+        attempt("/work/migrate", "tofu state push -force old.tfstate");
+    assertTrue(forcedPush.getStderr().contains("does not follow"), forcedPush::getStderr);
+    assertEquals(ciphertext.id, latest("migrate").id, "the refused pushes left the state alone");
+    assertEquals(1, lockCount("migrate"), "the failed push keeps its lock");
+    run("/work/migrate", "tofu force-unlock -force " + ORG + "/migrate");
+
+    // A forced upload restores it as plaintext, which a config with an unencrypted fallback reads
+    // and the next write encrypts again.
+    forceWrite("migrate", readable, true);
+    assertEquals(readable.serial, latest("migrate").serial);
+    assertFalse(encrypted(latest("migrate")));
+    useMigrateConfig(host, true, false);
+    assertNotEquals(0, attempt("/work/migrate", "tofu state list").getExitCode());
+    useMigrateConfig(host, true, true);
+    assertTrue(run("/work/migrate", "tofu state list").getStdout().contains("terraform_data.net"));
+    run("/work/migrate", "tofu apply -auto-approve -input=false");
+    assertTrue(encrypted(latest("migrate")), "the next apply encrypts the restored state");
+
+    // Ciphertext over readable state needs no fallback.
+    forceWrite("migrate", readable, true);
+    forceWrite("migrate", ciphertext, true);
+    useMigrateConfig(host, true, false);
+    assertTrue(run("/work/migrate", "tofu state list").getStdout().contains("terraform_data.net"));
+  }
+
+  // Writes a state version's own bytes again, holding the workspace lock as the CLI would.
+  private void forceWrite(String workspace, TofuStateVersion version, boolean outputs)
+      throws Exception {
+    String id = workspaceId(workspace);
+    assertEquals(200, tfe("POST", "workspaces/" + id + "/actions/lock", "").statusCode());
+    HttpResponse<String> response =
+        tfe("POST", "workspaces/" + id + "/state-versions", forcedUpload(version, outputs));
+    assertEquals(201, response.statusCode(), response::body);
+    assertEquals(200, tfe("POST", "workspaces/" + id + "/actions/unlock", "").statusCode());
+  }
+
+  private void useMigrateConfig(String host, boolean encrypted, boolean fallback) {
+    cli.copyFileToContainer(
+        Transferable.of(migrateConfig(host, encrypted, fallback)), "/work/migrate/main.tf");
+  }
+
+  private static String base64(byte[] bytes) {
+    return Base64.getEncoder().encodeToString(bytes);
+  }
+
+  private static boolean encrypted(TofuStateVersion version) {
+    return new String(version.state, StandardCharsets.UTF_8).contains("encrypted_data");
+  }
+
+  private String workspaceId(String name) throws Exception {
+    return JSON.readTree(tfe("GET", "organizations/" + ORG + "/workspaces/" + name, null).body())
+        .path("data")
+        .path("id")
+        .asText();
+  }
+
+  // The create request for writing a state version's own bytes again, whatever its serial. The
+  // outputs the API lists for the version go along as the json-state-outputs the CLI sends.
+  private String forcedUpload(TofuStateVersion version, boolean withOutputs) throws Exception {
+    ObjectNode attributes =
+        JSON.createObjectNode()
+            .put("serial", version.serial)
+            .put("lineage", version.lineage)
+            .put("md5", version.md5)
+            .put("force", true)
+            .put("state", base64(version.state));
+    if (withOutputs) {
+      ObjectNode outputs = JSON.createObjectNode();
+      String path =
+          "state-versions/" + TofuIds.stateVersion(version.id) + "/outputs?page%5Bsize%5D=100";
+      for (JsonNode output : JSON.readTree(tfe("GET", path, null).body()).path("data")) {
+        JsonNode listed = output.path("attributes");
+        ObjectNode entry = outputs.putObject(listed.path("name").asText());
+        entry.put("sensitive", listed.path("sensitive").asBoolean());
+        if (!listed.path("sensitive").asBoolean()) {
+          entry.set("value", listed.path("value"));
+        }
+      }
+      attributes.put(
+          "json-state-outputs", base64(outputs.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+    ObjectNode data = JSON.createObjectNode().put("type", "state-versions");
+    data.set("attributes", attributes);
+    return JSON.createObjectNode().set("data", data).toString();
+  }
+
+  // The same workspace before and after its state is encrypted, optionally reading plaintext too.
+  private static String migrateConfig(String host, boolean encrypted, boolean fallback) {
+    String encryption =
+        !encrypted
+            ? ""
+            : """
+              encryption {
+                key_provider "pbkdf2" "main" {
+                  passphrase = "terraform-cli-smoke-passphrase"
+                }
+                method "aes_gcm" "main" {
+                  keys = key_provider.pbkdf2.main
+                }
+                method "unencrypted" "migrate" {}
+                state {
+                  method = method.aes_gcm.main
+                  %s
+                }
+              }
+              """
+                .formatted(
+                    fallback ? "fallback {\n      method = method.unencrypted.migrate\n    }" : "");
+    return """
+    terraform {
+      cloud {
+        hostname     = "%s"
+        organization = "%s"
+        workspaces {
+          name = "migrate"
+        }
+      }
+    %s}
+
+    resource "terraform_data" "net" {
+      input = "%s"
+    }
+    """
+        .formatted(host, ORG, encryption, encrypted ? "after" : "before");
+  }
+
+  // A restored version is the state the next plan reads, and the CLI applies on top of it.
+  @Test
+  void terraformRestore() throws Exception {
+    startCli(TERRAFORM);
+    run("/work/restore", "terraform init -input=false");
+    run("/work/restore", "terraform apply -auto-approve -input=false");
+    cli.copyFileToContainer(
+        Transferable.of(restoreConfig(HOST + ":" + httpsUrl.getPort(), true)),
+        "/work/restore/main.tf");
+    run("/work/restore", "terraform apply -auto-approve -input=false");
+    Container.ExecResult clean =
+        attempt("/work/restore", "terraform plan -input=false -detailed-exitcode");
+    assertEquals(0, clean.getExitCode(), clean::getStdout);
+
+    String filters =
+        "filter%5Borganization%5D%5Bname%5D=" + ORG + "&filter%5Bworkspace%5D%5Bname%5D=restore";
+    JsonNode versions =
+        JSON.readTree(tfe("GET", "state-versions?" + filters, null).body()).path("data");
+    assertEquals(2, versions.size(), versions::toString);
+    String workspace =
+        JSON.readTree(tfe("GET", "organizations/" + ORG + "/workspaces/restore", null).body())
+            .path("data")
+            .path("id")
+            .asText();
+    assertEquals(200, tfe("POST", "workspaces/" + workspace + "/actions/lock", "").statusCode());
+    String rollback = rollbackBody(versions.path(1).path("id").asText());
+    HttpResponse<String> restored =
+        tfe("PATCH", "workspaces/" + workspace + "/state-versions", rollback);
+    assertEquals(201, restored.statusCode(), restored::body);
+    assertEquals(200, tfe("POST", "workspaces/" + workspace + "/actions/unlock", "").statusCode());
+    assertEquals(3, stateVersions("restore"));
+
+    // The restored state lacks the second resource, so the plan creates it again.
+    Container.ExecResult plan =
+        attempt("/work/restore", "terraform plan -input=false -detailed-exitcode");
+    assertEquals(2, plan.getExitCode(), plan::getStdout);
+    assertTrue(plan.getStdout().contains("1 to add, 0 to change, 0 to destroy"), plan::getStdout);
+    run("/work/restore", "terraform apply -auto-approve -input=false");
+    assertEquals(4, stateVersions("restore"));
+    assertEquals("second", run("/work/restore", "terraform output -raw second").getStdout());
+  }
+
+  private HttpResponse<String> tfe(String method, String path, String body) throws Exception {
+    return HttpClient.newHttpClient()
+        .send(
+            HttpRequest.newBuilder(httpUrl.toURI().resolve("/tfe/api/v2/" + path))
+                .header("Authorization", "Bearer " + TOKEN)
+                .header("Content-Type", "application/vnd.api+json")
+                .method(
+                    method,
+                    body == null
+                        ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(body))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static String rollbackBody(TofuStateVersion version) {
+    return rollbackBody(TofuIds.stateVersion(version.id));
+  }
+
+  private static String rollbackBody(String stateVersion) {
+    return """
+    {"data": {"type": "state-versions", "relationships": {"rollback-state-version":
+      {"data": {"type": "state-versions", "id": "%s"}}}}}
+    """
+        .formatted(stateVersion);
+  }
+
+  private static String restoreConfig(String host, boolean second) {
+    String extra =
+        second
+            ? """
+            resource "terraform_data" "second" {
+              input = "second"
+            }
+
+            output "second" {
+              value = terraform_data.second.output
+            }
+            """
+            : "";
+    return """
+    terraform {
+      cloud {
+        hostname     = "%s"
+        organization = "%s"
+        workspaces {
+          name = "restore"
+        }
+      }
+    }
+
+    resource "terraform_data" "first" {
+      input = "first"
+    }
+
+    %s"""
+        .formatted(host, ORG, extra);
   }
 
   private void exercise(DockerImageName image, String bin, String runtime) throws Exception {
@@ -242,6 +519,10 @@ class TerraformCliSmokeIT {
             .withCopyToContainer(Transferable.of(edgeConfig(host)), "/work/edge/main.tf")
             .withCopyToContainer(Transferable.of(remoteConfig(host)), "/work/remote/main.tf")
             .withCopyToContainer(Transferable.of(vaultConfig(host)), "/work/vault/main.tf")
+            .withCopyToContainer(
+                Transferable.of(migrateConfig(host, false, false)), "/work/migrate/main.tf")
+            .withCopyToContainer(
+                Transferable.of(restoreConfig(host, false)), "/work/restore/main.tf")
             .withStartupTimeout(Duration.ofMinutes(2));
     cli.start();
   }

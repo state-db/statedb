@@ -490,6 +490,41 @@ export interface UpdateHistoryPage {
   total: number;
 }
 
+/** One state version; `serial` is a Terraform workspace's, `resourceCount` null when unknown. */
+export interface StateVersionRow {
+  version: number;
+  serial: number | null;
+  createdAt: string;
+  updateId: string;
+  resourceCount: number | null;
+  /** The version this one restored, when a restore wrote it. */
+  restoredFrom: number | null;
+  /** The server holds a readable copy; encrypted Terraform state has none. */
+  downloadable: boolean;
+  actor: ActivityActor | null;
+}
+
+export interface StateHistoryPage {
+  versions: StateVersionRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  /** The caller holds stack:Rollback and stack:Lock. */
+  canRestore: boolean;
+}
+
+/** Resources a restore adds, removes, and changes; `refusal` says why it would be refused. */
+export interface RestorePreview {
+  added: number;
+  removed: number;
+  changed: number;
+  refusal: string | null;
+  /** The current version the counts compare against. */
+  currentVersion: number;
+  /** Names the state the counts compare against; a restore passes it back. */
+  currentState: string;
+}
+
 export interface RunDetail {
   id: string;
   version: number | null;
@@ -880,6 +915,29 @@ export const api = {
         `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}/updates?${search}`,
       );
     },
+    stateVersions: (org: string, project: string, stack: string, page: number) =>
+      request<StateHistoryPage>(
+        `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}/state-versions?page=${page}`,
+      ),
+    downloadStateVersion: (org: string, project: string, stack: string, version: number) =>
+      request<{ version: number; deployment: Record<string, unknown> }>(
+        `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}/state-versions/${version}/download`,
+      ),
+    restorePreview: (org: string, project: string, stack: string, version: number) =>
+      request<RestorePreview>(
+        `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}/state-versions/${version}/restore-preview`,
+      ),
+    restoreStateVersion: (
+      org: string,
+      project: string,
+      stack: string,
+      version: number,
+      currentState: string,
+    ) =>
+      request<{ version: number }>(
+        `/workspaces/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(stack)}/state-versions/${version}/restore?current=${encodeURIComponent(currentState)}`,
+        { method: "POST" },
+      ),
     run: (
       org: string,
       project: string,

@@ -1,11 +1,22 @@
 package app.statedb.pulumiclismoke;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import app.statedb.persistence.stack.Project;
+import app.statedb.persistence.stack.PulumiWorkspaceRules;
+import app.statedb.persistence.stack.Stack;
+import app.statedb.persistence.stack.StackImporter;
+import app.statedb.persistence.stack.StackRefResolver;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.testcontainers.containers.Container;
 
 /**
  * Smoke coverage for the {@code pulumi state} editing commands. Every one of them is a whole-state
@@ -16,6 +27,7 @@ import org.junit.jupiter.api.Test;
  *   state protect / unprotect / taint / untaint   editsResourcesInPlace
  *   state rename / delete / repair                editsResourcesInPlace
  *   state move                                    movesAResourceToAnotherStack
+ *   restoring an earlier version                  restoresAnEarlierCheckpoint
  * </pre>
  */
 @QuarkusTest
@@ -24,6 +36,10 @@ class StateEditSmokeIT extends PulumiSmokeBase {
   private static final String PROJECT = "state-edit";
   private static final String PET_TYPE = "random:index/randomPet:RandomPet";
   private static final String STAGING_STACK = "staging";
+
+  @Inject StackImporter importer;
+  @Inject PulumiWorkspaceRules rules;
+  @Inject StackRefResolver resolver;
 
   @Test
   void editsResourcesInPlace() throws Exception {
@@ -117,6 +133,49 @@ class StateEditSmokeIT extends PulumiSmokeBase {
         () -> "the moved resource's URN should be rewritten for the destination stack: " + moved);
   }
 
+  // A restored checkpoint is what the next preview diffs against, and its secrets still decrypt.
+  @Test
+  void restoresAnEarlierCheckpoint() throws Exception {
+    String backendUrl = exposeBackend();
+    pulumi = singleProjectContainer(twoPetProject());
+    pulumi.start();
+
+    execResult("pulumi login " + backendUrl);
+    execResult("pulumi stack init " + STACK);
+    execResult("pulumi up --yes --non-interactive --skip-preview");
+    String scratchUrn =
+        requireResource(execJson("pulumi stack export"), PET_TYPE, "scratch")
+            .required("urn")
+            .asText();
+    execResult("pulumi state delete '" + scratchUrn + "' --yes");
+    Container.ExecResult drifted =
+        execAllowingFailure("pulumi preview --expect-no-changes --non-interactive");
+    assertNotEquals(0, drifted.getExitCode(), drifted::getStdout);
+
+    UUID stackId =
+        QuarkusTransaction.requiringNew()
+            .call(
+                () -> {
+                  Project project = Project.find("name", PROJECT).singleResult();
+                  return Stack.<Stack>find("projectId = ?1 and name = ?2", project.id, STACK)
+                      .singleResult()
+                      .id;
+                });
+    String reviewed =
+        QuarkusTransaction.requiringNew()
+            .call(
+                () ->
+                    rules
+                        .restorePreview(resolver.resolveByStackId(stackId).orElseThrow(), 1)
+                        .currentState());
+    assertEquals(3, importer.restoreVersion(stackId, null, 1, reviewed).version);
+
+    requireResource(execJson("pulumi stack export"), PET_TYPE, "scratch");
+    execResult("pulumi preview --expect-no-changes --non-interactive");
+    assertEquals(
+        "hunter2", execResult("pulumi stack output password --show-secrets").getStdout().trim());
+  }
+
   private boolean scratchFlag(String field) throws Exception {
     return requireResource(execJson("pulumi stack export"), PET_TYPE, "scratch")
         .path(field)
@@ -138,6 +197,9 @@ class StateEditSmokeIT extends PulumiSmokeBase {
             type: random:RandomPet
             properties:
               length: 2
+        outputs:
+          password:
+            fn::secret: hunter2
         """
         .formatted(PROJECT);
   }

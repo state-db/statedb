@@ -180,6 +180,12 @@ separate roles that inherit nothing.
 The optional service-account `stack_lifecycle` profile adds stack creation and
 deletion. It does not add rename or tag management.
 
+`stack:Rollback`, which restores an earlier state version, belongs to `stack:*`
+but not to the write bundle, so only owners and site administrators hold it.
+Members, write grants, and service tokens of every profile do not: a restore
+overrides what a run wrote, and a leaked CI token cannot undo it. Restoring
+also needs `stack:Lock`.
+
 Cedar policies, templates, and schema live in
 [policies](../modules/persistence/src/main/resources/policies/). At startup
 `PolicySetCache` validates them against the schema and links the database

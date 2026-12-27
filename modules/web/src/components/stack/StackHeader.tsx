@@ -222,6 +222,7 @@ export function StackHeader({
         />
         <SectionTab value="outputs" label="Outputs" count={outputCount} />
         <SectionTab value="activity" label="Activity" />
+        <SectionTab value="history" label="History" />
         <SectionTab value="settings" label="Settings" />
         <TabsIndicator className={sdkTabsIndicatorClass} />
       </TabsList>

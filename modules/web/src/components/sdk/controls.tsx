@@ -1072,6 +1072,9 @@ export function SdkConfirmDialog({
   pendingAnnouncement,
   pending,
   requireText,
+  children,
+  confirmDisabled,
+  onOpenChange,
   onConfirm,
 }: {
   trigger: ReactNode;
@@ -1085,12 +1088,19 @@ export function SdkConfirmDialog({
   pendingAnnouncement?: string;
   pending?: boolean;
   requireText?: { label: string; value: string; hint: ReactNode };
+  /** Shown between the description and the buttons, such as what the action changes. */
+  children?: ReactNode;
+  confirmDisabled?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onConfirm: () => Promise<unknown> | void;
 }) {
   const [typed, setTyped] = useState("");
   return (
     <AlertDialog
-      onOpenChange={(open) => { if (!open) setTyped(""); }}
+      onOpenChange={(open) => {
+        if (!open) setTyped("");
+        onOpenChange?.(open);
+      }}
       pendingAnnouncement={pendingAnnouncement}
     >
       <AlertDialogTrigger
@@ -1111,12 +1121,15 @@ export function SdkConfirmDialog({
             <FieldDescription className="text-xs text-muted-foreground">{requireText.hint}</FieldDescription>
           </Field>
         )}
+        {children}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <AlertDialogClose className={sdkButtonClass("outline")}>Cancel</AlertDialogClose>
           <AlertDialogClose
             value="confirm"
             action={onConfirm}
-            disabled={pending || (requireText !== undefined && typed !== requireText.value)}
+            disabled={
+              pending || confirmDisabled || (requireText !== undefined && typed !== requireText.value)
+            }
             data-agent-confirm={agentConfirmation}
             className={sdkButtonClass("destructive")}
           >

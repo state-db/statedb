@@ -13,6 +13,10 @@ body.
   stack roles and grants, and appear in the console with their resources, outputs, lock, and
   history. Plans and applies run locally.
 
+- A **History** tab on every stack and workspace lists its state versions. Anyone who can read the
+  stack can download a version with secrets masked, and organization owners can restore an earlier
+  one after reviewing the resources it adds, removes, and changes.
+
 - An audit log for organization owners and site administrators, under **Manage → Audit log**: who
   force-unlocked, imported, renamed, or deleted a stack, changed tokens or members, signed in,
   exported state, or decrypted secrets. Management events are kept for 365 days and state and secret

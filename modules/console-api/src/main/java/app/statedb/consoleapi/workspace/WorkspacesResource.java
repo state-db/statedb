@@ -6,6 +6,7 @@ import app.statedb.persistence.audit.AuditLog;
 import app.statedb.persistence.audit.DataAccessAction;
 import app.statedb.persistence.audit.DataAccessLog;
 import app.statedb.persistence.auth.AuthenticatedPrincipal;
+import app.statedb.persistence.authz.AuthorizationDeniedException;
 import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
@@ -20,6 +21,7 @@ import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.stack.StackRefResolver;
 import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.stack.StackSummary;
+import app.statedb.persistence.stack.StateRollbackException;
 import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.stack.WorkspaceDirectoryFinder;
 import app.statedb.persistence.stack.WorkspaceListFinder;
@@ -33,25 +35,30 @@ import app.statedb.persistence.update.ConsoleUpdateHistoryFinder;
 import app.statedb.persistence.update.RecentUpdatesFinder;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.update.UpdateActorAttribution;
+import app.statedb.persistence.update.UpdateActorAttributionFinder;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Path("/api/workspaces")
 @SessionPrincipal
@@ -88,6 +95,8 @@ public class WorkspacesResource {
   @Inject StackRefResolver stackRefResolver;
 
   @Inject StackReadAuthorizer readAuthorizer;
+
+  @Inject UpdateActorAttributionFinder actorAttributionFinder;
 
   @GET
   @Produces(MediaType.APPLICATION_JSON)
@@ -393,6 +402,118 @@ public class WorkspacesResource {
     return export;
   }
 
+  /** The stack's state versions, newest first, and whether the caller may restore one. */
+  @GET
+  @Path("/{org}/{project}/{stack}/state-versions")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
+  public StateHistoryResponse stateVersions(@QueryParam("page") Integer requestedPage) {
+    StackRef ref = authorized.subject(StackRef.class);
+    int page = requestedPage == null ? 1 : requestedPage;
+    if (page < 1) {
+      throw new BadRequestException("page must be positive");
+    }
+    WorkspaceRules.StateHistory history =
+        workspaceRules.forStack(ref).stateHistory(ref.stackId(), page, PAGE_SIZE);
+    List<UUID> updateIds =
+        history.versions().stream().map(WorkspaceRules.HistoryEntry::updateId).toList();
+    List<StackUpdate> updates =
+        updateIds.isEmpty() ? List.of() : StackUpdate.list("id in ?1", updateIds);
+    Map<UUID, UpdateActorAttribution> actors = actorAttributionFinder.forUpdates(updates);
+    List<StateVersionRow> rows =
+        history.versions().stream()
+            .map(
+                v ->
+                    new StateVersionRow(
+                        v.version(),
+                        v.serial(),
+                        v.createdAt(),
+                        v.updateId(),
+                        v.resourceCount(),
+                        v.restoredFrom(),
+                        v.downloadable(),
+                        toActorResponse(actors.get(v.updateId()))))
+            .toList();
+    return new StateHistoryResponse(rows, page, PAGE_SIZE, history.total(), canRestore(ref));
+  }
+
+  /** State version {@code version} as the console downloads it, with secrets masked. */
+  @GET
+  @Path("/{org}/{project}/{stack}/state-versions/{version}/download")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
+  public ExportResponse downloadVersion(@PathParam("version") int version) {
+    StackRef ref = authorized.subject(StackRef.class);
+    WorkspaceRules.StateExport export =
+        workspaceRules
+            .forStack(ref)
+            .export(ref.stackId(), version)
+            .orElseThrow(() -> new NotFoundException("the version has no state"));
+    ObjectNode detail = AuditDetail.of("via", "console", "versions", version);
+    if (export.serial() != null) {
+      detail.put("serials", export.serial());
+    }
+    dataAccess.record(DataAccessAction.STATE_DOWNLOAD, audit.stack(ref.stackId()), 0, detail);
+    return new ExportResponse(export.version(), export.deployment());
+  }
+
+  /** What restoring {@code version} would change, and why it would be refused. */
+  @GET
+  @Path("/{org}/{project}/{stack}/state-versions/{version}/restore-preview")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Authorize(action = "stack:Read", loader = StackEntityLoader.class)
+  public RestorePreviewResponse restorePreview(@PathParam("version") int version) {
+    StackRef ref = authorized.subject(StackRef.class);
+    WorkspaceRules.RestorePreview preview =
+        rollback(() -> workspaceRules.forStack(ref).restorePreview(ref, version));
+    return new RestorePreviewResponse(
+        preview.added(),
+        preview.removed(),
+        preview.changed(),
+        preview.refusal(),
+        preview.currentVersion(),
+        preview.currentState());
+  }
+
+  /** Restores {@code version} as a new current version. */
+  @POST
+  @Path("/{org}/{project}/{stack}/state-versions/{version}/restore")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Authorize(action = "stack:Rollback", loader = StackEntityLoader.class)
+  public RestoreResponse restore(
+      @PathParam("version") int version, @QueryParam("current") String current) {
+    StackRef ref = authorized.subject(StackRef.class);
+    if (!readAuthorizer.permits(ref, currentPrincipal.get(), "stack:Lock")) {
+      throw new AuthorizationDeniedException("stack:Lock");
+    }
+    if (current == null || current.isBlank()) {
+      throw new BadRequestException("current must name the state the restore was reviewed against");
+    }
+    UUID userId = currentPrincipal.get().userId();
+    return new RestoreResponse(
+        rollback(() -> workspaceRules.forStack(ref).restore(ref, userId, version, current)));
+  }
+
+  private boolean canRestore(StackRef ref) {
+    return readAuthorizer.permits(ref, currentPrincipal.get(), "stack:Rollback")
+        && readAuthorizer.permits(ref, currentPrincipal.get(), "stack:Lock");
+  }
+
+  private static <T> T rollback(Supplier<T> action) {
+    try {
+      return action.get();
+    } catch (StateRollbackException e) {
+      int status =
+          switch (e.reason()) {
+            case NOT_FOUND -> 404;
+            case BUSY -> 409;
+            case REFUSED -> 422;
+          };
+      throw new WebApplicationException(
+          Response.status(status).entity(Map.of("error", e.getMessage())).build());
+    }
+  }
+
   @GET
   @Path("/{org}/{project}/{stack}/updates")
   @Produces(MediaType.APPLICATION_JSON)
@@ -549,6 +670,30 @@ public class WorkspacesResource {
       boolean stateExportable) {}
 
   public record ExportResponse(int version, JsonNode deployment) {}
+
+  public record StateVersionRow(
+      int version,
+      Long serial,
+      Instant createdAt,
+      UUID updateId,
+      Integer resourceCount,
+      Integer restoredFrom,
+      boolean downloadable,
+      ActorResponse actor) {}
+
+  public record StateHistoryResponse(
+      List<StateVersionRow> versions, int page, int pageSize, long total, boolean canRestore) {}
+
+  public record RestoreResponse(int version) {}
+
+  /** Resources the restore adds, removes and changes against {@code currentVersion}. */
+  public record RestorePreviewResponse(
+      int added,
+      int removed,
+      int changed,
+      String refusal,
+      int currentVersion,
+      String currentState) {}
 
   public record UpdateHistoryResponse(
       List<UpdateHistoryRow> updates, int page, int pageSize, long total) {}

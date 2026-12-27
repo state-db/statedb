@@ -170,6 +170,29 @@ the envelope, not full resource-graph integrity. Rename rewrites the URNs and
 `service` secrets-provider state baked into the checkpoint, so decryption and the
 next update see the new stack identity.
 
+Restoring an earlier version (`StackImporter#restoreVersion`, from the console)
+assembles it with `assembleAt` and installs it through the import path, under
+the same locks and refusals, as an `import` update whose metadata records
+`restoredFrom`. It also refuses a version that is already current, one written
+before a rename (its URNs name the old stack), one whose deployment has feature
+flags, and one whose `secrets_providers` differs from the current state's.
+The current version is the applied update that ended at the latest
+`end_journal_seq`, the higher version breaking a tie. Versions are assigned
+before the lease, so updates can end out of version order, and a lease that
+failed before writing state has a version but is not current. History lists
+versions in the same order. The console's restore passes back the preview's
+`currentState`, which names the stack, the current version, and a SHA-256 of
+the assembled deployment, and is refused with 409 when it no longer matches.
+A cancelled update's journal entries change the state without writing a
+version, and an entry that arrives out of order does not move `journal_seq`,
+so only the content tells. `service` secrets are bound to the stack id, so
+they decrypt after a restore.
+
+The console's historical download and restore preview share-lock the
+`stack_state` row while they assemble, so an import, rename, or prune cannot
+change the snapshots they replay from. The download masks secrets and the
+secrets provider on the server.
+
 ## Compaction and pruning
 
 Compaction runs in `CompactionWorker`, outside the HTTP request path. Completion

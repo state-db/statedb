@@ -61,9 +61,17 @@ public class TofuStateVersion extends PanacheEntityBase {
     return TofuStateDocument.parse(state).or(() -> TofuStateDocument.of(redactedState));
   }
 
-  /** Metadata of a state version, read without loading the state itself. */
+  /** Head metadata read without the state; {@code redacted} is whether a redacted copy exists. */
   public record Head(
-      UUID id, Integer resourceCount, long serial, String lineage, String md5, Instant createdAt) {}
+      UUID id,
+      int version,
+      UUID updateId,
+      Integer resourceCount,
+      long serial,
+      String lineage,
+      String md5,
+      Instant createdAt,
+      boolean redacted) {}
 
   /** The newest state version, which the CLI reads as the workspace's current state. */
   public static Optional<TofuStateVersion> current(UUID stackId) {
@@ -73,27 +81,45 @@ public class TofuStateVersion extends PanacheEntityBase {
 
   /** Metadata of the current state version. */
   public static Optional<Head> currentHead(UUID stackId) {
+    return heads(stackId, 0, 1).stream().findFirst();
+  }
+
+  /** Metadata of a page of state versions, newest first. */
+  public static List<Head> heads(UUID stackId, int offset, int limit) {
     // A projection keeps the state bytes, which can be megabytes, out of listings and checks.
     List<Object[]> rows =
         getEntityManager()
             .createQuery(
-                "select v.id, v.resourceCount, v.serial, v.lineage, v.md5, v.createdAt"
-                    + " from TofuStateVersion v where v.stackId = :stackId order by v.version desc",
+                "select v.id, v.version, v.updateId, v.resourceCount, v.serial, v.lineage, v.md5,"
+                    + " v.createdAt, case when v.redactedState is not null then true else false end"
+                    + " from TofuStateVersion v where v.stackId = :stackId"
+                    + " order by v.version desc",
                 Object[].class)
             .setParameter("stackId", stackId)
-            .setMaxResults(1)
+            .setFirstResult(offset)
+            .setMaxResults(limit)
             .getResultList();
     return rows.stream()
-        .findFirst()
         .map(
             r ->
                 new Head(
                     (UUID) r[0],
-                    (Integer) r[1],
-                    ((Number) r[2]).longValue(),
-                    (String) r[3],
-                    (String) r[4],
-                    (Instant) r[5]));
+                    ((Number) r[1]).intValue(),
+                    (UUID) r[2],
+                    (Integer) r[3],
+                    ((Number) r[4]).longValue(),
+                    (String) r[5],
+                    (String) r[6],
+                    (Instant) r[7],
+                    (Boolean) r[8]))
+        .toList();
+  }
+
+  /** The state version a workspace's update {@code version} wrote. */
+  public static Optional<TofuStateVersion> atVersion(UUID stackId, int version) {
+    return TofuStateVersion.<TofuStateVersion>find(
+            "stackId = ?1 and version = ?2", stackId, version)
+        .firstResultOptional();
   }
 
   /** The stack a state version belongs to. */

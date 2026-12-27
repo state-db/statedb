@@ -275,7 +275,10 @@ function PreviewDetailRoute() {
 function validateStackSearch(search: Record<string, unknown>): { tab?: StackTab } {
   return {
     tab:
-      search.tab === "outputs" || search.tab === "activity" || search.tab === "settings"
+      search.tab === "outputs" ||
+      search.tab === "activity" ||
+      search.tab === "history" ||
+      search.tab === "settings"
         ? search.tab
         : undefined,
   };
