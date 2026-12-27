@@ -14,6 +14,7 @@ import app.statedb.persistence.tofu.TofuStateUploads;
 import app.statedb.persistence.tofu.TofuStateVersion;
 import app.statedb.persistence.tofu.TofuStateWriter;
 import app.statedb.persistence.tofu.TofuWorkspaceLock;
+import app.statedb.persistence.tofu.TofuWorkspaceRules;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -45,6 +46,7 @@ public class TfeRepresentations {
   @Inject CurrentPrincipal currentPrincipal;
   @Inject StackReadAuthorizer readAuthorizer;
   @Inject Authorizer authorizer;
+  @Inject TofuWorkspaceRules rules;
 
   public ObjectNode workspace(StackRef ref) {
     Stack stack = Stack.findById(ref.stackId());
@@ -96,6 +98,8 @@ public class TfeRepresentations {
                 TofuIds.stateVersion(v.id())));
     ObjectNode links = workspace.putObject("links");
     links.put("self", API_PATH + "workspaces/" + TofuIds.workspace(ref.stackId()));
+    // The tfe provider's html_url.
+    links.put("self-html", rules.consolePath(ref));
     return workspace;
   }
 

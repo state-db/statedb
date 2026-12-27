@@ -55,6 +55,9 @@ the tokens page show the export line next to `pulumi login`.
 | `/console/{org}`, `/console/{org}/{project}` | Organization and project stack lists |
 | `/console/{org}/{project}/{stack}` | Stack detail; `?tab=outputs`, `activity`, or `settings` selects a tab |
 | `.../updates/{version}`, `.../previews/{updateId}` | Run detail |
+| `/console/{org}/-/workspaces/{name}` | Terraform workspace detail, with the same tabs |
+| `.../runs/{version}`, `.../plans/{planId}` | Terraform run and plan detail |
+| `/console/{org}/-/projects`, `/console/{org}/-/projects/{name}` | Terraform projects, and a project's workspaces |
 | `/console/account/tokens` | The user's CLI tokens |
 | `/console/integrations` | GitHub App and organization connections |
 | `/console/admin/tokens` | Service accounts |
@@ -64,6 +67,20 @@ the tokens page show the export line next to `pulumi login`.
 
 Applied runs are addressed by their integer version. Previews use the update ID,
 because a dry run does not consume a version.
+
+Terraform pages sit under the `-` project segment, which cannot collide with a
+Pulumi project because `-` is reserved as a Pulumi project name. A Terraform
+workspace name is unique within its organization, so its address omits the HCP
+project and stays the same when it moves between projects.
+`components/stack/workspace-kind.tsx` builds every stack, run, and project link
+from the kind, and `WorkspaceRules` does the same for server-built links.
+
+The home tree runs repository, folder, then leaf. A Pulumi leaf is a project; a
+Terraform leaf is a root module (repository and directory) and may hold
+workspaces from several Terraform projects, shown as chips and offered as a
+filter. Stacks and workspaces with no repository sit under "Not linked to a
+repository". With no stacks, the home page asks whether the user runs Pulumi or
+Terraform/OpenTofu and shows that tool's setup.
 
 Only providers, organizations, users, and operations sit under the site-admin
 route wrapper. The members, service-account, and integrations routes also admit

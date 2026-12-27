@@ -4,7 +4,8 @@ description: Store Terraform and OpenTofu state in statedb with the cloud block.
 ---
 
 statedb stores Terraform and OpenTofu state beside Pulumi stacks. Workspaces
-belong to the same organizations, use the same tokens and access rules.
+belong to the same organizations, use the same tokens and access rules, and
+appear in the same console.
 
 Plans and applies run on your machine or in CI. statedb stores state.
 
@@ -40,7 +41,8 @@ Plans and applies run on your machine or in CI. statedb stores state.
        organization = "acme"
 
        workspaces {
-         name = "network-prod"
+         name    = "network-prod"
+         project = "network" # optional; defaults to "default"
        }
      }
    }
@@ -55,6 +57,34 @@ and workspace settings. With `workspaces { prefix = "app-" }` and no matching
 workspace yet, `init` reports `No existing workspaces`; run
 `terraform workspace new <name>`, then `init` again.
 
+A workspace's Settings tab in the console shows the `cloud` block for that
+workspace.
+
+## Projects
+
+Each workspace belongs to one project. A workspace created without a `project`
+goes into the organization's default project, named `default`, or
+`default-terraform` if a Pulumi project is named `default`. `init` creates the
+project named in the `project` setting if it does not exist; a workspace name
+stays unique across the organization's projects. Through the HCP Terraform
+projects API, rename a project, or delete it once it holds no workspaces; the
+default project can be renamed but not deleted. To move a workspace, send a
+`PATCH` to the workspace with a new `project` relationship; its state, history,
+and console address stay the same. Moving needs permission to rename stacks.
+
+Terraform projects are separate from Pulumi projects. A project name is unique in
+an organization, so a Pulumi project and a Terraform project need different
+names. The console shows a workspace at
+`/console/<org>/-/workspaces/<name>`, and the organization's projects at
+`/console/<org>/-/projects`, where you can create, rename, and delete projects
+and move workspaces between them.
+
+The console's home page groups workspaces by the repository and directory that
+hold their configuration. To set
+or clear them by hand, open the workspace's Settings tab and edit
+**Repository**. Workspaces with no repository are listed by project under
+**Not linked to a repository**.
+
 ## Supported commands
 
 | Command | Behavior |
@@ -65,12 +95,18 @@ workspace yet, `init` reports `No existing workspaces`; run
 | `force-unlock <org>/<workspace>` | Release your own stuck lock; a site administrator releases another user's lock from the console's Locks page |
 | `workspace list`, `select`, `new`, `delete` | With `workspaces { prefix = ... }` on the `remote` backend, or `TF_WORKSPACE` |
 
+Each state write appears in the workspace's activity as a state version
+(`State v3`), labeled with the CLI and version that wrote it. Its page lists the
+resources and outputs that changed since the previous version.
+
 ## Access
 
 Workspaces follow the same roles and grants as Pulumi stacks, and a service
 token's stack scope applies to them by workspace name. Downloading state
 requires permission to read secrets, because Terraform state holds secret values
-in plaintext.
+in plaintext. The console masks sensitive attributes and outputs, and its
+Download state button saves the state with sensitive values replaced by
+`[secret]`.
 
 ## Encrypted state
 
@@ -80,8 +116,11 @@ works with both backends. state-db stores the encrypted state unchanged, and
 
 The CLI also sends state-db plaintext renderings of the outputs and, with the
 `cloud` backend, of every resource. state-db keeps them with all sensitive
-values removed. Values that the configuration or provider does not mark sensitive are stored as
+values removed, so the console shows the workspace's resources and outputs.
+Values that the configuration or provider does not mark sensitive are stored as
 sent.
+
+With the `remote` backend the console shows outputs only.
 
 ## Limits
 

@@ -4,7 +4,6 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { toast } from "@ui-sdk/react/toast";
 import { formatDistanceToNow } from "date-fns";
@@ -23,6 +22,7 @@ import {
   type ToneVariant,
 } from "@/components/sdk/controls";
 import { focusRing, sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
+import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import {
   api,
   type AdminCompactionJob,
@@ -253,13 +253,13 @@ function StackLink({
   item,
   label,
 }: {
-  item: Pick<AdminLock, "org" | "project" | "stack">;
+  item: Pick<AdminLock, "org" | "project" | "stack" | "kind">;
   label: string;
 }) {
   return (
     <Button
       aria-label={label}
-      render={<Link to="/console/$org/$project/$stack" params={item} />}
+      render={workspaceKindRules(item.kind).stackLink(item.org, item.project, item.stack)}
       className={cn("inline-flex rounded font-medium hover:underline", focusRing)}
     >
       {stackPath(item)}
@@ -277,12 +277,10 @@ function UpdateLink({ lock }: { lock: AdminLock }) {
   return update.preview ? (
     <Button
       aria-label={`Open preview (#${shortId}) for ${path}`}
-      render={
-        <Link
-          to="/console/$org/$project/$stack/previews/$updateId"
-          params={{ ...lock, updateId: update.id }}
-        />
-      }
+      render={workspaceKindRules(lock.kind).runLink(lock.org, lock.project, lock.stack, {
+        id: update.id,
+        version: null,
+      })}
       className={cn("inline-flex whitespace-nowrap rounded hover:underline", focusRing)}
     >
       Preview
@@ -290,12 +288,7 @@ function UpdateLink({ lock }: { lock: AdminLock }) {
   ) : (
     <Button
       aria-label={`Open update #${update.version} (#${shortId}) for ${path}`}
-      render={
-        <Link
-          to="/console/$org/$project/$stack/updates/$version"
-          params={{ ...lock, version: String(update.version) }}
-        />
-      }
+      render={workspaceKindRules(lock.kind).runLink(lock.org, lock.project, lock.stack, update)}
       className={cn("inline-flex whitespace-nowrap rounded hover:underline", focusRing)}
     >
       Update #{update.version}

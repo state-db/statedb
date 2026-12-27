@@ -329,6 +329,17 @@ export interface Workspace {
   failed?: boolean;
 }
 
+/** Names one Terraform leaf of the directory; `project` narrows a repository leaf to one HCP project. */
+export interface TerraformLeafFilter {
+  org: string;
+  vcsKind?: string | null;
+  vcsOwner?: string | null;
+  vcsRepo?: string | null;
+  vcsRoot?: string | null;
+  project?: string | null;
+  page?: number;
+}
+
 export interface WorkspacePage {
   items: Workspace[];
   page: number;
@@ -352,6 +363,8 @@ export interface RunChangeSummary {
 export interface ProjectDirectoryEntry {
   org: string;
   project: string;
+  /** "tofu" for a Terraform project; absent in responses that predate Terraform projects. */
+  kind?: string;
   projectCreatedAt: string;
   vcsKind: string | null;
   vcsOwner: string | null;
@@ -359,9 +372,29 @@ export interface ProjectDirectoryEntry {
   vcsRoot: string | null;
   stackCount: number;
   resourceCount: number;
+  /** Workspaces whose resources `resourceCount` leaves out because their state cannot be read. */
+  unknownCount?: number;
   runningCount: number;
   failedCount: number;
   lastActivityAt: string | null;
+  /** A Terraform leaf's HCP projects. */
+  hcpProjects?: string[];
+  /** A Terraform leaf's workspace names, for search; a Pulumi project lists its stacks on demand. */
+  workspaceNames?: string[];
+}
+
+/** The repository and directory that hold a Terraform workspace's configuration. */
+export interface RepositoryLink {
+  repository: string;
+  directory: string;
+}
+
+export interface TerraformProject {
+  name: string;
+  isDefault: boolean;
+  /** Workspaces the caller can see; null when the response does not count them. */
+  workspaces: number | null;
+  canManage: boolean;
 }
 
 export interface WorkspaceDirectoryResponse {
@@ -376,6 +409,7 @@ export interface RecentUpdateRow {
   org: string;
   project: string;
   stack: string;
+  workspaceKind?: string;
   version: number | null;
   dryRun: boolean;
   kind: string;
@@ -423,11 +457,18 @@ export interface StackDetail {
   resourceCount: number | null;
   lastUpdate: WorkspaceLastUpdate | null;
   lock: WorkspaceLock | null;
+  /** Absent in responses that predate Terraform workspaces; treated as `pulumi`. */
+  kind?: "pulumi" | "tofu" | string;
   resources: PulumiResource[];
+  /** The Pulumi CLI version, or the Terraform/OpenTofu version of a `tofu` workspace. */
   pulumiVersion: string | null;
   tags: Record<string, string>;
   baseSnapshotVersion: number;
   journalEntriesSinceCompaction: number;
+  /** Whether the caller may move the workspace or set its repository (`stack:Rename`). */
+  canRename: boolean;
+  /** Whether the console can export the current state; absent in responses that predate it. */
+  stateExportable?: boolean;
 }
 
 export interface UpdateHistoryRow {
@@ -465,6 +506,8 @@ export interface RunDetail {
   config: Record<string, unknown>;
   options: Record<string, unknown>;
   metadata: Record<string, unknown>;
+  /** "tofu" for a Terraform workspace, whose runs carry no events, config, or options. */
+  workspaceKind?: string;
 }
 
 export interface RunChanges {
@@ -733,10 +776,31 @@ export const api = {
       remove: (org: string, userId: string) => request<void>(`/orgs/${encodeURIComponent(org)}/members?userId=${encodeURIComponent(userId)}`, { method: "DELETE" }),
     },
   },
+  terraformProjects: {
+    list: (org: string) =>
+      request<TerraformProject[]>(`/orgs/${encodeURIComponent(org)}/terraform-projects`),
+    create: (org: string, name: string) =>
+      request<TerraformProject>(`/orgs/${encodeURIComponent(org)}/terraform-projects`, {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      }),
+    rename: (org: string, project: string, name: string) =>
+      request<TerraformProject>(
+        `/orgs/${encodeURIComponent(org)}/terraform-projects/${encodeURIComponent(project)}`,
+        { method: "PATCH", body: JSON.stringify({ name }) },
+      ),
+    delete: (org: string, project: string) =>
+      request<void>(
+        `/orgs/${encodeURIComponent(org)}/terraform-projects/${encodeURIComponent(project)}`,
+        { method: "DELETE" },
+      ),
+  },
   workspaces: {
     list: (filters?: {
       org?: string;
       project?: string;
+      /** The kind to list, alone or with a project; Pulumi when omitted. */
+      kind?: string;
       search?: string;
       status?: "running" | "failed";
       page?: number;
@@ -744,6 +808,7 @@ export const api = {
       const params = new URLSearchParams();
       if (filters?.org) params.set("org", filters.org);
       if (filters?.project) params.set("project", filters.project);
+      if (filters?.kind && filters.kind !== "pulumi") params.set("kind", filters.kind);
       if (filters?.search) params.set("search", filters.search);
       if (filters?.status) params.set("status", filters.status);
       if (filters?.page) params.set("page", String(filters.page));
@@ -751,10 +816,30 @@ export const api = {
       const query = encoded ? `?${encoded}` : "";
       return request<WorkspacePage>(`/workspaces${query}`);
     },
+    /** One page of a Terraform leaf: a repository directory, or a project's unlinked workspaces. */
+    terraformLeaf: (leaf: TerraformLeafFilter) => {
+      const params = new URLSearchParams({ org: leaf.org });
+      for (const key of ["vcsKind", "vcsOwner", "vcsRepo", "vcsRoot", "project"] as const) {
+        const value = leaf[key];
+        if (value) params.set(key, value);
+      }
+      if (leaf.page) params.set("page", String(leaf.page));
+      return request<WorkspacePage>(`/workspaces/terraform-leaf?${params.toString()}`);
+    },
     summary: (org?: string) => {
       const query = org ? `?org=${encodeURIComponent(org)}` : "";
       return request<WorkspaceOverview>(`/workspaces/summary${query}`);
     },
+    move: (org: string, workspace: string, project: string) =>
+      request<void>(
+        `/workspaces/${encodeURIComponent(org)}/-/${encodeURIComponent(workspace)}/project`,
+        { method: "PUT", body: JSON.stringify({ project }) },
+      ),
+    setRepository: (org: string, workspace: string, link: RepositoryLink) =>
+      request<void>(
+        `/workspaces/${encodeURIComponent(org)}/-/${encodeURIComponent(workspace)}/repository`,
+        { method: "PUT", body: JSON.stringify(link) },
+      ),
     directory: (org?: string) => {
       const query = org ? `?org=${encodeURIComponent(org)}` : "";
       return request<WorkspaceDirectoryResponse>(`/workspaces/directory${query}`);

@@ -56,13 +56,16 @@ A Terraform workspace is a `stacks` row whose `workspaces.kind` is `tofu`. It
 lives in a Terraform project: `projects.kind` and `stacks.kind` repeat the
 workspace kind, and composite foreign keys keep all three equal. A project name
 is unique in the organization across both kinds; a Pulumi project with no stacks
-gives its name up to a Terraform project. It reuses stack visibility, grants, Cedar policies, locks, and update history
-without a parallel model.
+gives its name up to a Terraform project. It reuses stack visibility, grants, Cedar policies, locks, update history, and the
+console without a parallel model.
 
 Behavior that depends on the kind lives in one place per layer. On the server,
-`WorkspaceRules` answers deletion (resources and locks);
+`WorkspaceRules` answers deletion (resources and locks), the console's current
+state and export, run changes and metadata, and report and client labels;
 `PulumiWorkspaceRules` and `persistence/tofu/TofuWorkspaceRules` implement it,
-and `WorkspaceRulesLookup` resolves one from `workspaces.kind`. Each CLI's entity loader still
+and `WorkspaceRulesLookup` resolves one from `workspaces.kind`. In the console,
+`components/stack/workspace-kind.tsx` holds console links and the labels, deletion eligibility, and
+which Pulumi-only controls a workspace shows. Each CLI's entity loader still
 selects its own kind, so the two APIs stay isolated.
 
 | HCP Terraform | state-db |
@@ -79,6 +82,27 @@ unique among an organization's `tofu` stacks across projects
 (`stacks_tofu_name_per_org`). Every name lookup filters by kind: the Pulumi API
 resolves only Pulumi stacks and the TFE API only workspaces.
 
+### Projects
+
+Terraform projects are explicit. The organization's default project is named
+`default`, or `default-terraform` if a Pulumi project has that name, and is
+created the first time the organization's projects are listed
+or a workspace is created; it can be renamed but not
+deleted. A workspace created without a project goes into it. Other projects are
+created through `POST /organizations/:org/projects` or the CLI's `project`
+setting, may be empty, can be renamed, and can be deleted only when empty (409
+otherwise). `TofuProjectWriter` and `TofuWorkspaceCreator` serialize project
+and workspace writes under the per-organization advisory lock. Workspace
+creation checks the token's stack scope under that lock, against the project as
+it is then, so a concurrent rename cannot carry a new workspace out of scope.
+
+A workspace moves through `PATCH /workspaces/:id` (or by organization and name)
+with `relationships.project`. The move keeps the workspace id, state, history,
+and grants. `POST /projects/:id/relationships/workspaces` is not implemented.
+
+`tofu_state_versions` keeps the uploaded bytes unchanged. The MD5 the CLI sent
+stays valid, and OpenTofu client-side encrypted state round-trips.
+
 ### Encrypted state
 
 A state that does not parse as format 4, such as OpenTofu client-side encrypted
@@ -93,7 +117,7 @@ inline). OpenTofu builds both from the decrypted state
 For unreadable state, `TofuRedactedState` keeps those renderings in
 `redacted_state` as a format-4 shaped document, after removing every value the
 CLI marks sensitive: outputs flagged `sensitive` and attribute paths in
-`sensitive_values`. Readable
+`sensitive_values`. The console lists resources and outputs from it. Readable
 state keeps no copy.
 
 - The JSON rendering may arrive before or after the state. The upload row
@@ -128,7 +152,7 @@ version of its `update` row. Versions are assigned under the stack row lock, so
 the order matches commit order even when a forced write lowers the serial.
 
 Each state upload also inserts a succeeded `update` row whose runtime is the CLI
-and version (`opentofu 1.9.0`). History, latest-run status, and actor
+and version (`opentofu 1.9.0`). Console history, latest-run status, and actor
 attribution read those rows unchanged. The CLI writes state when it finishes,
 so the row starts when the lock was taken, or at the previous write under the
 same lock, whichever is later.
@@ -137,7 +161,7 @@ same lock, whichever is later.
 
 A Terraform lock lasts until the CLI unlocks it. It is a `stack_locks` row with
 `update_id` null, `locked_by = user:<id>`, and an expiry far in the future. The
-administrator force-unlock acts on it as on a Pulumi
+console's lock badge and administrator force-unlock act on it as on a Pulumi
 lease.
 
 - `lock` fails with 409 when any live lock or active Pulumi update exists.
@@ -186,7 +210,10 @@ never queues them.
 
 | Route | Action |
 | --- | --- |
-| Create workspace | `stack:Create` on the organization |
+| Create workspace or project | `stack:Create` on the organization |
+| Rename or delete a project | `stack:Create` on the organization; not a scoped token |
+| Move a workspace to another project | `stack:Rename`, reaching the workspace in both projects |
+| Set or clear a workspace's repository in the console | `stack:Rename` |
 | Read workspace, current state version, output list | `stack:Read` |
 | Download state, read a sensitive output | `stack:DecryptSecrets` |
 | Lock, unlock, upload state, update settings | `stack:Lock` |
@@ -198,7 +225,13 @@ name refuses a locked workspace, and one whose current state has resources or
 cannot be read, with 409. `DELETE` by id or by name removes it regardless.
 
 The workspace `permissions` object is computed for the caller from the same
-actions, so the CLI does not offer operations the caller cannot perform.
+actions, so the CLI does not offer operations the caller cannot perform. A
+guest's or scoped token's project list holds only projects with a workspace
+visible to them. The CLI creates a project it does not find listed, so creating
+a project that exists but is hidden returns the existing project. A scoped
+token whose patterns can match no workspace in the project gets the same 403
+whether or not the project exists. A project filter naming an unknown project
+lists no workspaces.
 
 Terraform state holds secret values in plaintext, so a raw download needs
 `stack:DecryptSecrets`. `TofuWorkspaceEntityLoader` resolves workspace, state
@@ -206,8 +239,50 @@ version, and output ids to the stack and applies `StackReadAuthorizer`, so a
 hidden workspace is a 404. Pulumi routes use `PulumiStackEntityLoader`, which
 does not resolve `tofu` stacks.
 
-Cedar names a workspace `org/-/name`, so a grant never collides with a Pulumi
-stack in any project.
+Cedar names a workspace `org/-/name`, the same address the console uses, so a
+grant survives a move between projects and never collides with a Pulumi stack
+in any project.
+
+## Console
+
+Terraform pages live under `/console/{org}/-/`: a workspace at
+`workspaces/{name}`, its applied runs at `runs/{version}`, and plans at
+`plans/{id}`. The console API addresses a workspace as `/api/workspaces/{org}/-/{name}`.
+`WorkspaceRules#consolePath` and `#runConsolePath` build every server-side link.
+`-` is reserved as a Pulumi project name.
+
+The stack detail endpoint renders the current state in the console's resource
+shape (`TofuStateDocument#consoleResources`): a `tofu:workspace` root that
+carries the outputs, a `tofu:module` component per module, and one entry per
+resource instance. Values listed in `sensitive_attributes`, and sensitive
+outputs, are replaced with the secret sentinel before they leave the server.
+Export returns the current state masked the same way (`TofuStateDocument#redacted`).
+Compaction is not offered for Terraform workspaces.
+
+The home tree groups Terraform workspaces by root module: a leaf is a
+repository and directory from the `vcs:*` tags, and holds workspaces from any
+Terraform project. Workspaces with no repository are grouped by Terraform
+project under "Not linked to a repository". `WorkspaceDirectoryFinder` builds
+these leaves from one row per workspace, matching owner and repository without
+case. A leaf lists its projects, and the tree filters by project. An expanded
+leaf reads its workspaces 50 at a time from `GET /api/workspaces/terraform-leaf`
+(`org`; `vcsKind`, `vcsOwner`, `vcsRepo`, `vcsRoot`, and an optional HCP
+`project`, or `project` alone for a leaf with no repository; one-based `page`),
+running and failed workspaces first.
+`WorkspaceDirectoryFinder#terraformLeaf` narrows by repository or project in SQL
+and matches the leaf key as the directory groups it, so without a project
+filter a leaf's total equals its directory count. Projects are
+managed at `/console/{org}/-/projects`, where a workspace can be moved; the
+console API is `/api/orgs/{org}/terraform-projects` and
+`PUT /api/workspaces/{org}/-/{name}/project`. Callers with `stack:Rename` set
+or clear a workspace's repository from its settings (`PUT .../repository`); the
+stack detail response reports that permission as `canRename`.
+
+The CLIs send no apply events, so an applied run's changes are the difference
+between its state version and the one before it (`TofuRunChanges`). Values are
+compared unmasked, so a changed sensitive value is reported, and returned
+masked. Runs have no log, configuration, or options; the console names applied
+runs `State vN` and uploaded plans `Plan`.
 
 ## Not implemented
 
@@ -223,5 +298,6 @@ stack in any project.
 `apply`, `output`, `force-unlock`, and workspace listing as the `cloud` backend
 in Terraform and OpenTofu makes it (`internal/cloud`, go-tfe v1.101.0 and
 v1.112.0). `TofuStateDocumentTest` pins the console rendering and secret
-masking. `TerraformCliSmokeIT` in `pulumi-cli-smoke` runs the real
+masking, and `TofuConsoleRunsTest` the run changes, redacted export, and
+`account/details`. `TerraformCliSmokeIT` in `pulumi-cli-smoke` runs the real
 Terraform and OpenTofu CLIs against the application, including `login`.

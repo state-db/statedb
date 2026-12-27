@@ -18,18 +18,21 @@ import {
   Search,
   Users,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 import { EmptyState } from "@/components/console/EmptyState";
 import {
+  formatResourceTotal,
   hasMultipleKinds,
   pluralize,
   StacksTable,
   StacksTableSkeleton,
   useScopedPage,
 } from "@/components/console/StacksTable";
+import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import {
   SdkLoadError,
+  SdkOptionSelect,
   SdkPagination,
   SdkSearchField,
   SdkSegmentedTabs,
@@ -44,6 +47,7 @@ import {
   NotFoundError,
   type ProjectDirectoryEntry,
   type RecentUpdateRow,
+  type TerraformLeafFilter,
   type Workspace,
   type WorkspaceOverview,
 } from "@/lib/api";
@@ -52,11 +56,16 @@ import {
   collectCollapsibleKeys,
   computeDefaultCollapsedFolders,
   filterDirectoryProjects,
+  hcpProjectsOf,
   INLINE_STACK_LIMIT,
+  leafKey,
+  leafLabel,
+  leafProject,
   prioritizeInlineStacks,
   singleLeafProject,
   type DirectoryFolderNode,
   type DirectoryStatusFilter,
+  type HcpProjectFilter,
   type RepositoryGroup,
 } from "@/lib/directory-tree";
 import { changeTotal, summarizeChanges } from "@/lib/change-counts";
@@ -100,6 +109,7 @@ export function WorkspaceExplorer({
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [dirFilter, setDirFilter] = useState<DirectoryStatusFilter>("all");
+  const [hcpFilter, setHcpFilter] = useState<HcpProjectFilter | null>(null);
   const [railFilter, setRailFilter] = useState<DirectoryStatusFilter>("all");
   const [includePreviews, setIncludePreviews] = useState(false);
 
@@ -195,6 +205,10 @@ export function WorkspaceExplorer({
         void queryClient.invalidateQueries({
           queryKey: ["workspaces", { org: itemOrg, project: itemProject }],
         });
+        // A Terraform leaf can span projects, so each of the org's leaves refreshes.
+        void queryClient.invalidateQueries({
+          queryKey: ["workspaces", "terraform-leaf", { org: itemOrg }],
+        });
       }
     }
     lastSignatureRef.current = activitySignature;
@@ -222,9 +236,16 @@ export function WorkspaceExplorer({
   );
   const overview = directoryQuery.data?.overview ?? EMPTY_OVERVIEW;
 
+  const hcpProjects = useMemo(() => hcpProjectsOf(allProjects), [allProjects]);
+  const activeHcpFilter =
+    hcpFilter &&
+    hcpProjects.some((p) => p.org === hcpFilter.org && p.project === hcpFilter.project)
+      ? hcpFilter
+      : null;
+
   const filteredProjects = useMemo(
-    () => filterDirectoryProjects(allProjects, search, dirFilter),
-    [allProjects, search, dirFilter],
+    () => filterDirectoryProjects(allProjects, search, dirFilter, activeHcpFilter),
+    [allProjects, search, dirFilter, activeHcpFilter],
   );
 
   const repoGroups = useMemo(
@@ -274,6 +295,7 @@ export function WorkspaceExplorer({
       title={scopedToOrg && org ? org : "Stacks"}
       scopedToOrg={scopedToOrg}
       overview={overview}
+      resourcesUncounted={allProjects.some((entry) => (entry.unknownCount ?? 0) > 0)}
       repoCount={repoCount}
       isLoading={directoryQuery.isLoading}
       org={org}
@@ -282,6 +304,10 @@ export function WorkspaceExplorer({
       onFilterChange={setDirFilter}
       search={search}
       onSearchChange={setSearch}
+      hcpProjects={hcpProjects}
+      hcpFilter={activeHcpFilter}
+      onHcpFilterChange={setHcpFilter}
+      showOrgPrefix={showOrgPrefix}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
     />
@@ -383,6 +409,7 @@ export function WorkspaceExplorer({
               <ExplorerTree
                 groups={repoGroups}
                 showOrgPrefix={showOrgPrefix}
+                hcpFilter={activeHcpFilter}
                 isSearching={search.trim().length > 0}
               />
             )}
@@ -419,6 +446,7 @@ function ExplorerHeader({
   title,
   scopedToOrg,
   overview,
+  resourcesUncounted,
   repoCount,
   isLoading,
   org,
@@ -427,12 +455,18 @@ function ExplorerHeader({
   onFilterChange,
   search,
   onSearchChange,
+  hcpProjects,
+  hcpFilter,
+  onHcpFilterChange,
+  showOrgPrefix,
   viewMode,
   onViewModeChange,
 }: {
   title: string;
   scopedToOrg: boolean;
   overview: WorkspaceOverview;
+  /** The resource total leaves out workspaces whose state cannot be read. */
+  resourcesUncounted: boolean;
   repoCount: number;
   isLoading: boolean;
   org: string | null;
@@ -441,15 +475,23 @@ function ExplorerHeader({
   onFilterChange: (next: DirectoryStatusFilter) => void;
   search: string;
   onSearchChange: (next: string) => void;
+  hcpProjects: HcpProjectFilter[];
+  hcpFilter: HcpProjectFilter | null;
+  onHcpFilterChange: (next: HcpProjectFilter | null) => void;
+  showOrgPrefix: boolean;
   viewMode: HomeViewMode;
   onViewModeChange: (next: HomeViewMode) => void;
 }) {
+  const hcpValue = (p: HcpProjectFilter) => `${p.org}/${p.project}`;
   const TitleIcon = scopedToOrg ? Building2 : FolderTree;
-  const stats: { label: string; value: number }[] = [
+  const stats: { label: string; value: number | string }[] = [
     ...(repoCount > 0 ? [{ label: repoCount === 1 ? "Repository" : "Repositories", value: repoCount }] : []),
     { label: pluralize("Project", overview.projects), value: overview.projects },
     { label: pluralize("Stack", overview.stacks), value: overview.stacks },
-    { label: pluralize("Resource", overview.resources), value: overview.resources },
+    {
+      label: pluralize("Resource", overview.resources),
+      value: formatResourceTotal(overview.resources, resourcesUncounted),
+    },
   ];
 
   return (
@@ -465,6 +507,17 @@ function ExplorerHeader({
             </h1>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+          {org && hcpProjects.length > 0 && (
+            <Button
+              render={<Link to="/console/$org/-/projects" params={{ org }} />}
+              aria-label={`Open Terraform projects of ${org}`}
+              className={sdkButtonClass("outline", "sm")}
+            >
+              <Layers size={14} aria-hidden="true" />
+              Terraform projects
+            </Button>
+          )}
           {showManageMembers && org && (
             <Button
               render={<Link to="/console/admin/orgs/$org" params={{ org }} />}
@@ -474,6 +527,7 @@ function ExplorerHeader({
               Manage members
             </Button>
           )}
+          </div>
         </div>
 
         <dl className="my-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border pt-2.5 sm:flex sm:flex-wrap sm:gap-x-10">
@@ -481,7 +535,7 @@ function ExplorerHeader({
             <div key={stat.label}>
               <dt className="text-[11px] font-medium text-muted-foreground">{stat.label}</dt>
               <dd className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
-                {isLoading ? <SdkSkeleton className="h-5 w-10" /> : stat.value.toLocaleString()}
+                {isLoading ? <SdkSkeleton className="h-5 w-10" /> : typeof stat.value === "number" ? stat.value.toLocaleString() : stat.value}
               </dd>
             </div>
           ))}
@@ -534,6 +588,22 @@ function ExplorerHeader({
           onValueChange={onSearchChange}
           className="order-last w-full sm:order-0 sm:w-auto sm:min-w-56 sm:flex-1 lg:max-w-sm"
         />
+        {hcpProjects.length > 0 && viewMode === "explorer" && (
+          <SdkOptionSelect
+            label="Filter by HCP project"
+            value={hcpFilter ? hcpValue(hcpFilter) : "*"}
+            onValueChange={(value) =>
+              onHcpFilterChange(hcpProjects.find((p) => hcpValue(p) === value) ?? null)
+            }
+            options={[
+              { value: "*", label: "All HCP projects" },
+              ...hcpProjects.map((p) => ({
+                value: hcpValue(p),
+                label: showOrgPrefix ? `${p.org} / ${p.project}` : p.project,
+              })),
+            ]}
+          />
+        )}
         <SdkSegmentedTabs
           label="Layout view"
           value={viewMode}
@@ -626,10 +696,12 @@ const indentClass =
 function ExplorerTree({
   groups,
   showOrgPrefix,
+  hcpFilter,
   isSearching,
 }: {
   groups: RepositoryGroup[];
   showOrgPrefix: boolean;
+  hcpFilter: HcpProjectFilter | null;
   isSearching: boolean;
 }) {
   const [collapsedNodes, setCollapsedNodes] = useState<Set<string>>(() =>
@@ -677,6 +749,7 @@ function ExplorerTree({
     expandedProjects,
     setProjectExpanded,
     showOrgPrefix,
+    hcpFilter,
   };
 
   return (
@@ -720,10 +793,11 @@ type TreeContext = {
   expandedProjects: Set<string>;
   setProjectExpanded: (key: string, expanded: boolean) => void;
   showOrgPrefix: boolean;
+  hcpFilter: HcpProjectFilter | null;
 };
 
 function repositoryLabel(group: RepositoryGroup) {
-  return group.standalone ? "standalone projects" : `${group.vcsOwner}/${group.vcsRepo}`;
+  return group.standalone ? "projects not linked to a repository" : `${group.vcsOwner}/${group.vcsRepo}`;
 }
 
 function RepositoryBranch({ group, tree }: { group: RepositoryGroup; tree: TreeContext }) {
@@ -737,7 +811,7 @@ function RepositoryBranch({ group, tree }: { group: RepositoryGroup; tree: TreeC
       className="border-t first-of-type:border-t-0"
     >
       <CollapsibleTrigger
-        aria-label={group.standalone ? "Toggle standalone projects" : `Toggle repository ${label}`}
+        aria-label={group.standalone ? `Toggle ${label}` : `Toggle repository ${label}`}
         className={cn(
           "group/trigger flex w-full cursor-pointer items-center justify-between gap-2 bg-muted/45 px-3 py-2 text-left transition-colors hover:bg-muted/80 focus-visible:-outline-offset-2 sm:px-4",
           focusRing,
@@ -755,10 +829,7 @@ function RepositoryBranch({ group, tree }: { group: RepositoryGroup; tree: TreeC
           )}
           <span className="min-w-0 truncate text-sm font-semibold">
             {group.standalone ? (
-              <>
-                Standalone projects{" "}
-                <span className="hidden font-normal text-muted-foreground sm:inline">(no repository)</span>
-              </>
+              "Not linked to a repository"
             ) : (
               <>
                 <span className="font-normal text-muted-foreground">{group.vcsOwner} / </span>
@@ -797,7 +868,7 @@ function RepositoryBranch({ group, tree }: { group: RepositoryGroup; tree: TreeC
         <div className="divide-y divide-border/60 border-t border-border/60">
           {group.rootProjects.map((project) => (
             <ProjectBranch
-              key={`${project.org}/${project.project}`}
+              key={leafKey(project)}
               entry={project}
               depth={1}
               tree={tree}
@@ -887,7 +958,7 @@ function FolderBranch({
         <div className="divide-y divide-border/50 border-t border-border/50">
           {folder.projects.map((project) => (
             <ProjectBranch
-              key={`${project.org}/${project.project}`}
+              key={leafKey(project)}
               entry={project}
               depth={depth + 1}
               tree={tree}
@@ -910,6 +981,31 @@ function FolderBranch({
   );
 }
 
+// A Terraform root module spans HCP projects, so its name opens no page.
+function ProjectName({
+  link,
+  label,
+  children,
+}: {
+  link: ReactElement | null;
+  label: string;
+  children: ReactNode;
+}) {
+  const className = "flex min-w-0 items-center gap-1.5 rounded text-sm font-medium";
+  if (!link) {
+    return <span className={className}>{children}</span>;
+  }
+  return (
+    <Button
+      aria-label={label}
+      render={link}
+      className={cn(className, "hover:text-primary hover:underline", focusRing)}
+    >
+      {children}
+    </Button>
+  );
+}
+
 function ProjectBranch({
   entry,
   depth,
@@ -924,19 +1020,19 @@ function ProjectBranch({
   pathPrefix?: string | null;
 }) {
   const queryClient = useQueryClient();
-  const key = `${entry.org}/${entry.project}`;
-  const expanded = tree.expandedProjects.has(key);
+  const projectRules = workspaceKindRules(entry.kind);
+  const key = leafLabel(entry);
+  const expandKey = leafKey(entry);
+  const expanded = tree.expandedProjects.has(expandKey);
+  const linkedProject = leafProject(entry);
+  const listQuery = leafListQuery(entry, tree.hcpFilter);
 
   const prefetchProjectStacks = () => {
-    void queryClient.prefetchQuery({
-      queryKey: ["workspaces", { org: entry.org, project: entry.project }],
-      queryFn: () => api.workspaces.list({ org: entry.org, project: entry.project }),
-      staleTime: 15_000,
-    });
+    void queryClient.prefetchQuery({ ...listQuery, staleTime: 15_000 });
   };
 
   return (
-    <Collapsible open={expanded} onOpenChange={(next) => tree.setProjectExpanded(key, next)}>
+    <Collapsible open={expanded} onOpenChange={(next) => tree.setProjectExpanded(expandKey, next)}>
       <div
         style={depthStyle(depth)}
         onMouseEnter={prefetchProjectStacks}
@@ -962,13 +1058,9 @@ function ProjectBranch({
 
           <Layers className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
 
-          <Button
-            aria-label={`Open project ${key}`}
-            render={<Link to="/console/$org/$project" params={{ org: entry.org, project: entry.project }} />}
-            className={cn(
-              "flex min-w-0 items-center gap-1.5 rounded text-sm font-medium hover:text-primary hover:underline",
-              focusRing,
-            )}
+          <ProjectName
+            link={linkedProject === null ? null : projectRules.projectLink(entry.org, linkedProject)}
+            label={`Open project ${key}`}
           >
             {tree.showOrgPrefix && (
               <span className="shrink-0 font-normal text-muted-foreground">{entry.org} /</span>
@@ -982,7 +1074,23 @@ function ProjectBranch({
             {isRepoRoot && (
               <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">/</span>
             )}
-          </Button>
+          </ProjectName>
+          {projectRules.badge && (
+            <SdkToneBadge tone="outline" className="hidden px-1.5 py-0 font-mono text-[10px] sm:inline-flex">
+              {projectRules.badge}
+            </SdkToneBadge>
+          )}
+          {linkedProject === null &&
+            (entry.hcpProjects ?? []).map((hcpProject) => (
+              <Button
+                key={hcpProject}
+                render={projectRules.projectLink(entry.org, hcpProject)}
+                aria-label={`Open HCP project ${hcpProject} of ${key}`}
+                className={sdkButtonClass("outline", "xs", "hidden font-mono sm:inline-flex")}
+              >
+                {hcpProject}
+              </Button>
+            ))}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -1002,30 +1110,68 @@ function ProjectBranch({
             {entry.stackCount} {pluralize("stack", entry.stackCount)}
           </span>
           <span className="hidden w-16 text-right font-mono text-xs text-muted-foreground tabular-nums sm:inline">
-            {entry.resourceCount.toLocaleString()} res
+            {formatResourceTotal(entry.resourceCount, (entry.unknownCount ?? 0) > 0)} res
           </span>
         </div>
       </div>
 
       <CollapsiblePanel>
-        {expanded && <InlineProjectStacks org={entry.org} project={entry.project} depth={depth + 1} />}
+        {expanded && (
+          // A new HCP project filter starts the leaf's paging over.
+          <InlineProjectStacks
+            key={tree.hcpFilter?.project ?? ""}
+            entry={entry}
+            hcpFilter={tree.hcpFilter}
+            depth={depth + 1}
+          />
+        )}
       </CollapsiblePanel>
     </Collapsible>
   );
 }
 
+// A Terraform leaf pages its own workspaces; a Pulumi project lists its stacks.
+function leafListQuery(entry: ProjectDirectoryEntry, hcpFilter: HcpProjectFilter | null, page = 1) {
+  if (entry.kind === "tofu") {
+    const linked = Boolean(entry.vcsOwner && entry.vcsRepo);
+    const leaf: TerraformLeafFilter = linked
+      ? {
+          org: entry.org,
+          vcsKind: entry.vcsKind,
+          vcsOwner: entry.vcsOwner,
+          vcsRepo: entry.vcsRepo,
+          vcsRoot: entry.vcsRoot,
+          project: hcpFilter?.project ?? null,
+          page,
+        }
+      : { org: entry.org, project: entry.project, page };
+    return {
+      queryKey: ["workspaces", "terraform-leaf", leaf],
+      queryFn: () => api.workspaces.terraformLeaf(leaf),
+    };
+  }
+  const filters = { org: entry.org, project: entry.project, kind: entry.kind };
+  return {
+    queryKey: ["workspaces", filters],
+    queryFn: () => api.workspaces.list(filters),
+  };
+}
+
 function InlineProjectStacks({
-  org,
-  project,
+  entry,
+  hcpFilter,
   depth,
 }: {
-  org: string;
-  project: string;
+  entry: ProjectDirectoryEntry;
+  hcpFilter: HcpProjectFilter | null;
   depth: number;
 }) {
+  const { org } = entry;
+  const label = leafLabel(entry);
+  const [page, setPage] = useState(1);
   const query = useQuery({
-    queryKey: ["workspaces", { org, project }],
-    queryFn: () => api.workspaces.list({ org, project }),
+    ...leafListQuery(entry, hcpFilter, page),
+    placeholderData: keepPreviousData,
     refetchInterval: (result) =>
       result.state.data?.items.some(
         (row) => row.lock !== null || row.lastUpdate?.status === "in-progress",
@@ -1046,18 +1192,24 @@ function InlineProjectStacks({
   if (query.error) {
     return (
       <p role="alert" style={depthStyle(depth)} className={cn("bg-muted/30 py-2 pr-3 text-xs text-destructive", indentClass)}>
-        Could not load stacks for {project}.
+        Could not load stacks for {label}.
       </p>
     );
   }
 
-  const allStacks = prioritizeInlineStacks(query.data?.items ?? []);
-  const shown = allStacks.slice(0, INLINE_STACK_LIMIT);
-  const remaining = allStacks.length - shown.length;
+  const result = query.data;
+  const total = result?.total ?? 0;
+  const allStacks = prioritizeInlineStacks(result?.items ?? []);
+  const linkedProject = leafProject(entry);
+  const projectLink =
+    linkedProject === null ? null : workspaceKindRules(entry.kind).projectLink(org, linkedProject);
+  // Without a project page to continue on, the leaf's workspaces are paged inline.
+  const shown = projectLink ? allStacks.slice(0, INLINE_STACK_LIMIT) : allStacks;
+  const remaining = total - shown.length;
 
   return (
     <ul
-      aria-label={`Stacks in ${org}/${project}`}
+      aria-label={`Stacks in ${label}`}
       className="divide-y divide-border/40 border-t border-border/40 bg-muted/30"
     >
       {shown.map((row) => (
@@ -1065,11 +1217,11 @@ function InlineProjectStacks({
           <InlineStackRow row={row} depth={depth} actionPrefix="Open stack" />
         </li>
       ))}
-      {remaining > 0 && (
+      {projectLink && remaining > 0 && (
         <li>
           <Button
-            render={<Link to="/console/$org/$project" params={{ org, project }} />}
-            aria-label={`View all ${allStacks.length} stacks in ${org}/${project}`}
+            render={projectLink}
+            aria-label={`View all ${total} stacks in ${label}`}
             style={depthStyle(depth)}
             className={cn(
               "flex items-center gap-1 py-1.5 pr-3 text-xs font-medium text-primary hover:bg-accent/55 hover:underline focus-visible:-outline-offset-2",
@@ -1077,9 +1229,23 @@ function InlineProjectStacks({
               focusRing,
             )}
           >
-            View all {allStacks.length} stacks
+            View all {total} stacks
             <ArrowUpRight size={13} aria-hidden="true" />
           </Button>
+        </li>
+      )}
+      {!projectLink && result && total > result.pageSize && (
+        <li style={depthStyle(depth)} className={cn("py-1.5 pr-3", indentClass)}>
+          <SdkPagination
+            label={`Stack pages of ${label}`}
+            jumpLabel={`Jump to stack page of ${label}`}
+            noun="stacks"
+            totalItems={total}
+            page={result.page}
+            pageCount={Math.ceil(total / result.pageSize)}
+            pageSize={result.pageSize}
+            onPageChange={setPage}
+          />
         </li>
       )}
     </ul>
@@ -1124,12 +1290,7 @@ function InlineStackRow({
   return (
     <Button
       aria-label={`${actionPrefix} ${row.org}/${row.project}/${row.stack}`}
-      render={
-        <Link
-          to="/console/$org/$project/$stack"
-          params={{ org: row.org, project: row.project, stack: row.stack }}
-        />
-      }
+      render={workspaceKindRules(row.kind).stackLink(row.org, row.project, row.stack)}
       style={depthStyle(depth)}
       className={cn(
         "flex items-center justify-between gap-2 py-1.5 pr-3 text-xs transition-colors hover:bg-accent/55 focus-visible:-outline-offset-2 sm:pr-4",
@@ -1159,7 +1320,9 @@ function InlineStackRow({
 
       <span className="flex shrink-0 items-center gap-3 text-muted-foreground">
         {row.lastUpdate && <SdkTimestamp value={row.lastUpdate.startedAt} className="hidden sm:inline" />}
-        <span className="text-right font-mono tabular-nums sm:w-16">{row.resourceCount ?? 0} res</span>
+        <span className="text-right font-mono tabular-nums sm:w-20">
+          {row.resourceCount === null ? <span title="State is encrypted">encrypted</span> : `${row.resourceCount} res`}
+        </span>
       </span>
     </Button>
   );
@@ -1293,28 +1456,10 @@ function RecentUpdateItemRow({
   const actorLabel = item.actor?.displayName ?? item.actor?.email ?? item.actor?.fallback ?? null;
   const counts = summarizeChanges(item.summary);
 
-  const link =
-    !item.dryRun && item.version !== null ? (
-      <Link
-        to="/console/$org/$project/$stack/updates/$version"
-        params={{
-          org: item.org,
-          project: item.project,
-          stack: item.stack,
-          version: String(item.version),
-        }}
-      />
-    ) : (
-      <Link
-        to="/console/$org/$project/$stack/previews/$updateId"
-        params={{
-          org: item.org,
-          project: item.project,
-          stack: item.stack,
-          updateId: item.id,
-        }}
-      />
-    );
+  const link = workspaceKindRules(item.workspaceKind).runLink(item.org, item.project, item.stack, {
+    id: item.id,
+    version: item.dryRun ? null : item.version,
+  });
 
   return (
     <Button

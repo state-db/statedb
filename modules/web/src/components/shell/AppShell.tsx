@@ -451,6 +451,7 @@ function UserMenu({ user }: { user: CurrentUser }) {
 // so the organization, project, stack and run names shrink first.
 const FIXED_CRUMBS = new Set([
   "console",
+  "-",
   "account",
   "tokens",
   "integrations",
@@ -460,6 +461,10 @@ const FIXED_CRUMBS = new Set([
   "users",
   "operations",
   "audit",
+  "workspaces",
+  "projects",
+  "runs",
+  "plans",
   "updates",
   "previews",
 ]);
@@ -533,6 +538,9 @@ function getFirstConsoleSegment(pathname: string) {
   return firstSegment ?? null;
 }
 
+// The "-", "workspaces", "plans" and "runs" segments of a Terraform path are not pages.
+const TERRAFORM_SEGMENT_ONLY = /^\/console\/[^/]+\/-(\/workspaces(\/[^/]+\/(plans|runs))?)?$/;
+
 function isBreadcrumbScreen(to: string) {
   if (to === "/console" || to === "/console/admin") {
     return true;
@@ -546,5 +554,5 @@ function isBreadcrumbScreen(to: string) {
   if (to.endsWith("/updates") || to.endsWith("/previews")) {
     return false;
   }
-  return true;
+  return !TERRAFORM_SEGMENT_ONLY.test(to);
 }

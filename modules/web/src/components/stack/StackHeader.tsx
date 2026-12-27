@@ -7,7 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
 
-import { SdkStatusPill, SdkTimestamp } from "@/components/sdk/controls";
+import { SdkStatusPill, SdkTimestamp, SdkToneBadge } from "@/components/sdk/controls";
 import {
   focusRing,
   sdkButtonClass,
@@ -17,7 +17,12 @@ import {
   sdkTabsIndicatorClass,
   sdkTabsTabClass,
 } from "@/components/sdk/styles";
-import { activeRunTitle, lastUpdateActorLabel, maskSecrets } from "@/components/stack/stack-model";
+import {
+  activeRunTitle,
+  lastUpdateActorLabel,
+  saveJson,
+} from "@/components/stack/stack-model";
+import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import { api, redirectToLogin, UnauthorizedError, type StackDetail, type Workspace } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -43,27 +48,25 @@ export function StackHeader({
   const { org, project, name, version, lastUpdate, lock } = detail;
   const running = lastUpdate?.status === "in-progress";
   const siblings = siblingStacks.filter((item) => item.stack !== name);
-  const auditTarget = `${project}/${name}`;
+  const workspaceKind = workspaceKindRules(detail.kind);
+  const auditTarget = detail.kind === "tofu" ? name : `${project}/${name}`;
 
   async function downloadState() {
     setIsDownloading(true);
     try {
-      const checkpoint = await api.workspaces.exportState(org, project, name);
-      const deployment = { ...checkpoint.deployment };
-      if ("secrets_providers" in deployment) deployment.secrets_providers = "[secret]";
-      const json = JSON.stringify(maskSecrets({ ...checkpoint, deployment }), null, 2);
-      const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${project}-${name}.redacted.json`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      const checkpoint = await api.workspaces.exportState(
+        org,
+        workspaceKind.pathProject(project),
+        name,
+      );
+      const file = workspaceKind.redactedExport(checkpoint, project, name);
+      saveJson(file.json, file.filename);
     } catch (error) {
       if (error instanceof UnauthorizedError) {
         redirectToLogin();
         return;
       }
-      toast.error("Could not download stack state", {
+      toast.error(`Could not download ${workspaceKind.noun} state`, {
         description: error instanceof Error ? error.message : String(error),
       });
     } finally {
@@ -85,7 +88,7 @@ export function StackHeader({
               </h1>
               {onSelectStack && (
                 <Menu>
-                  <MenuTrigger aria-label="Switch stack" className={sdkButtonClass("ghost", "icon")}>
+                  <MenuTrigger aria-label={`Switch ${workspaceKind.noun}`} className={sdkButtonClass("ghost", "icon")}>
                     <ChevronDown size={16} aria-hidden="true" />
                   </MenuTrigger>
                   <MenuContent align="start" sideOffset={6} className={sdkMenuContentClass}>
@@ -103,7 +106,7 @@ export function StackHeader({
                     {siblings.length > 0 && <MenuSeparator className={sdkMenuSeparatorClass} />}
                     <MenuItem
                       value="project"
-                      render={<Link to="/console/$org/$project" params={{ org, project }} />}
+                      render={workspaceKind.projectLink(org, project)}
                       className={sdkMenuItemClass}
                     >
                       Browse project stacks <ArrowUpRight size={13} aria-hidden="true" />
@@ -112,6 +115,20 @@ export function StackHeader({
                 </Menu>
               )}
             </div>
+            {workspaceKind.badge && (
+              <SdkToneBadge tone="outline" className="font-mono">
+                {workspaceKind.badge}
+              </SdkToneBadge>
+            )}
+            {workspaceKind.projectChip && (
+              <Button
+                render={workspaceKind.projectLink(org, project)}
+                aria-label={`Open Terraform project ${project}`}
+                className={sdkButtonClass("outline", "xs", "max-w-full truncate font-mono")}
+              >
+                {project}
+              </Button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -136,25 +153,29 @@ export function StackHeader({
                 Refresh
               </ToolbarButton>
             )}
-            <ToolbarButton
-              onClick={() => void downloadState()}
-              disabled={isDownloading}
-              className={sdkButtonClass("outline", "sm")}
-            >
-              <Download size={14} aria-hidden="true" />
-              Download state
-            </ToolbarButton>
+            {workspaceKind.canDownloadState(detail) && (
+              <ToolbarButton
+                onClick={() => void downloadState()}
+                disabled={isDownloading}
+                className={sdkButtonClass("outline", "sm")}
+              >
+                <Download size={14} aria-hidden="true" />
+                Download state
+              </ToolbarButton>
+            )}
           </Toolbar>
           </div>
         </div>
 
         <dl className="my-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border pt-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] sm:gap-6">
           <div>
-            <dt className="text-[11px] font-medium text-muted-foreground">Checkpoint</dt>
+            <dt className="text-[11px] font-medium text-muted-foreground">{workspaceKind.versionLabel}</dt>
             <dd className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className="font-mono text-sm font-semibold tabular-nums">v{version.toLocaleString()}</span>
               {detail.pulumiVersion && (
-                <span className="text-xs text-muted-foreground">Pulumi {detail.pulumiVersion}</span>
+                <span className="text-xs text-muted-foreground">
+                  {workspaceKind.toolVersion(detail.pulumiVersion)}
+                </span>
               )}
             </dd>
           </div>
@@ -165,7 +186,7 @@ export function StackHeader({
                 <RunLink detail={detail} run={lastUpdate} running={running}>
                   {running
                     ? activeRunTitle(lastUpdate)
-                    : `${lastUpdate.kind.charAt(0).toUpperCase()}${lastUpdate.kind.slice(1)}${lastUpdate.version === null ? "" : ` v${lastUpdate.version}`}`}
+                    : workspaceKind.runLabel(lastUpdate.kind, lastUpdate.version)}
                 </RunLink>
                 {!running && <SdkStatusPill status={lastUpdate.status} />}
                 <span className="text-xs text-muted-foreground">
@@ -176,7 +197,7 @@ export function StackHeader({
             ) : <dd className="mt-0.5 text-sm">No runs yet</dd>}
           </div>
           <div>
-            <dt className="text-[11px] font-medium text-muted-foreground">Update lock</dt>
+            <dt className="text-[11px] font-medium text-muted-foreground">{workspaceKind.lockLabel}</dt>
             <dd className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className={cn("inline-flex items-center gap-1.5 text-sm font-medium", lock && "text-warning")}>
                 {lock && <Lock size={13} aria-hidden="true" />}
@@ -194,7 +215,11 @@ export function StackHeader({
       </div>
 
       <TabsList aria-label="Stack sections" className="relative flex flex-wrap items-center gap-0.5 border-t px-2 sm:px-4">
-        <SectionTab value="resources" label="Resources" count={detail.resourceCount ?? detail.resources.length} />
+        <SectionTab
+          value="resources"
+          label="Resources"
+          count={workspaceKind.stateUnreadable(detail) ? undefined : (detail.resourceCount ?? detail.resources.length)}
+        />
         <SectionTab value="outputs" label="Outputs" count={outputCount} />
         <SectionTab value="activity" label="Activity" />
         <SectionTab value="settings" label="Settings" />
@@ -218,7 +243,7 @@ function SectionTab({ value, label, count }: { value: string; label: string; cou
 }
 
 function RunLink({
-  detail: { org, project, name },
+  detail: { org, project, name, kind },
   run,
   running,
   children,
@@ -228,9 +253,7 @@ function RunLink({
   running: boolean;
   children: string;
 }) {
-  const link = run.version === null
-    ? <Link to="/console/$org/$project/$stack/previews/$updateId" params={{ org, project, stack: name, updateId: run.id }} />
-    : <Link to="/console/$org/$project/$stack/updates/$version" params={{ org, project, stack: name, version: String(run.version) }} />;
+  const link = workspaceKindRules(kind).runLink(org, project, name, run);
 
   return (
     <Button

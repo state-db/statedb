@@ -35,6 +35,7 @@ import {
   type ResourceSortKey,
   type ViewMode,
 } from "@/components/stack/stack-model";
+import { PULUMI_WORKSPACE, type WorkspaceKindRules } from "@/components/stack/workspace-kind";
 import type { PulumiResource } from "@/lib/api";
 import { resourceLabelMap } from "@/lib/utils";
 
@@ -64,7 +65,16 @@ function loadInitialResourceView(): ViewMode {
   }
 }
 
-export function StackResourcesPanel({ resources }: { resources: PulumiResource[] }) {
+export function StackResourcesPanel({
+  resources,
+  workspaceKind = PULUMI_WORKSPACE,
+  stateUnreadable = false,
+}: {
+  resources: PulumiResource[];
+  workspaceKind?: WorkspaceKindRules;
+  /** The workspace has state that statedb cannot read, such as client-side encrypted state. */
+  stateUnreadable?: boolean;
+}) {
   const workspace = useRef<HTMLElement>(null);
   const [wide, setWide] = useState(false);
   const [query, setQuery] = useState("");
@@ -78,7 +88,7 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
   const hasResources = resources.length > 0;
   useEffect(() => {
     const element = workspace.current;
-    if (!hasResources || !element) return;
+    if (!hasResources || stateUnreadable || !element) return;
     const measure = () => {
       if (element.clientWidth > 0) setWide(element.clientWidth >= 780);
     };
@@ -86,7 +96,7 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [hasResources]);
+  }, [hasResources, stateUnreadable]);
 
   const selectedKey = trail[trail.length - 1] ?? null;
   const identities = useMemo(() => resourceIdentities(resources), [resources]);
@@ -125,9 +135,15 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
   const hasResourceKinds = resources.some((resource) => resource.custom === false)
     && resources.some((resource) => resource.custom !== false);
 
-  if (!hasResources) {
-    return <EmptyState icon={Package} title="No resources" description="Run pulumi up on this stack to deploy resources." />;
+  // Unreadable state still lists the workspace entry its CLI reports, which is no resource.
+  if (stateUnreadable) {
+    return <EmptyState icon={Package} title="State is encrypted" description="The state is encrypted, so state-db cannot list its resources." />;
   }
+  if (!hasResources) {
+    return <EmptyState icon={Package} title="No resources" description={workspaceKind.emptyResourcesHint} />;
+  }
+  const countOf = (items: PulumiResource[]) => workspaceKind.countResources(items);
+  const total = countOf(resources);
 
   function clearFilters() {
     setQuery("");
@@ -141,8 +157,8 @@ export function StackResourcesPanel({ resources }: { resources: PulumiResource[]
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2 sm:px-4">
         <span role="status" className="text-xs font-medium text-muted-foreground">
           {filterActive
-            ? `${filtered.length.toLocaleString()} of ${resources.length.toLocaleString()} resources`
-            : `${resources.length.toLocaleString()} ${resources.length === 1 ? "resource" : "resources"}`}
+            ? `${countOf(filtered).toLocaleString()} of ${total.toLocaleString()} resources`
+            : `${total.toLocaleString()} ${total === 1 ? "resource" : "resources"}`}
         </span>
         {view === "flat" && (
           <SdkOptionSelect label="Sort resources" value={sort} options={sortOptions} onValueChange={(value) => { setSort(value); setPage(1); }} />

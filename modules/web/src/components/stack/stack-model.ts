@@ -9,6 +9,15 @@ export type ResourceKindFilter = "all" | "custom" | "component";
 export type ResourceSortKey = "type" | "name" | "provider" | "kind" | "created" | "modified";
 export type SortDir = "asc" | "desc";
 
+export function saveJson(json: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export const RESOURCE_PAGE_SIZE = 50;
 export const TREE_EXPAND_ALL_LIMIT = 200;
 const RESOURCE_COLLATOR = new Intl.Collator();
@@ -336,8 +345,10 @@ export function computeDependentsMap(resources: PulumiResource[]): Map<string, P
   return map;
 }
 
+const ROOT_RESOURCE_TYPES = new Set(["pulumi:pulumi:Stack", "tofu:workspace"]);
+
 export function stackOutputs(resources: PulumiResource[]): Record<string, PulumiValue> {
-  return resources.find((resource) => resourceType(resource) === "pulumi:pulumi:Stack")?.outputs ?? {};
+  return resources.find((resource) => ROOT_RESOURCE_TYPES.has(resourceType(resource)))?.outputs ?? {};
 }
 
 export function serializeOutput(value: PulumiValue): string {
@@ -485,6 +496,21 @@ export function activeRunActorLabel(update: WorkspaceLastUpdate): string | null 
 
 export function pluralize(noun: string, count: number): string {
   return count === 1 ? noun : `${noun}s`;
+}
+
+/** The `cloud` block that points Terraform or OpenTofu at this workspace. */
+export function terraformCloudBlock(detail: { org: string; project: string; name: string }, host: string): string {
+  const project = detail.project === "default" ? "" : `\n      project = "${detail.project}"`;
+  return `terraform {
+  cloud {
+    hostname     = "${host}"
+    organization = "${detail.org}"
+
+    workspaces {
+      name    = "${detail.name}"${project}
+    }
+  }
+}`;
 }
 
 /**

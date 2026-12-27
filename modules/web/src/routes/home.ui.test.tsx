@@ -145,7 +145,7 @@ describe("Home page", () => {
       "Search stacks",
       "Layout view",
       "Toggle repository acme/infra",
-      "Toggle standalone projects",
+      "Toggle projects not linked to a repository",
       "Toggle stacks for acme/network",
       "Open project acme/scratch",
       "Recent updates filter",
@@ -249,6 +249,24 @@ describe("Home page", () => {
     expect(screen.getAllByRole("link", { name: "Manage members" }).length).toBeGreaterThan(0);
   });
 
+  test("marks a total that leaves out workspaces whose state is encrypted", async () => {
+    mockApi({
+      directory: {
+        overview: { ...DIRECTORY.overview, resources: 15 },
+        projects: [
+          project({ project: "network", vcsRoot: "network", resourceCount: 10, unknownCount: 1 }),
+          DIRECTORY.projects[1],
+        ],
+      },
+    });
+    renderExplorer();
+    await screen.findByRole("link", { name: "Open project acme/network" });
+
+    expect(screen.getByText("10+ res")).toBeTruthy();
+    expect(screen.getByText("5 res")).toBeTruthy();
+    expect(screen.getByText("15+")).toBeTruthy();
+  });
+
   test("shows a replacement in a recent update once", async () => {
     const [first] = RECENT.recent;
     mockApi({
@@ -282,7 +300,7 @@ describe("Home page", () => {
   test("shows onboarding with named copy controls when there are no stacks", async () => {
     mockApi({ directory: { overview: { stacks: 0, projects: 0, resources: 0, failed: 0, running: 0 }, projects: [] } });
     renderExplorer();
-    await screen.findByRole("heading", { name: "Connect your Pulumi CLI" });
+    await screen.findByRole("heading", { name: "Connect your CLI" });
 
     const labels = namedControls();
     for (const label of [
@@ -294,6 +312,128 @@ describe("Home page", () => {
       expect(labels).toContain(label);
     }
     expect(screen.getByText(/pulumi login http:\/\/localhost:5173\/pulumi/)).toBeTruthy();
+  });
+
+  test("places Terraform workspaces under their repository and filters by HCP project", async () => {
+    const tofu = (overrides: Partial<ProjectDirectoryEntry> & { project: string }) =>
+      project({ kind: "tofu", stackCount: 1, ...overrides });
+    mockApi({
+      directory: {
+        overview: { stacks: 4, projects: 3, resources: 15, failed: 0, running: 0 },
+        projects: [
+          project({ project: "network", vcsRoot: "network" }),
+          tofu({
+            project: "default",
+            vcsRoot: "cloud",
+            stackCount: 2,
+            hcpProjects: ["default", "platform"],
+            workspaceNames: ["edge", "core"],
+          }),
+          tofu({
+            project: "sandbox",
+            vcsKind: null,
+            vcsOwner: null,
+            vcsRepo: null,
+            hcpProjects: ["sandbox"],
+            workspaceNames: ["scratch"],
+          }),
+        ],
+      },
+    });
+    renderExplorer({ org: "acme", scopedToOrg: true });
+    await screen.findByRole("link", { name: "Open project acme/network" });
+
+    const labels = namedControls();
+    for (const label of [
+      "Open Terraform projects of acme",
+      "Filter by HCP project",
+      "Toggle stacks for Terraform acme/acme/infra/cloud",
+      "Open HCP project default of Terraform acme/acme/infra/cloud",
+      "Open HCP project platform of Terraform acme/acme/infra/cloud",
+      "Open project Terraform project acme/sandbox",
+    ]) {
+      expect(labels, `${label} is missing from the snapshot`).toContain(label);
+    }
+
+    const filter = await agent.act({
+      steps: [{ ref: "Filter by HCP project", action: "setValue", args: ["acme/sandbox"] }],
+    });
+    expect(filter.ok, filter.error?.message).toBe(true);
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Open project acme/network" })).toBeNull(),
+    );
+    expect(screen.queryByRole("button", { name: "Toggle stacks for Terraform acme/acme/infra/cloud" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open project Terraform project acme/sandbox" })).toBeTruthy();
+  });
+
+  test("pages a Terraform leaf's workspaces from the server", async () => {
+    mockApi({
+      directory: {
+        overview: { stacks: 120, projects: 1, resources: 0, failed: 0, running: 0 },
+        projects: [
+          project({
+            project: "cloud",
+            kind: "tofu",
+            vcsRoot: "cloud",
+            stackCount: 120,
+            hcpProjects: ["default"],
+            workspaceNames: [],
+          }),
+        ],
+      },
+    });
+    const leaf = spyOn(api.workspaces, "terraformLeaf").mockImplementation((filter) => {
+      const page = filter.page ?? 1;
+      const items = Array.from({ length: page === 3 ? 20 : 50 }, (_, i) =>
+        stack("default", `ws-${(page - 1) * 50 + i}`, { kind: "tofu" }),
+      );
+      return Promise.resolve({ items, page, pageSize: 50, total: 120 });
+    });
+    renderExplorer({ org: "acme", scopedToOrg: true });
+    await screen.findByRole("button", { name: "Toggle stacks for Terraform acme/acme/infra/cloud" });
+
+    const expand = await agent.act({
+      steps: [{ ref: "Toggle stacks for Terraform acme/acme/infra/cloud", action: "toggle" }],
+    });
+    expect(expand.ok, expand.error?.message).toBe(true);
+    await screen.findByText("Showing 1–50 of 120 stacks");
+    expect(leaf).toHaveBeenCalledWith({
+      org: "acme",
+      vcsKind: "github.com",
+      vcsOwner: "acme",
+      vcsRepo: "infra",
+      vcsRoot: "cloud",
+      project: null,
+      page: 1,
+    });
+
+    const jumped = await agent.act({
+      steps: [
+        { ref: "Jump to stack page of Terraform acme/acme/infra/cloud", action: "setValue", args: ["3"] },
+      ],
+    });
+    expect(jumped.ok, jumped.error?.message).toBe(true);
+    await screen.findByText("Showing 101–120 of 120 stacks");
+    expect(leaf).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 }));
+  });
+
+  test("shows Terraform setup steps when the user picks Terraform", async () => {
+    mockApi({ directory: { overview: { stacks: 0, projects: 0, resources: 0, failed: 0, running: 0 }, projects: [] } });
+    renderExplorer();
+    await screen.findByRole("heading", { name: "Connect your CLI" });
+
+    const pick = await agent.act({
+      steps: [{ ref: "Choose your tool", action: "setValue", args: ["terraform"] }],
+    });
+    expect(pick.ok, pick.error?.message).toBe(true);
+    await screen.findByRole("list", { name: "Terraform setup steps" });
+    const labels = namedControls();
+    for (const label of ["Copy terraform login command", "Copy cloud block", "Copy terraform init command"]) {
+      expect(labels).toContain(label);
+    }
+    expect(document.body.textContent).toContain("cloud {");
+    expect(document.body.textContent).not.toContain("pulumi login");
+    expect(document.body.textContent).not.toContain("OpenTofu support is planned");
   });
 
   test("offers a retry when the directory fails to load", async () => {

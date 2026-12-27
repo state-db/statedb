@@ -28,13 +28,79 @@ export interface RepositoryGroup {
   failedCount: number;
 }
 
+/** An HCP project the explorer narrows Terraform leaves to. */
+export interface HcpProjectFilter {
+  org: string;
+  project: string;
+}
+
+/** Every HCP project the directory's Terraform leaves hold, by organization then name. */
+export function hcpProjectsOf(projects: ProjectDirectoryEntry[]): HcpProjectFilter[] {
+  const seen = new Map<string, HcpProjectFilter>();
+  for (const entry of projects) {
+    for (const project of entry.hcpProjects ?? []) {
+      seen.set(`${entry.org}\0${project}`, { org: entry.org, project });
+    }
+  }
+  return [...seen.values()].sort(
+    (a, b) => a.org.localeCompare(b.org) || a.project.localeCompare(b.project),
+  );
+}
+
+/**
+ * Identifies a leaf: a Pulumi project, or a Terraform root module or HCP project, which can share
+ * a Pulumi project's name.
+ */
+export function leafKey(entry: ProjectDirectoryEntry): string {
+  return [
+    entry.kind ?? "pulumi",
+    entry.org,
+    entry.vcsKind ?? "",
+    entry.vcsOwner ?? "",
+    entry.vcsRepo ?? "",
+    entry.vcsRoot ?? "",
+    entry.project,
+  ].join("\0");
+}
+
+function isTerraformLeaf(entry: ProjectDirectoryEntry): boolean {
+  return entry.kind === "tofu";
+}
+
+/** Names a leaf uniquely in control labels. */
+export function leafLabel(entry: ProjectDirectoryEntry): string {
+  if (!isTerraformLeaf(entry)) {
+    return `${entry.org}/${entry.project}`;
+  }
+  if (entry.vcsOwner && entry.vcsRepo) {
+    const root = entry.vcsRoot ? `/${entry.vcsRoot}` : "";
+    return `Terraform ${entry.org}/${entry.vcsOwner}/${entry.vcsRepo}${root}`;
+  }
+  return `Terraform project ${entry.org}/${entry.project}`;
+}
+
+/**
+ * The project a leaf's name opens. A Terraform root module spans HCP projects, so it opens none;
+ * its HCP projects are listed beside it.
+ */
+export function leafProject(entry: ProjectDirectoryEntry): string | null {
+  return isTerraformLeaf(entry) && entry.vcsOwner && entry.vcsRepo ? null : entry.project;
+}
+
 export function filterDirectoryProjects(
   projects: ProjectDirectoryEntry[],
   search: string,
   status: DirectoryStatusFilter,
+  hcpProject: HcpProjectFilter | null = null,
 ): ProjectDirectoryEntry[] {
   const term = search.trim().toLowerCase();
   return projects.filter((entry) => {
+    if (
+      hcpProject &&
+      (entry.org !== hcpProject.org || !(entry.hcpProjects ?? []).includes(hcpProject.project))
+    ) {
+      return false;
+    }
     if (status === "running" && entry.runningCount === 0) {
       return false;
     }
@@ -54,6 +120,8 @@ export function filterDirectoryProjects(
       entry.vcsRepo ?? "",
       repoFull,
       entry.vcsRoot ?? "",
+      ...(entry.hcpProjects ?? []),
+      ...(entry.workspaceNames ?? []),
     ].some((value) => value.toLowerCase().includes(term));
   });
 }
@@ -233,7 +301,13 @@ export function singleLeafProject(
     return null;
   }
   const project = folder.projects[0];
-  const pathPrefix = folder.label === project.project ? null : `${folder.label}/`;
+  // A Terraform root module is named for its directory, so the folder path ends with its name.
+  const pathPrefix =
+    folder.label === project.project
+      ? null
+      : folder.label.endsWith(`/${project.project}`)
+        ? folder.label.slice(0, -project.project.length)
+        : `${folder.label}/`;
   return { project, pathPrefix };
 }
 

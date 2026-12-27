@@ -8,11 +8,13 @@ import {
   Outlet,
 } from "@tanstack/react-router";
 import { AppShell, useShell } from "@/components/shell/AppShell";
+import { TOFU_PATH_PROJECT } from "@/components/stack/workspace-kind";
 import { queryClient } from "@/lib/query-client";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
 import { OrgStacksPage, ProjectStacksPage } from "@/routes/scoped-stacks";
+import { TerraformProjectPage, TerraformProjectsPage } from "@/routes/terraform-projects";
 import { StackDetailPage, type StackTab } from "@/routes/stack-detail";
 import { RunDetailPage, prefetchRun, validateRunTab, type RunTab } from "@/routes/run-detail";
 import { AdminProvidersPage } from "@/routes/admin-providers";
@@ -176,12 +178,7 @@ function ProjectStacksRoute() {
 const stackRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "$org/$project/$stack",
-  validateSearch: (search: Record<string, unknown>): { tab?: StackTab } => ({
-    tab:
-      search.tab === "outputs" || search.tab === "activity" || search.tab === "settings"
-        ? search.tab
-        : undefined,
-  }),
+  validateSearch: validateStackSearch,
   component: StackDetailRoute,
 });
 
@@ -271,6 +268,125 @@ function PreviewDetailRoute() {
           replace: true,
         })
       }
+    />
+  );
+}
+
+function validateStackSearch(search: Record<string, unknown>): { tab?: StackTab } {
+  return {
+    tab:
+      search.tab === "outputs" || search.tab === "activity" || search.tab === "settings"
+        ? search.tab
+        : undefined,
+  };
+}
+
+// Terraform workspaces are named by organization alone; "-" is never a Pulumi project name.
+const workspaceRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "$org/-/workspaces/$workspace",
+  validateSearch: validateStackSearch,
+  component: WorkspaceDetailRoute,
+});
+
+function WorkspaceDetailRoute() {
+  const { org, workspace } = workspaceRoute.useParams();
+  const { tab } = workspaceRoute.useSearch();
+  const navigate = workspaceRoute.useNavigate();
+  return (
+    <StackDetailPage
+      org={org}
+      project={TOFU_PATH_PROJECT}
+      stack={workspace}
+      tab={tab ?? "resources"}
+      onTabChange={(nextTab) =>
+        void navigate({
+          search: nextTab === "resources" ? {} : { tab: nextTab },
+          replace: true,
+        })
+      }
+    />
+  );
+}
+
+const terraformProjectsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "$org/-/projects",
+  component: TerraformProjectsRoute,
+});
+
+function TerraformProjectsRoute() {
+  const { org } = terraformProjectsRoute.useParams();
+  return <TerraformProjectsPage org={org} />;
+}
+
+const terraformProjectRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "$org/-/projects/$project",
+  component: TerraformProjectRoute,
+});
+
+function TerraformProjectRoute() {
+  const { org, project } = terraformProjectRoute.useParams();
+  return <TerraformProjectPage org={org} project={project} />;
+}
+
+const workspaceRunRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "$org/-/workspaces/$workspace/runs/$version",
+  validateSearch: validateRunSearch,
+  beforeLoad: ({ params }) => {
+    if (!/^\d+$/.test(params.version)) throw notFound();
+  },
+  loader: ({ params }) =>
+    prefetchRun(queryClient, params.org, TOFU_PATH_PROJECT, params.workspace, {
+      version: Number(params.version),
+    }),
+  component: WorkspaceRunRoute,
+});
+
+function WorkspaceRunRoute() {
+  const { org, workspace, version } = workspaceRunRoute.useParams();
+  const { tab } = workspaceRunRoute.useSearch();
+  const navigate = workspaceRunRoute.useNavigate();
+  return (
+    <RunDetailPage
+      org={org}
+      project={TOFU_PATH_PROJECT}
+      stack={workspace}
+      locator={{ version: Number(version) }}
+      tab={tab}
+      onTabChange={(nextTab) => void navigate({ search: { tab: nextTab }, replace: true })}
+    />
+  );
+}
+
+const workspacePlanRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "$org/-/workspaces/$workspace/plans/$planId",
+  validateSearch: validateRunSearch,
+  beforeLoad: ({ params }) => {
+    if (!isUuid(params.planId)) throw notFound();
+  },
+  loader: ({ params }) =>
+    prefetchRun(queryClient, params.org, TOFU_PATH_PROJECT, params.workspace, {
+      previewId: params.planId,
+    }),
+  component: WorkspacePlanRoute,
+});
+
+function WorkspacePlanRoute() {
+  const { org, workspace, planId } = workspacePlanRoute.useParams();
+  const { tab } = workspacePlanRoute.useSearch();
+  const navigate = workspacePlanRoute.useNavigate();
+  return (
+    <RunDetailPage
+      org={org}
+      project={TOFU_PATH_PROJECT}
+      stack={workspace}
+      locator={{ previewId: planId }}
+      tab={tab}
+      onTabChange={(nextTab) => void navigate({ search: { tab: nextTab }, replace: true })}
     />
   );
 }
@@ -412,6 +528,11 @@ const routeTree = rootRoute.addChildren([
     stackRoute,
     updateRoute,
     previewRoute,
+    workspaceRoute,
+    workspaceRunRoute,
+    workspacePlanRoute,
+    terraformProjectsRoute,
+    terraformProjectRoute,
     accountTokensRoute,
     integrationsRoute,
     adminOrgMembersRoute,

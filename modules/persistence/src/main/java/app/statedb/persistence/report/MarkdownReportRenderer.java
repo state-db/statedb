@@ -120,7 +120,9 @@ public class MarkdownReportRenderer {
 
   private String heading(ChangeReport report) {
     String version = report.version() == null ? "" : " v" + report.version();
-    return "### Pulumi "
+    return "### "
+        + report.tool()
+        + " "
         + Markdown.code(report.kind())
         + version
         + " — "
@@ -129,8 +131,8 @@ public class MarkdownReportRenderer {
 
   private static String runLabel(ChangeReport report) {
     return report.version() == null
-        ? "Pulumi " + report.kind()
-        : "Pulumi " + report.kind() + " v" + report.version();
+        ? report.tool() + " " + report.kind()
+        : report.tool() + " " + report.kind() + " v" + report.version();
   }
 
   private static String linkLabel(ChangeReport report) {
@@ -198,7 +200,7 @@ public class MarkdownReportRenderer {
     if (!report.dryRun() || destructive.isEmpty()) {
       return null;
     }
-    String discard = "discard";
+    String discard = "Pulumi".equals(report.tool()) ? "discard" : "forget";
     List<String> counts = new ArrayList<>();
     addCount(counts, destructive.replaces(), "replace");
     addCount(counts, destructive.deletes(), "delete");

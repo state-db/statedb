@@ -105,7 +105,7 @@ lists state exports and downloads, secret decryption, and sensitive output
 reads, with one row per actor, credential, and target for each 15-minute
 window: its request count, the secrets or outputs read, the names of the
 outputs and state versions read, and the client addresses. Filter by action,
-credential, actor, target, or period. **Audit log** on a stack
+credential, actor, target, or period. **Audit log** on a stack or workspace
 page opens both tabs for that target.
 
 The [operations guide](/docs/operations/#audit-log) lists what is recorded and

@@ -105,7 +105,8 @@ database that pauses when idle will not pause while statedb is running.
 statedb records sensitive actions in its database. Management events cover
 force-unlocks, `pulumi cancel`, `pulumi stack import`, forced Terraform state
 writes that go back a serial or change lineage, stack and workspace deletes and
-renames, service token and personal CLI token creation and revocation, membership
+renames, Terraform project changes and workspace moves, repository links,
+service token and personal CLI token creation and revocation, membership
 changes, organization creation and deletion, and console sign-ins, including
 break-glass. Each event names the actor, the client address, and the user
 agent, plus the token, organization, and target when the action has them.

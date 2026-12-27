@@ -27,12 +27,20 @@ import { isPulumiSecret } from "@/lib/pulumi-secrets";
 
 type OutputFilter = "all" | "plaintext" | "secrets";
 
-const SHOW_SECRETS_CMD = "pulumi stack output --show-secrets";
+const PULUMI_SECRETS_CMD = "pulumi stack output --show-secrets";
 
 export function StackOutputsPanel({
   outputs,
+  secretsCommand = PULUMI_SECRETS_CMD,
+  noun = "stack",
+  emptyHint = "Export values with pulumi.export(...).",
 }: {
   outputs: Record<string, PulumiValue>;
+  /** CLI command that prints secret outputs in plaintext. */
+  secretsCommand?: string;
+  /** What the console calls the thing that has the outputs. */
+  noun?: string;
+  emptyHint?: string;
 }) {
   const [search, setSearch] = useState("");
   const [visibility, setVisibility] = useState<OutputFilter>("all");
@@ -80,8 +88,8 @@ export function StackOutputsPanel({
       {entries.length === 0 ? (
         <EmptyState
           icon={Box}
-          title="This stack has no outputs"
-          description="Export values with pulumi.export(...)."
+          title={`This ${noun} has no outputs`}
+          description={emptyHint}
         />
       ) : (
         <>
@@ -173,11 +181,11 @@ export function StackOutputsPanel({
             <span>Read secret outputs locally with</span>
             <code className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
               <Terminal className="size-3 text-muted-foreground" aria-hidden="true" />
-              {SHOW_SECRETS_CMD}
+              {secretsCommand}
             </code>
           </div>
           <SdkCopyButton
-            value={SHOW_SECRETS_CMD}
+            value={secretsCommand}
             label="Copy secret output command"
             toastMessage="CLI command copied"
             className="size-7"

@@ -6,34 +6,48 @@ import app.statedb.persistence.audit.AuditLog;
 import app.statedb.persistence.audit.DataAccessAction;
 import app.statedb.persistence.audit.DataAccessLog;
 import app.statedb.persistence.auth.AuthenticatedPrincipal;
+import app.statedb.persistence.authz.Authorize;
+import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
+import app.statedb.persistence.authz.StackEntityLoader;
+import app.statedb.persistence.authz.StackReadAuthorizer;
 import app.statedb.persistence.identity.AdminAllowList;
 import app.statedb.persistence.identity.Organization;
-import app.statedb.persistence.stack.AssembledDeployment;
+import app.statedb.persistence.stack.Project;
 import app.statedb.persistence.stack.Stack;
-import app.statedb.persistence.stack.StackAssembler;
 import app.statedb.persistence.stack.StackListFinder;
+import app.statedb.persistence.stack.StackRef;
+import app.statedb.persistence.stack.StackRefResolver;
 import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.stack.StackSummary;
 import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.stack.WorkspaceDirectoryFinder;
 import app.statedb.persistence.stack.WorkspaceListFinder;
+import app.statedb.persistence.stack.WorkspaceRules;
+import app.statedb.persistence.stack.WorkspaceRulesLookup;
 import app.statedb.persistence.stack.WorkspaceSummary;
+import app.statedb.persistence.tofu.TofuProjectWriter;
+import app.statedb.persistence.tofu.TofuWorkspaceMover;
+import app.statedb.persistence.tofu.TofuWorkspaceRepository;
 import app.statedb.persistence.update.ConsoleUpdateHistoryFinder;
 import app.statedb.persistence.update.RecentUpdatesFinder;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.update.UpdateActorAttribution;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -59,11 +73,21 @@ public class WorkspacesResource {
 
   @Inject StackListFinder stackListFinder;
 
-  @Inject StackAssembler stackAssembler;
+  @Inject WorkspaceRulesLookup workspaceRules;
 
   @Inject ConsoleUpdateHistoryFinder updateHistoryFinder;
 
   @Inject RecentUpdatesFinder recentUpdatesFinder;
+
+  @Inject AuthorizedResource authorized;
+
+  @Inject TofuWorkspaceMover mover;
+
+  @Inject TofuWorkspaceRepository repositories;
+
+  @Inject StackRefResolver stackRefResolver;
+
+  @Inject StackReadAuthorizer readAuthorizer;
 
   @GET
   @Produces(MediaType.APPLICATION_JSON)
@@ -96,6 +120,37 @@ public class WorkspacesResource {
     if (org != null && search == null && statusFilter == null && paged.total() == 0) {
       throw new NotFoundException();
     }
+    List<WorkspaceResponse> items =
+        paged.items().stream().map(WorkspacesResource::toResponse).toList();
+    return new WorkspaceListResponse(items, paged.page(), PAGE_SIZE, paged.total());
+  }
+
+  /** One Terraform leaf of {@code /directory}, a page at a time. */
+  @GET
+  @Path("/terraform-leaf")
+  @Produces(MediaType.APPLICATION_JSON)
+  public WorkspaceListResponse terraformLeaf(
+      @QueryParam("org") String org,
+      @QueryParam("vcsKind") String vcsKind,
+      @QueryParam("vcsOwner") String vcsOwner,
+      @QueryParam("vcsRepo") String vcsRepo,
+      @QueryParam("vcsRoot") String vcsRoot,
+      @QueryParam("project") String project,
+      @QueryParam("page") Integer requestedPage) {
+    if (org == null || ((vcsOwner == null || vcsRepo == null) && project == null)) {
+      throw new BadRequestException("org and a repository or project are required");
+    }
+    WorkspaceListFinder.PagedWorkspaces paged =
+        workspaceListFinder.terraformLeafPaged(
+            currentPrincipal.get().userId(),
+            org,
+            vcsKind,
+            vcsOwner,
+            vcsRepo,
+            vcsRoot,
+            project,
+            requestedPage == null ? 1 : requestedPage,
+            PAGE_SIZE);
     List<WorkspaceResponse> items =
         paged.items().stream().map(WorkspacesResource::toResponse).toList();
     return new WorkspaceListResponse(items, paged.page(), PAGE_SIZE, paged.total());
@@ -135,6 +190,7 @@ public class WorkspacesResource {
                     new ProjectDirectoryResponse(
                         p.org(),
                         p.project(),
+                        p.kind(),
                         p.projectCreatedAt(),
                         p.vcsKind(),
                         p.vcsOwner(),
@@ -142,9 +198,12 @@ public class WorkspacesResource {
                         p.vcsRoot(),
                         p.stackCount(),
                         p.resourceCount(),
+                        p.unknownCount(),
                         p.runningCount(),
                         p.failedCount(),
-                        p.lastActivityAt()))
+                        p.lastActivityAt(),
+                        p.hcpProjects(),
+                        p.workspaceNames()))
             .toList();
     return new WorkspaceDirectoryResponse(
         toSummaryResponse(result.overview()), projects, membershipRequired);
@@ -184,6 +243,7 @@ public class WorkspacesResource {
         item.org(),
         item.project(),
         item.stack(),
+        item.workspaceKind(),
         item.version(),
         item.dryRun(),
         item.kind(),
@@ -226,8 +286,11 @@ public class WorkspacesResource {
       @PathParam("project") String project,
       @PathParam("stack") String stack) {
     WorkspaceSummary summary = workspaceListFinder.detailsFor(visibleStack(org, project, stack));
-    AssembledDeployment assembled = stackAssembler.assemble(summary.stackId());
-    JsonNode resources = assembled.deployment().path("resources");
+    WorkspaceRules.CurrentState current =
+        workspaceRules
+            .forKind(summary.workspaceKind())
+            .currentState(summary.stackId(), summary.stackName());
+    JsonNode resources = current.resources();
     Stack stackEntity = Stack.findById(summary.stackId());
     StackState state = StackState.find("stackId", summary.stackId()).singleResult();
     return new StackDetailResponse(
@@ -252,11 +315,60 @@ public class WorkspacesResource {
             ? null
             : new LockResponse(
                 summary.lock().id(), summary.lock().lockedBy(), summary.lock().lockedAt()),
+        summary.workspaceKind().name(),
         resources.isArray() ? resources : JsonNodeFactory.instance.arrayNode(),
-        assembled.deployment().path("manifest").path("version").textValue(),
+        current.toolVersion(),
         stackEntity.tags == null ? Map.of() : stackEntity.tags,
         state.baseSnapshotVersion,
-        state.journalEntriesSinceCompaction);
+        state.journalEntriesSinceCompaction,
+        stackRefResolver
+            .resolveByStackId(summary.stackId())
+            .map(ref -> readAuthorizer.permits(ref, currentPrincipal.get(), "stack:Rename"))
+            .orElse(false),
+        current.exportable());
+  }
+
+  /** Moves a Terraform workspace to another Terraform project of its organization. */
+  @PUT
+  @Path("/{org}/{project}/{stack}/project")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Authorize(action = "stack:Rename", loader = StackEntityLoader.class)
+  public Response move(MoveRequest body) {
+    StackRef ref = terraformWorkspace();
+    if (body == null || body.project() == null) {
+      throw new BadRequestException("project is required");
+    }
+    Project target =
+        TofuProjectWriter.findByName(ref.orgId(), body.project())
+            .orElseThrow(() -> new BadRequestException("no Terraform project " + body.project()));
+    mover.move(ref, target);
+    return Response.noContent().build();
+  }
+
+  /** Sets a workspace's repository and directory, or clears them when blank. */
+  @PUT
+  @Path("/{org}/{project}/{stack}/repository")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Authorize(action = "stack:Rename", loader = StackEntityLoader.class)
+  public Response repository(RepositoryRequest body) {
+    StackRef ref = terraformWorkspace();
+    String repository = body == null || body.repository() == null ? "" : body.repository().trim();
+    if (repository.isEmpty()) {
+      repositories.unlink(ref.stackId());
+    } else if (!TofuWorkspaceRepository.isRepository(repository)) {
+      throw new BadRequestException("repository must be owner/name");
+    } else {
+      repositories.link(ref.stackId(), repository, body.directory());
+    }
+    return Response.noContent().build();
+  }
+
+  private StackRef terraformWorkspace() {
+    StackRef ref = authorized.subject(StackRef.class);
+    if (ref.kind() != Workspace.Kind.tofu) {
+      throw new BadRequestException("only a Terraform workspace has this setting");
+    }
+    return ref;
   }
 
   @GET
@@ -267,8 +379,12 @@ public class WorkspacesResource {
       @PathParam("project") String project,
       @PathParam("stack") String stack) {
     StackSummary summary = visibleStack(org, project, stack);
-    AssembledDeployment assembled = stackAssembler.assemble(summary.stackId());
-    ExportResponse export = new ExportResponse(assembled.version(), assembled.deployment());
+    ExportResponse export =
+        workspaceRules
+            .forKind(summary.workspaceKind())
+            .export(summary.stackId())
+            .map(state -> new ExportResponse(state.version(), state.deployment()))
+            .orElseThrow(() -> new NotFoundException("the workspace has no state"));
     dataAccess.record(
         DataAccessAction.STATE_EXPORT,
         audit.stack(summary.stackId()),
@@ -404,6 +520,11 @@ public class WorkspacesResource {
 
   public record LockResponse(UUID lockId, String lockedBy, Instant lockedAt) {}
 
+  public record MoveRequest(@JsonProperty("project") String project) {}
+
+  public record RepositoryRequest(
+      @JsonProperty("repository") String repository, @JsonProperty("directory") String directory) {}
+
   public record StackDetailResponse(
       UUID id,
       UUID workspaceId,
@@ -415,11 +536,17 @@ public class WorkspacesResource {
       Long resourceCount,
       LastUpdateResponse lastUpdate,
       LockResponse lock,
+      String kind,
       JsonNode resources,
+      /** The Pulumi CLI version, or the CLI and version that wrote a tofu workspace's state. */
       String pulumiVersion,
       Map<String, String> tags,
       int baseSnapshotVersion,
-      int journalEntriesSinceCompaction) {}
+      int journalEntriesSinceCompaction,
+      /** Whether the caller may move the workspace or set its repository. */
+      boolean canRename,
+      /** Whether the console can export the current state. */
+      boolean stateExportable) {}
 
   public record ExportResponse(int version, JsonNode deployment) {}
 
@@ -435,6 +562,7 @@ public class WorkspacesResource {
   public record ProjectDirectoryResponse(
       String org,
       String project,
+      String kind,
       Instant projectCreatedAt,
       String vcsKind,
       String vcsOwner,
@@ -442,9 +570,12 @@ public class WorkspacesResource {
       String vcsRoot,
       long stackCount,
       long resourceCount,
+      long unknownCount,
       long runningCount,
       long failedCount,
-      Instant lastActivityAt) {}
+      Instant lastActivityAt,
+      List<String> hcpProjects,
+      List<String> workspaceNames) {}
 
   public record WorkspaceDirectoryResponse(
       WorkspaceSummaryResponse overview,
@@ -456,6 +587,7 @@ public class WorkspacesResource {
       String org,
       String project,
       String stack,
+      String workspaceKind,
       Integer version,
       boolean dryRun,
       String kind,

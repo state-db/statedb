@@ -13,6 +13,7 @@ import app.statedb.persistence.report.MarkdownReportRenderer;
 import app.statedb.persistence.report.RenderedReport;
 import app.statedb.persistence.report.ReportLimits;
 import app.statedb.persistence.report.RunChangeDeriver;
+import app.statedb.persistence.stack.PulumiWorkspaceRules;
 import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.update.StackUpdate;
@@ -388,7 +389,11 @@ class HostileReportTest {
         List.of(step(0, "urn:pulumi:dev::shop::pkg:index:Thing::partial", "create"));
     ChangeReport report =
         deriver.derive(
-            ref(), update(StackUpdate.Status.CANCELLED), events, ReportLimits.defaults());
+            ref(),
+            update(StackUpdate.Status.CANCELLED),
+            events,
+            ReportLimits.defaults(),
+            new PulumiWorkspaceRules());
     assertEquals("cancelled", report.status());
     assertEquals(null, report.result());
     RenderedReport rendered = renderer.render(report, CONSOLE, ReportLimits.defaults());
@@ -569,7 +574,12 @@ class HostileReportTest {
     }
     ReportLimits limits = ReportLimits.defaults();
     ChangeReport report =
-        deriver.derive(ref(), update(StackUpdate.Status.CANCELLED), events, limits);
+        deriver.derive(
+            ref(),
+            update(StackUpdate.Status.CANCELLED),
+            events,
+            limits,
+            new PulumiWorkspaceRules());
 
     assertEquals(limits.maxResources(), report.resources().size());
     assertEquals(205, report.totals().get(ChangeReport.Bucket.CREATE));
@@ -587,7 +597,8 @@ class HostileReportTest {
             ref(),
             applied,
             List.of(step(0, "urn:pulumi:dev::shop::pkg:index:Thing::gone", "delete"), summary(1)),
-            ReportLimits.defaults());
+            ReportLimits.defaults(),
+            new PulumiWorkspaceRules());
     assertEquals(1, report.destructive().deletes());
     assertFalse(renderer.render(report, CONSOLE, ReportLimits.defaults()).body().contains("> [!"));
   }
@@ -597,7 +608,8 @@ class HostileReportTest {
   }
 
   private ChangeReport derive(List<StoredEvent> events, ReportLimits limits) {
-    return deriver.derive(ref(), update(StackUpdate.Status.SUCCEEDED), events, limits);
+    return deriver.derive(
+        ref(), update(StackUpdate.Status.SUCCEEDED), events, limits, new PulumiWorkspaceRules());
   }
 
   private static StackRef ref() {

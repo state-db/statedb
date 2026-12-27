@@ -26,7 +26,8 @@ import java.util.UUID;
  * @param updateId the run
  * @param version applied-update version, or null for a dry run, which has none
  * @param coordinates org/project/stack names, sanitized — they are user-chosen too
- * @param kind the Pulumi operation kind ({@code preview}, {@code update}, ...)
+ * @param tool the CLI that ran it: {@code Pulumi}, {@code Terraform} or {@code OpenTofu}
+ * @param kind the operation kind ({@code preview}, {@code update}, ...)
  * @param status the run's terminal (or in-progress) status
  * @param dryRun whether this was a preview pass
  * @param result the engine's own result from its summary event, absent when the run has no summary
@@ -47,6 +48,7 @@ public record ChangeReport(
     UUID updateId,
     Integer version,
     Coordinates coordinates,
+    String tool,
     String kind,
     String status,
     boolean dryRun,
@@ -62,6 +64,7 @@ public record ChangeReport(
     boolean truncated) {
 
   public ChangeReport {
+    tool = ReportText.requireNeutralized(tool, ReportLimits.MAX_FIELD_CODE_POINTS, "tool");
     kind = ReportText.requireNeutralized(kind, ReportLimits.MAX_FIELD_CODE_POINTS, "kind");
     status = ReportText.requireNeutralized(status, ReportLimits.MAX_FIELD_CODE_POINTS, "status");
     result = ReportText.requireNeutralized(result, ReportLimits.MAX_FIELD_CODE_POINTS, "result");
@@ -88,6 +91,7 @@ public record ChangeReport(
             updateId,
             version,
             coordinates,
+            tool,
             kind,
             status,
             dryRun,

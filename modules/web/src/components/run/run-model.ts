@@ -5,6 +5,7 @@ import {
   SECRET,
 } from "@/components/run/run-values";
 import { lastUpdateActorLabel } from "@/components/stack/stack-model";
+import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import { type ChangeSummary, summarizeChanges } from "@/lib/change-counts";
 import type {
   ActivityActor,
@@ -15,7 +16,6 @@ import type {
   RunPropertyChange,
   RunResourceChange,
   UpdateHistoryPage,
-  UpdateHistoryRow,
 } from "@/lib/api";
 import {
   jsonDiffLines as computeJsonDiffLines,
@@ -92,10 +92,6 @@ function nonEmptyString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function capitalize(value: string): string {
-  return value.length > 0 ? `${value[0].toUpperCase()}${value.slice(1)}` : value;
-}
-
 export function validateRunTab(value: unknown): RunTab | undefined {
   return value === "changes" || value === "log" || value === "configuration"
     ? value
@@ -106,8 +102,8 @@ export function defaultRunTab(status: string): RunTab {
   return status === "succeeded" ? "changes" : "log";
 }
 
-export function runTitle(run: Pick<RunDetail, "kind" | "version">): string {
-  return run.version === null ? "Preview" : `${capitalize(run.kind)} v${run.version}`;
+export function runTitle(run: Pick<RunDetail, "kind" | "version" | "workspaceKind">): string {
+  return workspaceKindRules(run.workspaceKind).runLabel(run.kind, run.version);
 }
 
 export function computeUniqueIdPrefixes(ids: string[], minLength = 8): Map<string, string> {
@@ -124,16 +120,6 @@ export function computeUniqueIdPrefixes(ids: string[], minLength = 8): Map<strin
     result.set(id, id.slice(0, Math.min(length, id.length)));
   }
   return result;
-}
-
-export function runMenuItemLabel(
-  row: UpdateHistoryRow,
-  previewPrefixes: Map<string, string>,
-): string {
-  if (row.version === null) {
-    return `Open preview (${previewPrefixes.get(row.id) ?? row.id})`;
-  }
-  return `Open ${capitalize(row.kind)} (v${row.version})`;
 }
 
 export function resolveRunAttribution(

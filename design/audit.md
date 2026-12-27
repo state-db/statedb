@@ -1,9 +1,9 @@
 # Audit log
 
 The audit log has two tables. `audit_events` records management actions on
-stacks, Terraform workspaces, tokens, memberships, and sign-in: who
-broke a lock, who imported or overwrote state, and who changed a token's
-scope. `audit_data_access` records every state and secret read, rolled
+stacks, Terraform workspaces, projects, tokens, memberships, and sign-in: who
+broke a lock, who imported or overwrote state, and who changed a token's or
+project's scope. `audit_data_access` records every state and secret read, rolled
 up into 15-minute buckets.
 
 ## Management events
@@ -16,6 +16,9 @@ up into 15-minute buckets.
 | `state.force_write` | A forced Terraform state write that lowers the serial, changes the lineage, or replaces the current serial (`TofuStateWriter`) | `serial`, `previousSerial`, `lineageChanged` |
 | `stack.delete` | `StackDeleter`, from the Pulumi API, the TFE API, or the console | `force` |
 | `stack.rename` | `StackRenamer` | `from`, `to` |
+| `project.create`, `project.rename`, `project.delete` | `TofuProjectWriter` | `from`, `to` |
+| `workspace.move` | `TofuWorkspaceMover` | `from`, `to` |
+| `workspace.repository_set`, `workspace.repository_clear` | `TofuWorkspaceRepository`, when the link changes | `repository`, `root` |
 | `token.create`, `token.revoke` | `ServiceAccountCreator`, `ServiceAccountRevoker`; personal CLI tokens in `CliTokenMinter` and `DELETE /api/tokens/{id}` | access profile, stack scope and patterns, expiry; `kind` and `expiresAt` for personal tokens |
 | `member.add`, `member.role_change`, `member.remove` | `OrgMembershipWriter` | `role`, or `from` and `to` |
 | `org.create`, `org.delete` | `AdminOrganizationsResource` | |
@@ -28,8 +31,8 @@ log.
 Not recorded:
 
 - Journal, checkpoint, event, and Terraform state writes of a normal run.
-- Console page views. The console renders Pulumi secrets as masked badges; it
-  has no reveal path.
+- Console page views. The console renders Pulumi secrets as masked badges and
+  Terraform sensitive values as the secret sentinel; it has no reveal path.
 - Cedar grant changes. Grants have no application write path; they change
   only through SQL.
 
@@ -131,7 +134,7 @@ filtered total. The console's **Manage → Audit log** page has a **Management**
 tab and a **State & secret access** tab, which share the filters and follow
 cursors forward when they jump to a page they have not loaded yet. The access
 tab shows each detail list's values, followed by "and N more" from the row's
-`more` count once the list is full. A stack page links to the log
+`more` count once the list is full. A stack or workspace page links to the log
 filtered to that target on both tabs.
 
 ## Retention

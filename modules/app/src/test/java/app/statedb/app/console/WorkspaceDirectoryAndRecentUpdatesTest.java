@@ -17,6 +17,7 @@ import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackState;
 import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.stack.WorkspaceDirectoryFinder;
+import app.statedb.persistence.stack.WorkspaceListFinder;
 import app.statedb.persistence.update.RecentUpdatesFinder;
 import app.statedb.persistence.update.StackUpdate;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.Test;
 class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
 
   @Inject WorkspaceDirectoryFinder directoryFinder;
+  @Inject WorkspaceListFinder workspaceListFinder;
   @Inject RecentUpdatesFinder recentUpdatesFinder;
 
   @Test
@@ -171,20 +173,159 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
 
   @Test
   @TestTransaction
-  void theDirectoryListsOnlyPulumiProjects() {
-    Organization org = org("dir-kinds", "Dir Kinds");
-    User member = user("dir-kinds-member");
+  void directoryGroupsTerraformWorkspacesByRootModuleAcrossProjects() {
+    Organization org = org("dir-tofu", "Dir Tofu");
+    User member = user("dir-tofu-member");
     membership(org, member, OrgMember.Role.member);
-    stack(org, "sandbox", "dev", Stack.VISIBILITY_INTERNAL, Map.of());
-    stack(org, Workspace.Kind.tofu, "playground", "scratch", Stack.VISIBILITY_INTERNAL, Map.of());
+    Map<String, String> network =
+        Map.of(
+            "vcs:kind", "github.com",
+            "vcs:owner", "Acme",
+            "vcs:repo", "infra",
+            "vcs:root", "cloud/network");
+    Map<String, String> networkOtherCase =
+        Map.of(
+            "vcs:kind", "github.com",
+            "vcs:owner", "acme",
+            "vcs:repo", "Infra",
+            "vcs:root", "./cloud/network/");
+    stack(org, Workspace.Kind.tofu, "default", "net-prod", Stack.VISIBILITY_INTERNAL, network);
+    stack(
+        org,
+        Workspace.Kind.tofu,
+        "platform",
+        "net-dev",
+        Stack.VISIBILITY_INTERNAL,
+        networkOtherCase);
+    stack(org, Workspace.Kind.tofu, "sandbox", "scratch", Stack.VISIBILITY_INTERNAL, Map.of());
+    stack(org, Workspace.Kind.tofu, "sandbox", "scratch-2", Stack.VISIBILITY_INTERNAL, Map.of());
+    stack(org, "checkout", "dev", Stack.VISIBILITY_INTERNAL, Map.of());
     em.flush();
     em.clear();
 
-    WorkspaceDirectoryFinder.DirectoryResult result = directoryFinder.find(member.id, "dir-kinds");
+    WorkspaceDirectoryFinder.DirectoryResult result = directoryFinder.find(member.id, "dir-tofu");
 
-    assertEquals(1, result.overview().stacks());
-    assertEquals(1, result.projects().size());
-    assertEquals(1, result.projects().getFirst().stackCount());
+    assertEquals(5, result.overview().stacks());
+    List<WorkspaceDirectoryFinder.ProjectDirectoryEntry> entries = result.projects();
+    assertEquals(3, entries.size());
+
+    var pulumi = entries.stream().filter(e -> e.kind().equals("pulumi")).findFirst().orElseThrow();
+    assertEquals("checkout", pulumi.project());
+    assertTrue(pulumi.workspaceNames().isEmpty());
+    assertEquals(0, pulumi.unknownCount());
+
+    var rootModule = entries.stream().filter(e -> e.vcsRepo() != null).findFirst().orElseThrow();
+    assertEquals("tofu", rootModule.kind());
+    assertEquals("cloud/network", rootModule.vcsRoot());
+    assertEquals(2, rootModule.stackCount());
+    assertEquals(0, rootModule.unknownCount());
+    assertEquals(List.of("default", "platform"), rootModule.hcpProjects());
+    assertEquals(
+        List.of("net-dev", "net-prod"), rootModule.workspaceNames().stream().sorted().toList());
+
+    var unlinked =
+        entries.stream()
+            .filter(e -> e.kind().equals("tofu") && e.vcsRepo() == null)
+            .findFirst()
+            .orElseThrow();
+    assertEquals("sandbox", unlinked.project());
+    assertEquals(2, unlinked.stackCount());
+    assertEquals(0, unlinked.unknownCount());
+    assertEquals(List.of("sandbox"), unlinked.hcpProjects());
+  }
+
+  @Test
+  @TestTransaction
+  void aTerraformLeafPagesItsWorkspacesAsTheDirectoryGroupsThem() {
+    Organization org = org("leaf-tofu", "Leaf Tofu");
+    User member = user("leaf-tofu-member");
+    membership(org, member, OrgMember.Role.member);
+    Map<String, String> network =
+        Map.of(
+            "vcs:kind", "github.com",
+            "vcs:owner", "acme",
+            "vcs:repo", "infra",
+            "vcs:root", "cloud/network");
+    Map<String, String> networkOtherCase =
+        Map.of(
+            "vcs:kind", "GitHub.com",
+            "vcs:owner", "Acme",
+            "vcs:repo", "Infra",
+            "vcs:root", "./cloud/network/");
+    Stack locked = null;
+    for (int i = 0; i < 120; i++) {
+      locked =
+          stack(
+              org,
+              Workspace.Kind.tofu,
+              i % 2 == 0 ? "default" : "platform",
+              String.format("net-%03d", i),
+              Stack.VISIBILITY_INTERNAL,
+              i % 3 == 0 ? networkOtherCase : network);
+    }
+    // A running workspace leads the first page.
+    lock(locked, "ci", Instant.now());
+    stack(org, Workspace.Kind.tofu, "default", "net-private", Stack.VISIBILITY_PRIVATE, network);
+    Map<String, String> otherRoot = new java.util.HashMap<>(network);
+    otherRoot.put("vcs:root", "cloud/dns");
+    stack(org, Workspace.Kind.tofu, "default", "dns", Stack.VISIBILITY_INTERNAL, otherRoot);
+    stack(org, Workspace.Kind.tofu, "default", "scratch", Stack.VISIBILITY_INTERNAL, Map.of());
+    Map<String, String> oddRoot = new java.util.HashMap<>(network);
+    oddRoot.put("vcs:root", "/./edge/");
+    stack(org, Workspace.Kind.tofu, "default", "edge", Stack.VISIBILITY_INTERNAL, oddRoot);
+    em.flush();
+    em.clear();
+
+    var first =
+        workspaceListFinder.terraformLeafPaged(
+            member.id, "leaf-tofu", "github.com", "ACME", "infra", "cloud/network/", null, 1, 50);
+    assertEquals(120, first.total());
+    assertEquals(50, first.items().size());
+    assertEquals("net-119", first.items().get(0).stackName());
+    assertEquals("net-000", first.items().get(1).stackName());
+    assertEquals("net-048", first.items().get(49).stackName());
+    var past =
+        workspaceListFinder.terraformLeafPaged(
+            member.id, "leaf-tofu", "github.com", "acme", "infra", "cloud/network", null, 9, 50);
+    assertEquals(3, past.page());
+    assertEquals(20, past.items().size());
+    assertEquals("net-118", past.items().get(19).stackName());
+
+    var leaf =
+        directoryFinder.find(member.id, "leaf-tofu").projects().stream()
+            .filter(e -> "cloud/network".equals(e.vcsRoot()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(first.total(), leaf.stackCount());
+    // The root the directory reports finds the same workspaces.
+    var edge =
+        directoryFinder.find(member.id, "leaf-tofu").projects().stream()
+            .filter(e -> "edge".equals(e.project()))
+            .findFirst()
+            .orElseThrow();
+    var edgePage =
+        workspaceListFinder.terraformLeafPaged(
+            member.id, "leaf-tofu", "github.com", "acme", "infra", edge.vcsRoot(), null, 1, 50);
+    assertEquals(List.of("edge"), edgePage.items().stream().map(w -> w.stackName()).toList());
+
+    var platform =
+        workspaceListFinder.terraformLeafPaged(
+            member.id,
+            "leaf-tofu",
+            "github.com",
+            "acme",
+            "infra",
+            "cloud/network",
+            "platform",
+            1,
+            50);
+    assertEquals(60, platform.total());
+    assertTrue(platform.items().stream().allMatch(w -> w.projectName().equals("platform")));
+
+    var unlinked =
+        workspaceListFinder.terraformLeafPaged(
+            member.id, "leaf-tofu", null, null, null, null, "default", 1, 50);
+    assertEquals(List.of("scratch"), unlinked.items().stream().map(w -> w.stackName()).toList());
   }
 
   @Test

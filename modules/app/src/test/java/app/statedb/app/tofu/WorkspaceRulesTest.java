@@ -2,6 +2,7 @@ package app.statedb.app.tofu;
 
 import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,10 +28,11 @@ import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** The kind-specific deletion rules for Pulumi stacks and Terraform workspaces. */
+/** The kind-specific deletion and naming rules for Pulumi stacks and Terraform workspaces. */
 @QuarkusTest
 class WorkspaceRulesTest extends DatabaseTest {
 
@@ -106,8 +108,57 @@ class WorkspaceRulesTest extends DatabaseTest {
     assertTrue(requiringNew().call(() -> tofuWorkspaces.byName(ORG, "encrypted")).isEmpty());
   }
 
+  @Test
+  void namesTheToolAndRunForEachKind() {
+    StackUpdate plan = update(StackUpdate.Kind.PREVIEW, true, "opentofu 1.9.0");
+    StackUpdate apply = update(StackUpdate.Kind.UPDATE, false, "terraform 1.10.5");
+
+    assertEquals("Pulumi", pulumi.reportTool(plan));
+    assertEquals("preview", pulumi.reportRunKind(plan));
+    assertEquals("opentofu 1.9.0", pulumi.clientLabel(plan.runtime));
+
+    assertEquals("OpenTofu", tofu.reportTool(plan));
+    assertEquals("Terraform", tofu.reportTool(apply));
+    assertEquals("preview", tofu.reportRunKind(plan));
+    assertEquals("update", tofu.reportRunKind(apply));
+    assertEquals("OpenTofu 1.9.0", tofu.clientLabel(plan.runtime));
+    assertEquals("Terraform 1.10.5", tofu.clientLabel(apply.runtime));
+    assertEquals(null, tofu.clientLabel(" "));
+  }
+
+  @Test
+  void buildsConsolePathsForEachKind() {
+    StackRef stack = db.seedStack(ORG, "app", "dev");
+    StackRef workspace = tofuWorkspace("net");
+    StackUpdate preview = update(StackUpdate.Kind.PREVIEW, true, "pulumi 3.0.0");
+    preview.id = UUID.randomUUID();
+    StackUpdate applied = update(StackUpdate.Kind.UPDATE, false, "terraform 1.10.5");
+    applied.version = 4;
+
+    assertEquals("/console/" + ORG + "/app/dev", pulumi.consolePath(stack));
+    assertEquals(
+        "/console/" + ORG + "/app/dev/previews/" + preview.id,
+        pulumi.runConsolePath(stack, preview));
+    assertEquals("/console/" + ORG + "/app/dev/updates/4", pulumi.runConsolePath(stack, applied));
+
+    assertEquals("/console/" + ORG + "/-/workspaces/net", tofu.consolePath(workspace));
+    assertEquals(
+        "/console/" + ORG + "/-/workspaces/net/plans/" + preview.id,
+        tofu.runConsolePath(workspace, preview));
+    assertEquals(
+        "/console/" + ORG + "/-/workspaces/net/runs/4", tofu.runConsolePath(workspace, applied));
+  }
+
   private WorkspaceRules rules(StackRef ref) {
     return requiringNew().call(() -> lookup.forStack(ref));
+  }
+
+  private static StackUpdate update(StackUpdate.Kind kind, boolean dryRun, String runtime) {
+    StackUpdate update = new StackUpdate();
+    update.kind = kind;
+    update.dryRun = dryRun;
+    update.runtime = runtime;
+    return update;
   }
 
   private StackRef tofuWorkspace(String name) {

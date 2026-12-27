@@ -21,6 +21,7 @@ import {
   type RunTab,
 } from "@/components/run/run-model";
 import { SdkLoadError } from "@/components/sdk/controls";
+import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import type { RunDetail, UpdateHistoryPage, UpdateHistoryRow } from "@/lib/api";
 
 export interface RunDetailViewProps {
@@ -71,7 +72,7 @@ export function RunDetailView({
 
   return (
     <Tabs
-      value={tab}
+      value={workspaceKindRules(run.workspaceKind).runLog ? tab : "changes"}
       onValueChange={(next) => {
         const parsed = validateRunTab(next);
         if (parsed) onTabChange(parsed);
@@ -104,7 +105,10 @@ export function RunDetailView({
 
         {run.version === null && (
           <div className="mb-4 empty:hidden">
-            <DestructiveChangesCallout changed={run.changes.changed} />
+            <DestructiveChangesCallout
+              changed={run.changes.changed}
+              tofu={run.workspaceKind === "tofu"}
+            />
           </div>
         )}
 

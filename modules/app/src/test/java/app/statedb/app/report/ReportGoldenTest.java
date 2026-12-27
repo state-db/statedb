@@ -19,6 +19,7 @@ import app.statedb.persistence.report.ChangeReportDeriver;
 import app.statedb.persistence.report.MarkdownReportRenderer;
 import app.statedb.persistence.report.RenderedReport;
 import app.statedb.persistence.report.ReportLimits;
+import app.statedb.persistence.stack.PulumiWorkspaceRules;
 import app.statedb.persistence.stack.StackRef;
 import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.update.StackUpdate;
@@ -61,6 +62,7 @@ class ReportGoldenTest extends DatabaseTest {
       URI.create("https://statedb.example.invalid/shop-org/shop/dev/previews/run");
 
   @Inject ChangeReportDeriver deriver;
+  @Inject PulumiWorkspaceRules pulumi;
   // The application's own mapper, so the serialized shape asserted here is the shape the
   // endpoint actually returns rather than a default mapper's approximation of it.
   @Inject ObjectMapper mapper;
@@ -144,7 +146,7 @@ class ReportGoldenTest extends DatabaseTest {
       events.add(stored(raw));
     }
 
-    ChangeReport report = deriver.derive(ref, update, events, ReportLimits.defaults());
+    ChangeReport report = deriver.derive(ref, update, events, ReportLimits.defaults(), pulumi);
     return renderer.render(report, CONSOLE, ReportLimits.defaults()).body();
   }
 
@@ -158,7 +160,8 @@ class ReportGoldenTest extends DatabaseTest {
             requiringNew()
                 .call(() -> reader.stream(seeded.stackId(), seeded.updateId(), 10_000))
                 .events(),
-            ReportLimits.defaults());
+            ReportLimits.defaults(),
+            pulumi);
 
     // `same` is not a change and must not occupy a row; a reader is looking for what moved.
     assertEquals(
@@ -212,7 +215,8 @@ class ReportGoldenTest extends DatabaseTest {
             requiringNew()
                 .call(() -> reader.stream(seeded.stackId(), seeded.updateId(), 10_000))
                 .events(),
-            ReportLimits.defaults());
+            ReportLimits.defaults(),
+            pulumi);
     String serialized = mapper.writeValueAsString(report);
     String body = renderer.render(report, CONSOLE, ReportLimits.defaults()).body();
 
@@ -227,7 +231,7 @@ class ReportGoldenTest extends DatabaseTest {
   private RenderedReport render(Seeded seeded, List<StoredEvent> e) {
     StackUpdate update =
         requiringNew().call(() -> StackUpdate.<StackUpdate>findById(seeded.updateId()));
-    ChangeReport report = deriver.derive(seeded.ref(), update, e, ReportLimits.defaults());
+    ChangeReport report = deriver.derive(seeded.ref(), update, e, ReportLimits.defaults(), pulumi);
     return renderer.render(report, CONSOLE, ReportLimits.defaults());
   }
 
