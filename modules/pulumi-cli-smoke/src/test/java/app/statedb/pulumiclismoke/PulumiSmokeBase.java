@@ -34,6 +34,7 @@ import org.testcontainers.Testcontainers;
 import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.containers.wait.strategy.WaitStrategy;
 import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
@@ -121,8 +122,12 @@ public abstract class PulumiSmokeBase {
         .withEnv("PULUMI_SKIP_CONFIRMATIONS", "true")
         .withEnv("PULUMI_SKIP_UPDATE_CHECK", "true")
         .withEnv("PULUMI_COLOR", "never")
-        .withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("sh"))
-        .withStartupTimeout(Duration.ofMinutes(2));
+        .withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("sh"));
+  }
+
+  // waitingFor replaces the wait strategy, so a timeout set on the container would be lost.
+  private static WaitStrategy cliReady() {
+    return Wait.forLogMessage(".*cli-ready.*", 1).withStartupTimeout(Duration.ofMinutes(2));
   }
 
   // Container with the recorder project (random provider) mounted at /workspace.
@@ -133,7 +138,7 @@ public abstract class PulumiSmokeBase {
         .withCopyFileToContainer(recorderProject, "/workspace/Pulumi.yaml")
         .withCopyToContainer(Transferable.of("{}\n"), "/workspace/Pulumi.dev.yaml")
         .withCommand("-lc", PROJECT_COMMAND)
-        .waitingFor(Wait.forLogMessage(".*cli-ready.*", 1));
+        .waitingFor(cliReady());
   }
 
   // Container with an inline single-project body mounted at /workspace.
@@ -142,7 +147,7 @@ public abstract class PulumiSmokeBase {
         .withCopyToContainer(Transferable.of(pulumiYaml), "/workspace/Pulumi.yaml")
         .withCopyToContainer(Transferable.of("{}\n"), "/workspace/Pulumi.dev.yaml")
         .withCommand("-lc", PROJECT_COMMAND)
-        .waitingFor(Wait.forLogMessage(".*cli-ready.*", 1));
+        .waitingFor(cliReady());
   }
 
   private static String randomProviderVersion() {
