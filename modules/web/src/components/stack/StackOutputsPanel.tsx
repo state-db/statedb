@@ -22,6 +22,7 @@ import {
   pluralize,
   serializeOutput,
 } from "@/components/stack/stack-model";
+import { capitalize } from "@/components/stack/workspace-kind";
 import type { PulumiValue } from "@/lib/api";
 import { isPulumiSecret } from "@/lib/pulumi-secrets";
 
@@ -84,7 +85,7 @@ export function StackOutputsPanel({
   }
 
   return (
-    <section aria-label="Stack outputs" className="flex flex-col gap-3.5">
+    <section aria-label={`${capitalize(noun)} outputs`} className="flex flex-col gap-3.5">
       {entries.length === 0 ? (
         <EmptyState
           icon={Box}

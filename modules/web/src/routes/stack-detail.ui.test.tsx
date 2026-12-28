@@ -60,6 +60,8 @@ function makeStackDetail(overrides: Partial<StackDetail> = {}): StackDetail {
     lock: null,
     lastUpdate: {
       id: "upd-14",
+      githubRepository: "acme/platform",
+      source: { "ci.pr.number": "418", "git.head": "6c22ef1" + "a".repeat(33) },
       kind: "update",
       status: "succeeded",
       startedAt: "2026-11-30T15:00:00Z",
@@ -152,6 +154,8 @@ const SAMPLE_ACTIVITY: UpdateHistoryPage = {
       kind: "update",
       status: "succeeded",
       message: "Roll out bucket policy",
+      githubRepository: "acme/platform",
+      source: { "ci.pr.number": "418", "git.head": "6c22ef1" + "a".repeat(33) },
       summary: { resourceChanges: { create: 1, update: 2 } },
       actor: {
         kind: "human",
@@ -172,6 +176,8 @@ const SAMPLE_ACTIVITY: UpdateHistoryPage = {
       kind: "preview",
       status: "failed",
       message: "Dry run failed on validation",
+      githubRepository: "acme/platform",
+      source: { "ci.pr.number": "418", "ci.pr.headSHA": "3c56297" + "b".repeat(33) },
       summary: { resourceChanges: { delete: 1 } },
       actor: {
         kind: "human",
@@ -502,6 +508,8 @@ describe("Stack detail workspace", () => {
   test("filters activity and renders semantic run links with unique labels", async () => {
     const { router } = await renderStack({ initialTab: "activity" });
     const labels = assertEveryControlNamed().map((entry) => entry.label);
+    expect(screen.getByRole("tab", { name: "Runs" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "State history" })).toBeTruthy();
     expect(labels).toContain("Open run Update v14 (#000upd14)");
     expect(labels).toContain("Open run Preview (#000prev1)");
     expect(labels).toContain("Open run Preview (#000prev2)");
@@ -515,8 +523,13 @@ describe("Stack detail workspace", () => {
     const updateLink = screen.getByRole("link", { name: "Open run Update v14 (#000upd14)" });
     expect(updateLink.getAttribute("href")).toBe("/console/acme/platform/prod/updates/14");
     expect(updateLink.className).toContain(focusRing);
+    const pr = screen.getByRole("link", { name: /Open PR #418 in acme\/platform on Update v14/ });
+    expect(pr.getAttribute("href")).toBe("https://github.com/acme/platform/pull/418");
+    const commit = screen.getByRole("link", { name: /Open commit 6c22ef1 in acme\/platform on Update v14/ });
+    expect(commit.getAttribute("href")).toBe("https://github.com/acme/platform/commit/6c22ef1" + "a".repeat(33));
+    expect(screen.getByRole("link", { name: /Open commit 3c56297/ })).toBeTruthy();
 
-    const filtered = await agentAct([{ ref: "Filter activity by status", action: "setValue", args: ["failed"] }]);
+    const filtered = await agentAct([{ ref: "Filter runs by status", action: "setValue", args: ["failed"] }]);
     expect(filtered.ok, filtered.error?.message).toBe(true);
     expect(screen.getByText("Dry run failed on validation")).toBeTruthy();
     expect(screen.queryByText("Roll out bucket policy")).toBeNull();
@@ -658,13 +671,13 @@ describe("Stack detail workspace", () => {
     expect(document.body.textContent).toContain('organization = "acme"');
     expect(document.body.textContent).not.toContain("project =");
 
-    const outputs = await agentAct([{ ref: "Stack sections", action: "select", args: ["Outputs"] }]);
+    const outputs = await agentAct([{ ref: "Workspace sections", action: "select", args: ["Outputs"] }]);
     expect(outputs.ok, outputs.error?.message).toBe(true);
     expect(screen.getByText("endpoint")).toBeTruthy();
     expect(document.body.textContent).toContain("tofu output -json");
     expect(document.body.textContent).not.toContain("pulumi stack output");
 
-    const resources = await agentAct([{ ref: "Stack sections", action: "select", args: ["Resources"] }]);
+    const resources = await agentAct([{ ref: "Workspace sections", action: "select", args: ["Resources"] }]);
     expect(resources.ok, resources.error?.message).toBe(true);
     expect(document.body.textContent).toContain("1 resource");
   });
@@ -715,17 +728,77 @@ describe("Stack detail workspace", () => {
     });
     await renderStack({ detail, isAdmin: false });
 
-    expect(screen.getAllByText("Drifted (2 resources, 1 output)").length).toBe(2);
+    expect(screen.getByText("Drifted (2 resources, 1 output)")).toBeTruthy();
+    expect(screen.getByRole("tablist", { name: "Workspace sections" })).toBeTruthy();
+    expect(screen.getByRole("toolbar", { name: "Workspace actions" })).toBeTruthy();
     const section = screen.getByRole("region", { name: "Drift" });
     const list = await within(section).findByRole("list", { name: "Drifted resources" });
     expect(drift).toHaveBeenCalledWith("acme", "-", "prod");
     expect(within(list).getByText("aws_db_instance.main")).toBeTruthy();
     expect(within(list).getByText("deleted")).toBeTruthy();
-    expect(within(section).getByRole("alert").textContent).toContain("Drift on 1 stateful resource");
+    expect(within(section).getByRole("alert").textContent).toContain(
+      "Drift on 1 stateful resource. The next terraform apply may revert the changes. To keep them, update your Terraform configuration first.",
+    );
     expect(section.textContent).toContain("endpoint");
     const link = within(section).getByRole("link", { name: "Open latest drift check of prod" });
     expect(link.getAttribute("href")).toBe("/console/acme/-/workspaces/prod/plans/chk-1");
     assertEveryControlNamed();
+  });
+
+  test("names Pulumi's own command in a Pulumi stack's drift caution", async () => {
+    const drift = {
+      status: "drifted" as const,
+      resources: 1,
+      outputs: 0,
+      checkedAt: "2026-12-17T06:00:00Z",
+      checkId: "chk-1",
+      checkVersion: null,
+    };
+    spyOn(api.workspaces, "drift").mockResolvedValue({
+      drift,
+      windowSeconds: 604_800,
+      resources: [
+        {
+          urn: BUCKET_URN,
+          name: "assets-bucket",
+          type: "aws:s3/bucket:Bucket",
+          op: "update",
+          stateful: true,
+          paths: ["versioning.enabled"],
+        },
+      ],
+      outputs: [],
+      truncated: false,
+    });
+    await renderStack({ detail: makeStackDetail({ drift }) });
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The next pulumi up may revert the changes. To keep them, update your Pulumi program first.",
+    );
+    const pr = screen.getByRole("link", { name: /Open PR #418 in acme\/platform on latest run/ });
+    expect(pr.getAttribute("href")).toBe("https://github.com/acme/platform/pull/418");
+    const inspect = screen.getByRole("button", { name: /Inspect drifted resource assets-bucket/ });
+    await userEvent.setup().click(inspect);
+    expect(await screen.findByRole("tab", { name: "Properties" })).toBeTruthy();
+  });
+
+  test("opens an in-sync check from Runs and returns to the resource inventory", async () => {
+    const user = userEvent.setup();
+    await renderStack({
+      initialTab: "activity",
+      detail: makeStackDetail({
+        drift: {
+          status: "in-sync", resources: 0, outputs: 0, checkedAt: "2026-12-27T06:00:00Z",
+          checkId: "chk-2", checkVersion: null,
+        },
+      }),
+    });
+    expect(screen.queryByRole("region", { name: "Drift" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Show drift details/ }));
+    expect(screen.getByRole("link", { name: /Open latest drift check/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Hide drift details/ }));
+    expect(screen.queryByRole("region", { name: "Drift" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /Resources/ }).getAttribute("aria-selected")).toBe("true");
   });
 
   test("tells a stack with no recent drift check how to run one", async () => {
@@ -741,7 +814,9 @@ describe("Stack detail workspace", () => {
         },
       }),
     });
-    expect(screen.getAllByText("Drift unknown").length).toBe(2);
+    expect(screen.getByText("Drift unknown")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Drift" })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: /Show drift details/ }));
     expect(document.body.textContent).toContain("pulumi refresh --preview-only");
     expect(screen.queryByRole("link", { name: /^Open latest drift check/ })).toBeNull();
   });
@@ -775,7 +850,7 @@ describe("Stack detail workspace", () => {
     const section = screen.getByRole("region", { name: "Drift" });
     const list = await within(section).findByRole("list", { name: "Drifted resources" });
     expect(within(list).getByText("web")).toBeTruthy();
-    expect(screen.getAllByText("Drift unknown").length).toBe(2);
+    expect(screen.getByText("Drift unknown")).toBeTruthy();
     expect(section.textContent).toContain(
       "The latest drift check no longer applies: it is older than 7 days, or state was written after it.",
     );

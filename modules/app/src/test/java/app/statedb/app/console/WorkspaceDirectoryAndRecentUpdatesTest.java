@@ -278,7 +278,30 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
 
     var first =
         workspaceListFinder.terraformLeafPaged(
-            member.id, "leaf-tofu", "github.com", "ACME", "infra", "cloud/network/", null, 1, 50);
+            member.id,
+            "leaf-tofu",
+            "github.com",
+            "ACME",
+            "infra",
+            "cloud/network/",
+            null,
+            null,
+            1,
+            50);
+    var running =
+        workspaceListFinder.terraformLeafPaged(
+            member.id,
+            "leaf-tofu",
+            "github.com",
+            "acme",
+            "infra",
+            "cloud/network",
+            null,
+            "running",
+            1,
+            50);
+    assertEquals(1, running.total());
+    assertEquals("net-119", running.items().getFirst().stackName());
     assertEquals(120, first.total());
     assertEquals(50, first.items().size());
     assertEquals("net-119", first.items().get(0).stackName());
@@ -286,7 +309,16 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
     assertEquals("net-048", first.items().get(49).stackName());
     var past =
         workspaceListFinder.terraformLeafPaged(
-            member.id, "leaf-tofu", "github.com", "acme", "infra", "cloud/network", null, 9, 50);
+            member.id,
+            "leaf-tofu",
+            "github.com",
+            "acme",
+            "infra",
+            "cloud/network",
+            null,
+            null,
+            9,
+            50);
     assertEquals(3, past.page());
     assertEquals(20, past.items().size());
     assertEquals("net-118", past.items().get(19).stackName());
@@ -305,7 +337,16 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
             .orElseThrow();
     var edgePage =
         workspaceListFinder.terraformLeafPaged(
-            member.id, "leaf-tofu", "github.com", "acme", "infra", edge.vcsRoot(), null, 1, 50);
+            member.id,
+            "leaf-tofu",
+            "github.com",
+            "acme",
+            "infra",
+            edge.vcsRoot(),
+            null,
+            null,
+            1,
+            50);
     assertEquals(List.of("edge"), edgePage.items().stream().map(w -> w.stackName()).toList());
 
     var platform =
@@ -317,6 +358,7 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
             "infra",
             "cloud/network",
             "platform",
+            null,
             1,
             50);
     assertEquals(60, platform.total());
@@ -324,7 +366,7 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
 
     var unlinked =
         workspaceListFinder.terraformLeafPaged(
-            member.id, "leaf-tofu", null, null, null, null, "default", 1, 50);
+            member.id, "leaf-tofu", null, null, null, null, "default", null, 1, 50);
     assertEquals(List.of("scratch"), unlinked.items().stream().map(w -> w.stackName()).toList());
   }
 
@@ -349,6 +391,7 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
             Instant.parse("2026-08-01T10:00:00Z"),
             user,
             null);
+    String ciRun = "https://github.com/acme/infra/actions/runs/7";
     StackUpdate preview =
         update(
             stack,
@@ -358,7 +401,7 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
             0,
             Instant.parse("2026-08-01T11:00:00Z"),
             user,
-            Map.of("environment", Map.of("ci.pr.number", "418")));
+            Map.of("environment", Map.of("ci.pr.number", "418", "ci.build.url", ciRun)));
     StackUpdate failed =
         update(
             stack,
@@ -417,6 +460,7 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
     assertEquals(
         List.of(failed.id, preview.id, appliedOld.id),
         withPreviews.recent().stream().map(r -> r.id()).toList());
+    assertEquals("acme/infra", withPreviews.recent().get(1).githubRepository());
     assertEquals(418L, withPreviews.recent().get(1).prNumber());
     assertNull(withPreviews.recent().get(1).version());
 

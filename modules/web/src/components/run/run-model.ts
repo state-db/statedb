@@ -66,6 +66,7 @@ export interface RunEventFeedState {
 }
 
 export interface RunAttribution {
+  title: "Actor" | "Git author" | "Execution";
   label: string;
   actor: ActivityActor | null;
 }
@@ -126,23 +127,20 @@ export function resolveRunAttribution(
   run: RunDetail,
   history?: UpdateHistoryPage,
 ): RunAttribution {
-  const match = history?.updates.find((item) => item.id === run.id);
-  if (match?.actor) {
-    return {
-      label: lastUpdateActorLabel(match.actor),
-      actor: match.actor,
-    };
+  const actor = run.actor ?? history?.updates.find((item) => item.id === run.id)?.actor;
+  if (actor) {
+    return { title: "Actor", label: lastUpdateActorLabel(actor), actor };
   }
   const env = isRecord(run.metadata.environment) ? run.metadata.environment : {};
   const gitAuthor = nonEmptyString(env["git.author"]) ?? nonEmptyString(env["git.author.email"]);
   if (gitAuthor) {
-    return { label: `Git author · ${gitAuthor}`, actor: null };
+    return { title: "Git author", label: gitAuthor, actor: null };
   }
   const execSource = nonEmptyString(env["exec.agent"]) ?? nonEmptyString(env["exec.kind"]);
   if (execSource) {
-    return { label: `Execution · ${execSource}`, actor: null };
+    return { title: "Execution", label: execSource, actor: null };
   }
-  return { label: "Actor not recorded", actor: null };
+  return { title: "Actor", label: "Unknown", actor: null };
 }
 
 export function resolveRunRuntimeInfo(run: RunDetail): {
@@ -807,32 +805,37 @@ function diagnosticInfo(count?: { errors: number; warnings: number; messages: nu
     .join(", ");
 }
 
-/** Where a Terraform run came from in CI: its pull request, commit, and linked plan. */
+export function runSource(metadata: Record<string, unknown>) {
+  const env = asRecord(metadata.environment);
+  const number = nonEmptyString(env["ci.pr.number"]);
+  const commit = [env["git.head"], env["ci.pr.headSHA"]]
+    .map(nonEmptyString)
+    .find((value) => value && /^[a-f0-9]{40}$/i.test(value));
+  const branch = nonEmptyString(env["git.branch"]) ?? nonEmptyString(env["git.headName"]);
+  return {
+    pullRequest: number && /^[1-9][0-9]{0,18}$/.test(number) ? number : null,
+    commit,
+    branch: branch?.replace(/^refs\/heads\//, ""),
+  };
+}
+
 export interface TerraformReview {
-  pullRequest: string | null;
-  commit: string | null;
   /** The plan this apply applied, or the reviewed plan this merge plan was checked against. */
   planId: string | null;
-  role: "reviewed" | "verified" | "applied";
+  role: "verified" | "applied";
   /** Whether the merge plan made the same changes as the reviewed plan; null when not checked. */
   matches: boolean | null;
 }
 
 export function terraformReview(metadata: Record<string, unknown>): TerraformReview | null {
-  const environment = asRecord(metadata.environment);
   const plan = asRecord(metadata.plan);
-  const pullRequest = typeof environment["ci.pr.number"] === "string" ? environment["ci.pr.number"] : null;
-  const commit = typeof environment["git.head"] === "string" ? environment["git.head"] : null;
   const matches = typeof plan.matches === "boolean" ? plan.matches : null;
   if (typeof plan.applied === "string") {
-    return { pullRequest, commit, planId: plan.applied, role: "applied", matches };
+    return { planId: plan.applied, role: "applied", matches };
   }
   if (typeof plan.verifies === "string" || matches !== null) {
     const planId = typeof plan.verifies === "string" ? plan.verifies : null;
-    return { pullRequest, commit, planId, role: "verified", matches };
-  }
-  if (pullRequest || commit) {
-    return { pullRequest, commit, planId: null, role: "reviewed", matches: null };
+    return { planId, role: "verified", matches };
   }
   return null;
 }

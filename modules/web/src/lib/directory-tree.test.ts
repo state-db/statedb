@@ -5,7 +5,6 @@ import {
   collectCollapsibleKeys,
   computeDefaultCollapsedFolders,
   filterDirectoryProjects,
-  hcpProjectsOf,
   leafKey,
   leafLabel,
   leafProject,
@@ -60,7 +59,7 @@ describe("directory-tree", () => {
     expect(filterDirectoryProjects(projects, "", "running").map((p) => p.project)).toEqual(["vpc-core"]);
   });
 
-  test("places a Terraform root module under its repository folder and an unlinked HCP project apart", () => {
+  test("places a Terraform root module under its repository folder and an unlinked Terraform project apart", () => {
     const rootModule = entry("net", {
       kind: "tofu",
       vcsOwner: "acme",
@@ -93,7 +92,7 @@ describe("directory-tree", () => {
     expect(leafProject(pulumiNamesake)).toBe("platform");
   });
 
-  test("narrows Terraform leaves to an HCP project and searches workspace names", () => {
+  test("searches Terraform project and workspace names", () => {
     const rootModule = entry("net", {
       kind: "tofu",
       vcsOwner: "acme",
@@ -110,13 +109,8 @@ describe("directory-tree", () => {
     const pulumi = entry("sandbox", {});
     const projects = [rootModule, other, pulumi];
 
-    expect(hcpProjectsOf(projects)).toEqual([
-      { org: "acme", project: "default" },
-      { org: "acme", project: "platform" },
-    ]);
-    const platform = { org: "acme", project: "platform" };
-    expect(filterDirectoryProjects(projects, "", "all", platform)).toEqual([rootModule]);
     expect(leafLabel({ ...pulumi, workspaceNames: [] })).toBe("acme/sandbox");
+    expect(filterDirectoryProjects(projects, "platform", "all")).toEqual([rootModule]);
     expect(filterDirectoryProjects(projects, "net-dr", "all")).toEqual([rootModule]);
   });
 

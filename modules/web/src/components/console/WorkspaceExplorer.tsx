@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import {
@@ -24,16 +24,15 @@ import { EmptyState } from "@/components/console/EmptyState";
 import {
   formatResourceTotal,
   hasMultipleKinds,
+  matchesFilter,
   pluralize,
   StacksTable,
   StacksTableSkeleton,
-  useScopedPage,
 } from "@/components/console/StacksTable";
 import { DriftBadge } from "@/components/stack/drift";
-import { workspaceKindRules } from "@/components/stack/workspace-kind";
+import { capitalize, workspaceKindRules } from "@/components/stack/workspace-kind";
 import {
   SdkLoadError,
-  SdkOptionSelect,
   SdkPagination,
   SdkSearchField,
   SdkSegmentedTabs,
@@ -57,7 +56,6 @@ import {
   collectCollapsibleKeys,
   computeDefaultCollapsedFolders,
   filterDirectoryProjects,
-  hcpProjectsOf,
   INLINE_STACK_LIMIT,
   leafKey,
   leafLabel,
@@ -66,7 +64,6 @@ import {
   singleLeafProject,
   type DirectoryFolderNode,
   type DirectoryStatusFilter,
-  type HcpProjectFilter,
   type RunStatusFilter,
   type RepositoryGroup,
 } from "@/lib/directory-tree";
@@ -96,25 +93,45 @@ const EMPTY_OVERVIEW: WorkspaceOverview = {
   drifted: 0,
 };
 
-export function WorkspaceExplorer({
-  org,
-  scopedToOrg = false,
-  showManageMembers = false,
-  emptyState,
-}: {
+// Keep each history entry's filters in memory so Back restores the previous view.
+function useExplorerState<T>(scope: string, field: string, initial: () => T) {
+  const client = useQueryClient();
+  const [value, setValue] = useState(() =>
+    client.getQueryData<T>(["explorer-state", scope, field]) ?? initial(),
+  );
+  useEffect(() => {
+    client.setQueryData(["explorer-state", scope, field], value);
+  }, [client, scope, field, value]);
+  return [value, setValue] as const;
+}
+
+export function WorkspaceExplorer(props: ExplorerProps) {
+  const key = useLocation({ select: (location) => location.state.__TSR_key });
+  const scope = JSON.stringify([key, props.org, props.scopedToOrg]);
+  return <Explorer key={scope} scope={scope} {...props} />;
+}
+
+interface ExplorerProps {
   org: string | null;
   scopedToOrg?: boolean;
   showManageMembers?: boolean;
   emptyState?: ReactNode;
-}) {
+}
+
+function Explorer({
+  scope,
+  org,
+  scopedToOrg = false,
+  showManageMembers = false,
+  emptyState,
+}: ExplorerProps & { scope: string }) {
   const queryClient = useQueryClient();
-  const [viewMode, setViewModeState] = useState<HomeViewMode>(loadInitialViewMode);
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [dirFilter, setDirFilter] = useState<DirectoryStatusFilter>("all");
-  const [hcpFilter, setHcpFilter] = useState<HcpProjectFilter | null>(null);
-  const [railFilter, setRailFilter] = useState<RunStatusFilter>("all");
-  const [includePreviews, setIncludePreviews] = useState(false);
+  const [viewMode, setViewModeState] = useExplorerState<HomeViewMode>(scope, "view", loadInitialViewMode);
+  const [search, setSearch] = useExplorerState(scope, "search", () => "");
+  const [debouncedSearch, setDebouncedSearch] = useState(search.trim());
+  const [dirFilter, setDirFilter] = useExplorerState<DirectoryStatusFilter>(scope, "filter", () => "all");
+  const [railFilter, setRailFilter] = useExplorerState<RunStatusFilter>(scope, "recent", () => "all");
+  const [includePreviews, setIncludePreviews] = useExplorerState(scope, "previews", () => false);
 
   const setViewMode = (next: HomeViewMode) => {
     setViewModeState(next);
@@ -126,7 +143,9 @@ export function WorkspaceExplorer({
   };
 
   const tableScopeKey = `${org ?? ""}|${dirFilter}|${debouncedSearch}`;
-  const [tablePage, setTablePage] = useScopedPage(tableScopeKey);
+  const [pagination, setPagination] = useExplorerState(scope, "page", () => ({ key: tableScopeKey, page: 1 }));
+  const tablePage = pagination.key === tableScopeKey ? pagination.page : 1;
+  const setTablePage = (page: number) => setPagination({ key: tableScopeKey, page });
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
@@ -239,16 +258,9 @@ export function WorkspaceExplorer({
   );
   const overview = directoryQuery.data?.overview ?? EMPTY_OVERVIEW;
 
-  const hcpProjects = useMemo(() => hcpProjectsOf(allProjects), [allProjects]);
-  const activeHcpFilter =
-    hcpFilter &&
-    hcpProjects.some((p) => p.org === hcpFilter.org && p.project === hcpFilter.project)
-      ? hcpFilter
-      : null;
-
   const filteredProjects = useMemo(
-    () => filterDirectoryProjects(allProjects, search, dirFilter, activeHcpFilter),
-    [allProjects, search, dirFilter, activeHcpFilter],
+    () => filterDirectoryProjects(allProjects, search, dirFilter),
+    [allProjects, search, dirFilter],
   );
 
   const repoGroups = useMemo(
@@ -307,10 +319,6 @@ export function WorkspaceExplorer({
       onFilterChange={setDirFilter}
       search={search}
       onSearchChange={setSearch}
-      hcpProjects={hcpProjects}
-      hcpFilter={activeHcpFilter}
-      onHcpFilterChange={setHcpFilter}
-      showOrgPrefix={showOrgPrefix}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
     />
@@ -389,6 +397,7 @@ export function WorkspaceExplorer({
           <section className="flex min-w-0 flex-col gap-3" aria-label="Repository and project explorer">
             {debouncedSearch.length >= 2 && (
               <MatchingStacksCard
+                onShowAll={() => setViewMode("table")}
                 query={debouncedSearch}
                 items={stackSearchQuery.data?.items ?? []}
                 total={stackSearchQuery.data?.total ?? 0}
@@ -410,9 +419,10 @@ export function WorkspaceExplorer({
               )
             ) : (
               <ExplorerTree
+                scope={scope}
+                filter={dirFilter}
                 groups={repoGroups}
                 showOrgPrefix={showOrgPrefix}
-                hcpFilter={activeHcpFilter}
                 isSearching={search.trim().length > 0}
               />
             )}
@@ -458,10 +468,6 @@ function ExplorerHeader({
   onFilterChange,
   search,
   onSearchChange,
-  hcpProjects,
-  hcpFilter,
-  onHcpFilterChange,
-  showOrgPrefix,
   viewMode,
   onViewModeChange,
 }: {
@@ -478,14 +484,9 @@ function ExplorerHeader({
   onFilterChange: (next: DirectoryStatusFilter) => void;
   search: string;
   onSearchChange: (next: string) => void;
-  hcpProjects: HcpProjectFilter[];
-  hcpFilter: HcpProjectFilter | null;
-  onHcpFilterChange: (next: HcpProjectFilter | null) => void;
-  showOrgPrefix: boolean;
   viewMode: HomeViewMode;
   onViewModeChange: (next: HomeViewMode) => void;
 }) {
-  const hcpValue = (p: HcpProjectFilter) => `${p.org}/${p.project}`;
   const TitleIcon = scopedToOrg ? Building2 : FolderTree;
   const stats: { label: string; value: number | string }[] = [
     ...(repoCount > 0 ? [{ label: repoCount === 1 ? "Repository" : "Repositories", value: repoCount }] : []),
@@ -510,17 +511,6 @@ function ExplorerHeader({
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-          {org && hcpProjects.length > 0 && (
-            <Button
-              render={<Link to="/console/$org/-/projects" params={{ org }} />}
-              aria-label={`Open Terraform projects of ${org}`}
-              className={sdkButtonClass("outline", "sm")}
-            >
-              <Layers size={14} aria-hidden="true" />
-              Terraform projects
-            </Button>
-          )}
           {showManageMembers && org && (
             <Button
               render={<Link to="/console/admin/orgs/$org" params={{ org }} />}
@@ -530,7 +520,6 @@ function ExplorerHeader({
               Manage members
             </Button>
           )}
-          </div>
         </div>
 
         <dl className="my-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border pt-2.5 sm:flex sm:flex-wrap sm:gap-x-10">
@@ -556,7 +545,7 @@ function ExplorerHeader({
               label: (
                 <>
                   All
-                  <Count value={viewMode === "table" ? overview.stacks : overview.projects} />
+                  <Count value={overview.stacks} />
                 </>
               ),
             },
@@ -600,22 +589,6 @@ function ExplorerHeader({
           onValueChange={onSearchChange}
           className="order-last w-full sm:order-0 sm:w-auto sm:min-w-56 sm:flex-1 lg:max-w-sm"
         />
-        {hcpProjects.length > 0 && viewMode === "explorer" && (
-          <SdkOptionSelect
-            label="Filter by HCP project"
-            value={hcpFilter ? hcpValue(hcpFilter) : "*"}
-            onValueChange={(value) =>
-              onHcpFilterChange(hcpProjects.find((p) => hcpValue(p) === value) ?? null)
-            }
-            options={[
-              { value: "*", label: "All HCP projects" },
-              ...hcpProjects.map((p) => ({
-                value: hcpValue(p),
-                label: showOrgPrefix ? `${p.org} / ${p.project}` : p.project,
-              })),
-            ]}
-          />
-        )}
         <SdkSegmentedTabs
           label="Layout view"
           value={viewMode}
@@ -646,12 +619,14 @@ function Count({ value, tone }: { value: number; tone?: "destructive" | "warning
 }
 
 function MatchingStacksCard({
+  onShowAll,
   query,
   items,
   total,
   isLoading,
   showOrgPrefix,
 }: {
+  onShowAll: () => void;
   query: string;
   items: Workspace[];
   total: number;
@@ -689,11 +664,16 @@ function MatchingStacksCard({
                 row={row}
                 depth={0}
                 labelPrefix={showOrgPrefix ? `${row.org} / ${row.project} / ` : `${row.project} / `}
-                actionPrefix="Open matching stack"
+                actionPrefix={`Open matching ${workspaceKindRules(row.kind).noun}`}
               />
             </li>
           ))}
         </ul>
+      )}
+      {!isLoading && total > shown.length && (
+        <Button onClick={onShowAll} className={cn(sdkButtonClass("ghost", "sm"), "w-full border-t")}>
+          View all {total} results
+        </Button>
       )}
     </section>
   );
@@ -707,39 +687,35 @@ const indentClass =
   "pl-[calc(0.75rem+min(var(--depth),4)*0.75rem)] sm:pl-[calc(1rem+var(--depth)*1.125rem)]";
 
 function ExplorerTree({
+  scope,
+  filter,
   groups,
   showOrgPrefix,
-  hcpFilter,
   isSearching,
 }: {
+  scope: string;
+  filter: DirectoryStatusFilter;
   groups: RepositoryGroup[];
   showOrgPrefix: boolean;
-  hcpFilter: HcpProjectFilter | null;
   isSearching: boolean;
 }) {
-  const [collapsedNodes, setCollapsedNodes] = useState<Set<string>>(() =>
+  const [collapsedNodes, setCollapsedNodes] = useExplorerState(scope, "folders", () =>
     computeDefaultCollapsedFolders(groups),
   );
-  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
-  const initializedRef = useRef(false);
-
-  useEffect(() => {
-    if (!initializedRef.current && groups.length > 0) {
-      initializedRef.current = true;
-      setCollapsedNodes(computeDefaultCollapsedFolders(groups));
-    }
-  }, [groups]);
+  const [expandedProjects, setExpandedProjects] = useExplorerState(scope, "projects", () => new Set<string>());
 
   const allCollapsibleKeys = useMemo(() => collectCollapsibleKeys(groups), [groups]);
   const allCollapsed =
     allCollapsibleKeys.length > 0 &&
     allCollapsibleKeys.every((key) => collapsedNodes.has(key));
 
-  const effectiveCollapsed = isSearching ? new Set<string>() : collapsedNodes;
+  const [searchCollapsed, setSearchCollapsed] = useExplorerState(scope, "search-folders", () => new Set<string>());
+  const effectiveCollapsed = isSearching ? searchCollapsed : collapsedNodes;
   const projectCount = groups.reduce((total, group) => total + group.projectCount, 0);
 
   const setCollapsed = (key: string, collapsed: boolean) => {
-    setCollapsedNodes((prev) => {
+    const setFolders = isSearching ? setSearchCollapsed : setCollapsedNodes;
+    setFolders((prev) => {
       const next = new Set(prev);
       if (collapsed) next.add(key);
       else next.delete(key);
@@ -757,12 +733,12 @@ function ExplorerTree({
   };
 
   const tree: TreeContext = {
+    filter,
     collapsedNodes: effectiveCollapsed,
     setCollapsed,
     expandedProjects,
     setProjectExpanded,
     showOrgPrefix,
-    hcpFilter,
   };
 
   return (
@@ -801,12 +777,12 @@ function ExplorerTree({
 }
 
 type TreeContext = {
+  filter: DirectoryStatusFilter;
   collapsedNodes: Set<string>;
   setCollapsed: (key: string, collapsed: boolean) => void;
   expandedProjects: Set<string>;
   setProjectExpanded: (key: string, expanded: boolean) => void;
   showOrgPrefix: boolean;
-  hcpFilter: HcpProjectFilter | null;
 };
 
 function repositoryLabel(group: RepositoryGroup) {
@@ -994,7 +970,7 @@ function FolderBranch({
   );
 }
 
-// A Terraform root module spans HCP projects, so its name opens no page.
+// A Terraform root module spans Terraform projects, so its name opens no page.
 function ProjectName({
   link,
   label,
@@ -1038,7 +1014,7 @@ function ProjectBranch({
   const expandKey = leafKey(entry);
   const expanded = tree.expandedProjects.has(expandKey);
   const linkedProject = leafProject(entry);
-  const listQuery = leafListQuery(entry, tree.hcpFilter);
+  const listQuery = leafListQuery(entry, tree.filter);
 
   const prefetchProjectStacks = () => {
     void queryClient.prefetchQuery({ ...listQuery, staleTime: 15_000 });
@@ -1057,7 +1033,7 @@ function ProjectBranch({
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <CollapsibleTrigger
-            aria-label={`Toggle stacks for ${key}`}
+            aria-label={`Toggle ${projectRules.noun}s for ${key}`}
             className={cn(
               "group/trigger grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground",
               focusRing,
@@ -1098,7 +1074,7 @@ function ProjectBranch({
               <Button
                 key={hcpProject}
                 render={projectRules.projectLink(entry.org, hcpProject)}
-                aria-label={`Open HCP project ${hcpProject} of ${key}`}
+                aria-label={`Open Terraform project ${hcpProject} of ${key}`}
                 className={sdkButtonClass("outline", "xs", "hidden font-mono sm:inline-flex")}
               >
                 {hcpProject}
@@ -1126,7 +1102,7 @@ function ProjectBranch({
             </SdkToneBadge>
           )}
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {entry.stackCount} {pluralize("stack", entry.stackCount)}
+            {entry.stackCount} {pluralize(projectRules.noun, entry.stackCount)}
           </span>
           <span className="hidden w-16 text-right font-mono text-xs text-muted-foreground tabular-nums sm:inline">
             {formatResourceTotal(entry.resourceCount, (entry.unknownCount ?? 0) > 0)} res
@@ -1135,22 +1111,14 @@ function ProjectBranch({
       </div>
 
       <CollapsiblePanel>
-        {expanded && (
-          // A new HCP project filter starts the leaf's paging over.
-          <InlineProjectStacks
-            key={tree.hcpFilter?.project ?? ""}
-            entry={entry}
-            hcpFilter={tree.hcpFilter}
-            depth={depth + 1}
-          />
-        )}
+        {expanded && <InlineProjectStacks key={tree.filter} filter={tree.filter} entry={entry} depth={depth + 1} />}
       </CollapsiblePanel>
     </Collapsible>
   );
 }
 
 // A Terraform leaf pages its own workspaces; a Pulumi project lists its stacks.
-function leafListQuery(entry: ProjectDirectoryEntry, hcpFilter: HcpProjectFilter | null, page = 1) {
+function leafListQuery(entry: ProjectDirectoryEntry, filter: DirectoryStatusFilter, page = 1) {
   if (entry.kind === "tofu") {
     const linked = Boolean(entry.vcsOwner && entry.vcsRepo);
     const leaf: TerraformLeafFilter = linked
@@ -1160,10 +1128,10 @@ function leafListQuery(entry: ProjectDirectoryEntry, hcpFilter: HcpProjectFilter
           vcsOwner: entry.vcsOwner,
           vcsRepo: entry.vcsRepo,
           vcsRoot: entry.vcsRoot,
-          project: hcpFilter?.project ?? null,
           page,
         }
       : { org: entry.org, project: entry.project, page };
+    if (filter !== "all") leaf.status = filter;
     return {
       queryKey: ["workspaces", "terraform-leaf", leaf],
       queryFn: () => api.workspaces.terraformLeaf(leaf),
@@ -1178,18 +1146,18 @@ function leafListQuery(entry: ProjectDirectoryEntry, hcpFilter: HcpProjectFilter
 
 function InlineProjectStacks({
   entry,
-  hcpFilter,
   depth,
+  filter,
 }: {
+  filter: DirectoryStatusFilter;
   entry: ProjectDirectoryEntry;
-  hcpFilter: HcpProjectFilter | null;
   depth: number;
 }) {
   const { org } = entry;
   const label = leafLabel(entry);
   const [page, setPage] = useState(1);
   const query = useQuery({
-    ...leafListQuery(entry, hcpFilter, page),
+    ...leafListQuery(entry, filter, page),
     placeholderData: keepPreviousData,
     refetchInterval: (result) =>
       result.state.data?.items.some(
@@ -1211,36 +1179,38 @@ function InlineProjectStacks({
   if (query.error) {
     return (
       <p role="alert" style={depthStyle(depth)} className={cn("bg-muted/30 py-2 pr-3 text-xs text-destructive", indentClass)}>
-        Could not load stacks for {label}.
+        Could not load {workspaceKindRules(entry.kind).noun}s for {label}.
       </p>
     );
   }
 
   const result = query.data;
-  const total = result?.total ?? 0;
-  const allStacks = prioritizeInlineStacks(result?.items ?? []);
+  const noun = workspaceKindRules(entry.kind).noun;
+  const allStacks = prioritizeInlineStacks((result?.items ?? []).filter((row) => matchesFilter(row, filter)));
+  const total = entry.kind === "tofu" ? result?.total ?? 0 : allStacks.length;
   const linkedProject = leafProject(entry);
-  const projectLink =
-    linkedProject === null ? null : workspaceKindRules(entry.kind).projectLink(org, linkedProject);
+  const projectLink = linkedProject !== null && filter === "all"
+    ? workspaceKindRules(entry.kind).projectLink(org, linkedProject)
+    : null;
   // Without a project page to continue on, the leaf's workspaces are paged inline.
   const shown = projectLink ? allStacks.slice(0, INLINE_STACK_LIMIT) : allStacks;
   const remaining = total - shown.length;
 
   return (
     <ul
-      aria-label={`Stacks in ${label}`}
+      aria-label={`${capitalize(noun)}s in ${label}`}
       className="divide-y divide-border/40 border-t border-border/40 bg-muted/30"
     >
       {shown.map((row) => (
         <li key={row.id}>
-          <InlineStackRow row={row} depth={depth} actionPrefix="Open stack" />
+          <InlineStackRow row={row} depth={depth} actionPrefix={`Open ${noun}`} />
         </li>
       ))}
       {projectLink && remaining > 0 && (
         <li>
           <Button
             render={projectLink}
-            aria-label={`View all ${total} stacks in ${label}`}
+            aria-label={`View all ${total} ${noun}s in ${label}`}
             style={depthStyle(depth)}
             className={cn(
               "flex items-center gap-1 py-1.5 pr-3 text-xs font-medium text-primary hover:bg-accent/55 hover:underline focus-visible:-outline-offset-2",
@@ -1248,7 +1218,7 @@ function InlineProjectStacks({
               focusRing,
             )}
           >
-            View all {total} stacks
+            View all {total} {noun}s
             <ArrowUpRight size={13} aria-hidden="true" />
           </Button>
         </li>
@@ -1256,9 +1226,9 @@ function InlineProjectStacks({
       {!projectLink && result && total > result.pageSize && (
         <li style={depthStyle(depth)} className={cn("py-1.5 pr-3", indentClass)}>
           <SdkPagination
-            label={`Stack pages of ${label}`}
-            jumpLabel={`Jump to stack page of ${label}`}
-            noun="stacks"
+            label={`${capitalize(noun)} pages of ${label}`}
+            jumpLabel={`Jump to ${noun} page of ${label}`}
+            noun={`${noun}s`}
             totalItems={total}
             page={result.page}
             pageCount={Math.ceil(total / result.pageSize)}
@@ -1457,9 +1427,9 @@ function RecentUpdatesRail({
   );
 }
 
-function recentRunLabel(item: RecentUpdateRow) {
+function recentRunName(item: RecentUpdateRow) {
   const run = item.version !== null && !item.dryRun ? `${item.kind} v${item.version}` : `${item.kind} ${item.id.slice(0, 8)}`;
-  return `Open ${run} of ${item.org}/${item.project}/${item.stack}`;
+  return `${run} of ${item.org}/${item.project}/${item.stack}`;
 }
 
 function RecentUpdateItemRow({
@@ -1481,83 +1451,102 @@ function RecentUpdateItemRow({
     version: item.dryRun ? null : item.version,
   });
 
-  return (
-    <Button
-      aria-label={recentRunLabel(item)}
-      render={link}
-      className={cn(
-        "flex flex-col gap-1 px-3 py-2 transition-colors hover:bg-accent/50 focus-visible:-outline-offset-2 sm:px-4",
-        focusRing,
-      )}
-    >
-      <span className="flex items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-2 text-xs">
-          <span
-            aria-hidden="true"
-            title={statusLabel}
-            className={cn(
-              "size-2 shrink-0 rounded-full",
-              isRunning
-                ? "bg-info animate-pulse"
-                : isFailed
-                  ? "bg-destructive"
-                  : isSucceeded
-                    ? "bg-success"
-                    : "bg-muted-foreground/50",
-            )}
-          />
-          <span className="sr-only">Status: {statusLabel}.</span>
-          <span className="truncate font-medium text-foreground">
-            {showOrgPrefix && <span className="font-normal text-muted-foreground">{item.org} / </span>}
-            <span className="font-normal text-muted-foreground">{item.project} / </span>
-            {item.stack}
-          </span>
-        </span>
-        <SdkTimestamp value={item.startedAt} className="shrink-0 text-[11px]" />
-      </span>
+  const prUrl = item.githubRepository && item.prNumber && Number.isSafeInteger(item.prNumber)
+    ? `https://github.com/${item.githubRepository}/pull/${item.prNumber}`
+    : null;
 
-      <span className="flex flex-wrap items-center gap-1.5 pl-4 text-[11px] text-muted-foreground">
-        <SdkToneBadge tone="secondary" className="font-mono">{item.kind}</SdkToneBadge>
-        {(isFailed || item.status === "cancelled") && (
-          <SdkToneBadge tone={isFailed ? "destructive" : "muted"}>{statusLabel}</SdkToneBadge>
+  return (
+    <div className="flex items-center">
+      <Button
+        aria-label={`Open ${recentRunName(item)}`}
+        render={link}
+        className={cn(
+          "flex min-w-0 flex-1 flex-col gap-1 px-3 py-2 transition-colors hover:bg-accent/50 focus-visible:-outline-offset-2 sm:px-4",
+          focusRing,
         )}
-        {item.version !== null && <span className="font-mono">v{item.version}</span>}
-        {item.prNumber !== null && (
-          <SdkToneBadge tone="outline" className="font-mono">PR #{item.prNumber}</SdkToneBadge>
-        )}
-        {counts && changeTotal(counts) > 0 && (
-          <span className="inline-flex items-center gap-1 font-mono">
-            {counts.created > 0 && <span className="text-success">+{counts.created}</span>}
-            {counts.updated > 0 && <span className="text-warning">~{counts.updated}</span>}
-            {counts.replaced > 0 && (
-              <span className="text-replace">
-                ±{counts.replaced}
-                <span className="sr-only"> replaced</span>
-              </span>
-            )}
-            {counts.deleted > 0 && <span className="text-destructive">-{counts.deleted}</span>}
-            {counts.moved > 0 && (
-              <span className="text-muted-foreground">
-                →{counts.moved}
-                <span className="sr-only"> moved</span>
-              </span>
-            )}
-            {counts.imported > 0 && (
-              <span className="font-sans text-muted-foreground">{counts.imported} imported</span>
-            )}
-            {counts.forgotten > 0 && (
-              <span className="font-sans text-muted-foreground">{counts.forgotten} forgotten</span>
-            )}
-            {counts.outputs > 0 && (
-              <span className="font-sans text-warning">
-                {counts.outputs} {counts.outputs === 1 ? "output" : "outputs"} changed
-              </span>
-            )}
+      >
+        <span className="flex items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-2 text-xs">
+            <span
+              aria-hidden="true"
+              title={statusLabel}
+              className={cn(
+                "size-2 shrink-0 rounded-full",
+                isRunning
+                  ? "bg-info animate-pulse"
+                  : isFailed
+                    ? "bg-destructive"
+                    : isSucceeded
+                      ? "bg-success"
+                      : "bg-muted-foreground/50",
+              )}
+            />
+            <span className="sr-only">Status: {statusLabel}.</span>
+            <span className="truncate font-medium text-foreground">
+              {showOrgPrefix && <span className="font-normal text-muted-foreground">{item.org} / </span>}
+              <span className="font-normal text-muted-foreground">{item.project} / </span>
+              {item.stack}
+            </span>
           </span>
-        )}
-        {actorLabel && <span className="min-w-0 truncate">· {actorLabel}</span>}
-      </span>
-    </Button>
+          <SdkTimestamp value={item.startedAt} className="shrink-0 text-[11px]" />
+        </span>
+
+        <span className="flex flex-wrap items-center gap-1.5 pl-4 text-[11px] text-muted-foreground">
+          <SdkToneBadge tone="secondary" className="font-mono">{item.kind}</SdkToneBadge>
+          {(isFailed || item.status === "cancelled") && (
+            <SdkToneBadge tone={isFailed ? "destructive" : "muted"}>{statusLabel}</SdkToneBadge>
+          )}
+          {item.version !== null && <span className="font-mono">v{item.version}</span>}
+          {item.prNumber !== null && !prUrl && (
+            <SdkToneBadge tone="outline" className="font-mono">PR #{item.prNumber}</SdkToneBadge>
+          )}
+          {counts && changeTotal(counts) > 0 && (
+            <span className="inline-flex items-center gap-1 font-mono">
+              {counts.created > 0 && <span className="text-success">+{counts.created}</span>}
+              {counts.updated > 0 && <span className="text-warning">~{counts.updated}</span>}
+              {counts.replaced > 0 && (
+                <span className="text-replace">
+                  ±{counts.replaced}
+                  <span className="sr-only"> replaced</span>
+                </span>
+              )}
+              {counts.deleted > 0 && <span className="text-destructive">-{counts.deleted}</span>}
+              {counts.moved > 0 && (
+                <span className="text-muted-foreground">
+                  →{counts.moved}
+                  <span className="sr-only"> moved</span>
+                </span>
+              )}
+              {counts.imported > 0 && (
+                <span className="font-sans text-muted-foreground">{counts.imported} imported</span>
+              )}
+              {counts.forgotten > 0 && (
+                <span className="font-sans text-muted-foreground">{counts.forgotten} forgotten</span>
+              )}
+              {counts.outputs > 0 && (
+                <span className="font-sans text-warning">
+                  {counts.outputs} {counts.outputs === 1 ? "output" : "outputs"} changed
+                </span>
+              )}
+            </span>
+          )}
+          {actorLabel && <span className="min-w-0 truncate">· {actorLabel}</span>}
+        </span>
+      </Button>
+      {prUrl && (
+        <Button
+          render={<a href={prUrl} target="_blank" rel="noreferrer" />}
+          aria-label={`Open PR #${item.prNumber} in ${item.githubRepository} for ${recentRunName(item)}`}
+          className={cn(
+            "mr-3 inline-flex min-h-7 shrink-0 items-center gap-1 rounded-sm text-xs font-medium text-primary hover:underline",
+            focusRing,
+          )}
+        >
+          PR #{item.prNumber}
+          <ArrowUpRight size={12} aria-hidden="true" />
+        </Button>
+      )}
+    </div>
   );
 }
 

@@ -3,6 +3,7 @@ package app.statedb.persistence.stack;
 import app.statedb.persistence.drift.DriftStatus;
 import app.statedb.persistence.update.UpdateActorAttribution;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 /** Console-facing workspace row assembled from stack metadata plus optional live status. */
@@ -26,7 +27,9 @@ public record WorkspaceSummary(
       String status,
       Instant startedAt,
       Integer version,
-      UpdateActorAttribution actor) {}
+      UpdateActorAttribution actor,
+      String githubRepository,
+      Map<String, String> source) {}
 
   public record Lock(UUID id, String lockedBy, Instant lockedAt) {}
 }

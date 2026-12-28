@@ -259,6 +259,8 @@ export interface ActivityActor {
 }
 
 export interface WorkspaceLastUpdate {
+  githubRepository?: string | null;
+  source?: Record<string, string>;
   id: string;
   kind: string;
   status: "succeeded" | "failed" | "in-progress" | "cancelled" | string;
@@ -362,8 +364,9 @@ export interface DriftDetail {
   truncated: boolean;
 }
 
-/** Names one Terraform leaf of the directory; `project` narrows a repository leaf to one HCP project. */
+/** Names one Terraform leaf of the directory: a repository root, or a project with no repository. */
 export interface TerraformLeafFilter {
+  status?: string;
   org: string;
   vcsKind?: string | null;
   vcsOwner?: string | null;
@@ -413,7 +416,7 @@ export interface ProjectDirectoryEntry {
   failedCount: number;
   driftedCount?: number;
   lastActivityAt: string | null;
-  /** A Terraform leaf's HCP projects. */
+  /** The Terraform projects a leaf's workspaces belong to. */
   hcpProjects?: string[];
   /** A Terraform leaf's workspace names, for search; a Pulumi project lists its stacks on demand. */
   workspaceNames?: string[];
@@ -456,6 +459,7 @@ export interface RecentUpdateRow {
   startedAt: string;
   endedAt: string | null;
   prNumber: number | null;
+  githubRepository?: string | null;
 }
 
 export interface RecentUpdatesResponse {
@@ -509,6 +513,8 @@ export interface StackDetail {
 }
 
 export interface UpdateHistoryRow {
+  githubRepository?: string | null;
+  source?: Record<string, string>;
   id: string;
   version: number | null;
   kind: string;
@@ -563,6 +569,7 @@ export interface RestorePreview {
 }
 
 export interface RunDetail {
+  actor?: ActivityActor | null;
   id: string;
   version: number | null;
   kind: string;
@@ -580,6 +587,7 @@ export interface RunDetail {
   metadata: Record<string, unknown>;
   /** The CI run that recorded the run; null when it sent no link the server accepts. */
   ciRun?: CiRun | null;
+  githubRepository?: string | null;
   /** "tofu" for a Terraform workspace, whose runs carry no events, config, or options. */
   workspaceKind?: string;
 }
@@ -903,7 +911,7 @@ export const api = {
     /** One page of a Terraform leaf: a repository directory, or a project's unlinked workspaces. */
     terraformLeaf: (leaf: TerraformLeafFilter) => {
       const params = new URLSearchParams({ org: leaf.org });
-      for (const key of ["vcsKind", "vcsOwner", "vcsRepo", "vcsRoot", "project"] as const) {
+      for (const key of ["vcsKind", "vcsOwner", "vcsRepo", "vcsRoot", "project", "status"] as const) {
         const value = leaf[key];
         if (value) params.set(key, value);
       }

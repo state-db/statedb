@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Activity, ArrowUpRight, Filter, LoaderCircle, RefreshCw, X } from "lucide-react";
 
+import { ActivitySource } from "@/components/run/RunSource";
 import { EmptyState } from "@/components/console/EmptyState";
 import {
   SdkInfoTooltip,
@@ -19,7 +20,7 @@ import {
   formatDuration,
   lastUpdateActorLabel,
 } from "@/components/stack/stack-model";
-import { PULUMI_WORKSPACE, type WorkspaceKindRules } from "@/components/stack/workspace-kind";
+import { capitalize, PULUMI_WORKSPACE, type WorkspaceKindRules } from "@/components/stack/workspace-kind";
 import { changeTotal, summarizeChanges } from "@/lib/change-counts";
 import {
   api,
@@ -150,7 +151,7 @@ export function StackActivityView({
   if (error || !data) {
     return (
       <SdkLoadError
-        title="Could not load activity"
+        title="Could not load runs"
         error={error}
         onRetry={onRetry}
       />
@@ -160,12 +161,12 @@ export function StackActivityView({
   const pageCount = Math.max(1, Math.ceil(data.total / data.pageSize));
 
   return (
-    <section aria-label="Stack activity" className="flex flex-col gap-3.5">
+    <section aria-label={`${capitalize(workspaceKind.noun)} run history`} className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           {workspaceKind.filtersRunsByKind && (
             <SdkOptionSelect
-              label="Filter activity by kind"
+              label="Filter runs by kind"
               icon={Filter}
               options={KIND_OPTIONS}
               value={kind}
@@ -174,7 +175,7 @@ export function StackActivityView({
             />
           )}
           <SdkOptionSelect
-            label="Filter activity by status"
+            label="Filter runs by status"
             options={STATUS_OPTIONS}
             value={status}
             onValueChange={onStatusChange}
@@ -189,7 +190,7 @@ export function StackActivityView({
               className={sdkButtonClass("ghost", "sm")}
             >
               <X className="size-3.5" aria-hidden="true" />
-              Clear activity filters
+              Clear run filters
             </Button>
           )}
         </div>
@@ -201,12 +202,12 @@ export function StackActivityView({
           {onRefresh && (
             <Button
               onClick={onRefresh}
-              pendingAnnouncement="Refreshing activity"
+              pendingAnnouncement="Refreshing runs"
               className={sdkButtonClass("outline", "xs")}
             >
               <RefreshCw data-show="idle" className="size-3" aria-hidden="true" />
               <LoaderCircle data-show="pending" className="size-3 animate-spin" aria-hidden="true" />
-              Refresh activity
+              Refresh runs
             </Button>
           )}
         </div>
@@ -230,13 +231,13 @@ export function StackActivityView({
                 }}
                 className={sdkButtonClass("outline", "sm")}
               >
-                Reset activity filters
+                Reset run filters
               </Button>
             )
           }
         />
       ) : (
-        <ol aria-label="Stack runs" className="divide-y rounded-xl border bg-card">
+        <ol aria-label={`${capitalize(workspaceKind.noun)} runs`} className="divide-y rounded-xl border bg-card">
           {data.updates.map((update) => {
             const shortId = update.id.slice(-8);
             const label = workspaceKind.runLabel(update.kind, update.version);
@@ -260,6 +261,7 @@ export function StackActivityView({
                     <ChangeSummary summary={update.summary} />
                   </div>
                   {update.message && <p className="mt-1 wrap-anywhere text-sm">{update.message}</p>}
+                  <ActivitySource update={update} runIdentity={runIdentity} />
                 </div>
                 <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground sm:flex-col sm:items-end sm:gap-1">
                   <ActivityActorCell actor={update.actor} runIdentity={runIdentity} />
@@ -275,8 +277,8 @@ export function StackActivityView({
       )}
 
       <SdkPagination
-        label="Activity pagination"
-        jumpLabel="Jump to activity page"
+        label="Runs pagination"
+        jumpLabel="Jump to runs page"
         noun="runs"
         totalItems={data.total}
         page={page}

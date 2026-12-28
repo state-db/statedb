@@ -21,6 +21,7 @@ import {
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
 import { TOFU_WORKSPACE } from "@/components/stack/workspace-kind";
+import { terraformProjectsKey, useTerraformProjects } from "@/hooks/useTerraformProjects";
 import { api, NotFoundError, type TerraformProject, type Workspace } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -32,10 +33,6 @@ export function projectNameError(name: string): string | undefined {
   return undefined;
 }
 
-function projectsKey(org: string) {
-  return ["terraform-projects", org] as const;
-}
-
 function workspacesKey(org: string, project: string) {
   return ["workspaces", { org, project, kind: "tofu" }] as const;
 }
@@ -43,11 +40,11 @@ function workspacesKey(org: string, project: string) {
 /** An organization's Terraform projects, which group its workspaces as HCP Terraform does. */
 export function TerraformProjectsPage({ org }: { org: string }) {
   const qc = useQueryClient();
-  const query = useQuery({ queryKey: projectsKey(org), queryFn: () => api.terraformProjects.list(org) });
+  const query = useTerraformProjects(org);
   const del = useMutation({
     mutationFn: (project: string) => api.terraformProjects.delete(org, project),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: projectsKey(org) });
+      await qc.invalidateQueries({ queryKey: terraformProjectsKey(org) });
       toast.success("Project deleted");
     },
     meta: { errorToast: true },
@@ -157,7 +154,7 @@ export function TerraformProjectsPage({ org }: { org: string }) {
 
 /** One Terraform project's workspaces, which can move to another project. */
 export function TerraformProjectPage({ org, project }: { org: string; project: string }) {
-  const projects = useQuery({ queryKey: projectsKey(org), queryFn: () => api.terraformProjects.list(org) });
+  const projects = useTerraformProjects(org);
   const workspaces = useQuery({
     queryKey: workspacesKey(org, project),
     // An empty project lists as not found.
@@ -233,7 +230,7 @@ export function TerraformProjectPage({ org, project }: { org: string; project: s
             render={<Link to="/console/$org/-/projects" params={{ org }} />}
             className={sdkButtonClass("outline", "sm")}
           >
-            All Terraform projects
+            Back to projects
           </Button>
         }
       />
@@ -257,7 +254,7 @@ export function TerraformProjectPage({ org, project }: { org: string; project: s
           render={<Link to="/console/$org/-/projects" params={{ org }} />}
           className={sdkButtonClass("outline", "sm")}
         >
-          All Terraform projects
+          Back to projects
         </Button>
       </div>
       {(projects.isLoading || workspaces.isLoading) && <TableSkeleton />}
@@ -304,7 +301,7 @@ function CreateProject({ org }: { org: string }) {
   const mutation = useMutation({
     mutationFn: () => api.terraformProjects.create(org, name.trim()),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: projectsKey(org) });
+      await qc.invalidateQueries({ queryKey: terraformProjectsKey(org) });
       toast.success("Project created");
     },
     meta: { errorToast: true },
@@ -355,7 +352,7 @@ function RenameProject({ org, project }: { org: string; project: string }) {
   const mutation = useMutation({
     mutationFn: () => api.terraformProjects.rename(org, project, name.trim()),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: projectsKey(org) });
+      await qc.invalidateQueries({ queryKey: terraformProjectsKey(org) });
       await qc.invalidateQueries({ queryKey: ["workspaces"] });
       toast.success("Project renamed");
     },
@@ -413,7 +410,7 @@ function MoveWorkspace({
   const mutation = useMutation({
     mutationFn: () => api.workspaces.move(org, workspace, target),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: projectsKey(org) });
+      await qc.invalidateQueries({ queryKey: terraformProjectsKey(org) });
       await qc.invalidateQueries({ queryKey: ["workspaces"] });
       toast.success(`Moved ${workspace} to ${target}`);
     },

@@ -1,7 +1,7 @@
 ### Pulumi `preview` — `shop-org/shop/dev`
 
 > [!CAUTION]
-> **This preview deletes or replaces 1 stateful resource. Data in it can be lost; check backups before applying.**
+> **This preview deletes or replaces 1 stateful resource. Data in it can be lost; check backups first.**
 >
 > **Destructive changes:** 1 replace · 1 delete
 >

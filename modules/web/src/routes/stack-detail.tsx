@@ -1,12 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "@ui-sdk/react/toast";
 
 import { EmptyState } from "@/components/console/EmptyState";
 import { StackActivityPanel } from "@/components/stack/StackActivityPanel";
-import { StackDriftSection } from "@/components/stack/StackDriftSection";
 import { StackHeader } from "@/components/stack/StackHeader";
 import { StackOutputsPanel } from "@/components/stack/StackOutputsPanel";
 import { StackResourcesPanel } from "@/components/stack/StackResourcesPanel";
@@ -92,6 +91,12 @@ export function StackDetailView({
   activitySlot,
 }: StackDetailViewProps) {
   const workspaceKind = workspaceKindRules(detail.kind);
+  const [driftOverride, setDriftOverride] = useState<{ key: string; open: boolean }>();
+  const drift = detail.drift;
+  const driftKey = JSON.stringify([drift?.checkId, drift?.status, drift?.checkedAt]);
+  const driftOpen = driftOverride?.key === driftKey
+    ? driftOverride.open
+    : drift?.status === "drifted" || (drift?.status === "unknown" && !!drift.checkedAt);
   return (
     <Tabs
       value={tab}
@@ -109,6 +114,11 @@ export function StackDetailView({
       className="mx-auto w-full max-w-[92rem] min-w-0"
     >
       <StackHeader
+        driftOpen={tab === "resources" && driftOpen}
+        onToggleDrift={() => {
+          setDriftOverride({ key: driftKey, open: tab !== "resources" || !driftOpen });
+          if (tab !== "resources") onTabChange("resources");
+        }}
         detail={detail}
         outputCount={Object.keys(stackOutputs(detail.resources)).length}
         siblingStacks={siblingStacks}
@@ -120,8 +130,8 @@ export function StackDetailView({
 
       <div className="border-t pt-4 sm:pt-5">
         <TabsPanel value="resources" keepMounted>
-          <StackDriftSection detail={detail} />
           <StackResourcesPanel
+            driftDetail={driftOpen ? detail : undefined}
             resources={detail.resources}
             workspaceKind={workspaceKind}
             stateUnreadable={workspaceKind.stateUnreadable(detail)}
@@ -245,7 +255,7 @@ export function StackDetailPage({
     meta: { errorToast: `Could not delete ${noun}` },
   });
 
-  if (query.isLoading) return <StackDetailSkeleton />;
+  if (query.isLoading) return <StackDetailSkeleton noun={noun} />;
   if (query.error instanceof NotFoundError) {
     return (
       <EmptyState
@@ -297,9 +307,9 @@ export function StackDetailPage({
   );
 }
 
-function StackDetailSkeleton() {
+function StackDetailSkeleton({ noun }: { noun: string }) {
   return (
-    <div aria-busy="true" aria-label="Loading stack" className="mx-auto w-full max-w-[92rem] space-y-5">
+    <div aria-busy="true" aria-label={`Loading ${noun}`} className="mx-auto w-full max-w-[92rem] space-y-5">
       <div className="space-y-5 rounded-t-xl border bg-card p-5">
         <SdkSkeleton className="h-10 w-44" />
         <div className="flex gap-6 border-t pt-4">

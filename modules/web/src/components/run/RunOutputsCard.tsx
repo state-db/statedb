@@ -2,14 +2,17 @@ import { useMemo } from "react";
 
 import { classifyOutputChange } from "@/components/run/change-diff";
 import { alignedLabelWidth, PropertyDiffRow } from "@/components/run/PropertyDiffTable";
+import { capitalize } from "@/components/stack/workspace-kind";
 import type { RunOutputChange } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export function RunOutputsCard({
+  noun,
   outputs,
   live,
   spaced,
 }: {
+  noun: string;
   outputs: RunOutputChange[];
   live: boolean;
   spaced: boolean;
@@ -25,7 +28,7 @@ export function RunOutputsCard({
   const labelWidth = alignedLabelWidth(rows.map((row) => row.key));
 
   return (
-    <section aria-label="Stack outputs" className={cn(spaced && "mt-5")}>
+    <section aria-label={`${capitalize(noun)} outputs`} className={cn(spaced && "mt-5")}>
       <h2 className="font-semibold">Outputs:</h2>
       {rows.length === 0 && live ? (
         <div className="text-haze-lit">{"    Outputs are recorded when the run finishes."}</div>
@@ -37,7 +40,7 @@ export function RunOutputsCard({
               label={row.key}
               view={row.view}
               labelWidth={labelWidth}
-              resourceLabel="stack output"
+              resourceLabel={`${noun} output`}
             />
           ))}
         </div>

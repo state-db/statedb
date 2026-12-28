@@ -53,7 +53,7 @@ the tokens page show the export line next to `pulumi login`.
 | `/console` | Stack inventory, narrowed by the organization switcher |
 | `/console/login` | Sign-in, outside the authenticated shell |
 | `/console/{org}`, `/console/{org}/{project}` | Organization and project stack lists |
-| `/console/{org}/{project}/{stack}` | Stack detail; `?tab=outputs`, `activity`, or `settings` selects a tab |
+| `/console/{org}/{project}/{stack}` | Stack detail; `?tab=outputs`, `activity`, `history`, or `settings` selects a tab |
 | `.../updates/{version}`, `.../previews/{updateId}` | Run detail |
 | `/console/{org}/-/workspaces/{name}` | Terraform workspace detail, with the same tabs |
 | `.../runs/{version}`, `.../plans/{planId}` | Terraform run and plan detail |
@@ -77,8 +77,9 @@ from the kind, and `WorkspaceRules` does the same for server-built links.
 
 The home tree runs repository, folder, then leaf. A Pulumi leaf is a project; a
 Terraform leaf is a root module (repository and directory) and may hold
-workspaces from several Terraform projects, shown as chips and offered as a
-filter. Stacks and workspaces with no repository sit under "Not linked to a
+workspaces from several Terraform projects, shown as chips. The sidebar links
+to **Terraform projects** when the selected organization has any, so an
+organization that only uses Pulumi never sees it. Stacks and workspaces with no repository sit under "Not linked to a
 repository". With no stacks, the home page asks whether the user runs Pulumi or
 Terraform/OpenTofu and shows that tool's setup.
 
@@ -95,9 +96,10 @@ their events, and each console resource enforces authorization on the server.
 
 ## Stack and run data
 
-Stack detail has resources, outputs, activity, and settings tabs. The resource
-view shows inputs, outputs, and dependencies for each resource, and the activity
-view links to individual runs.
+Stack detail has Resources, Outputs, Runs, State history and Settings tabs.
+Runs uses the `activity` URL value and State history uses `history`. The resource
+view shows inputs, outputs and dependencies. Back restores the explorer's
+filters, search and expanded projects from the in-memory query cache.
 
 The console never decrypts state. It renders Pulumi secret values as a masked
 badge and points users to `pulumi stack output --show-secrets` for deliberate
@@ -106,8 +108,16 @@ the server's `SecretSentinel` and also masks the encrypted config shapes
 (`secure` and `ciphertext`).
 
 Run detail combines status, attribution, configuration, diagnostics, resource
-changes, and stack outputs in log, changes, and configuration tabs. An
-in-progress run polls every three seconds and stops at a terminal status. The
+changes, and stack outputs in log, changes, and configuration tabs. The header
+shows the branch and links to the GitHub repository, pull request and commit
+when available. Runs lists the pull request and commit beside each run.
+Recent updates link to the same pull request. Links use the
+run's repository tags or GitHub Actions URL so moving a workspace preserves
+the history of earlier runs. Each run includes its actor independently of
+the activity page. Git authorship and execution metadata have separate labels
+when the actor is unavailable.
+
+An in-progress run polls every three seconds and stops at a terminal status. The
 event log pages by sequence number through the `after` cursor, 500 events per
 page. `UpdateEventReader` serves both live event rows and the compressed archive
 of a finished run, so the console does not depend on which one holds a run's
@@ -141,11 +151,11 @@ detected".
 
 A drift check (a dry-run refresh, from either CLI) shows its status as a badge
 on the stack header and in the home page tree and table, where a **Drifted**
-filter keeps the projects with drifted stacks and lists those stacks first. The resources tab opens with a drift section
-that lists the latest check's drifted resources and outputs and links to the
-check. The drift callout follows the destructive-changes callout: drift on a
-stateful type raises it to a caution, because the next apply may revert it.
-Kind-specific copy, such as how to run a check, lives in
+filter shows only matching stacks and workspaces. The header badge toggles
+the drift section in Resources. Drift and expired checks open automatically.
+A finding links to its inspector when the resource exists in the current state. The drift callout follows the destructive-changes callout: drift on a
+stateful type raises it to a caution, because the next deployment may revert it.
+Kind-specific copy, such as how to run a check or keep drifted changes, lives in
 [workspace-kind.tsx](../modules/web/src/components/stack/workspace-kind.tsx).
 
 Stack output changes compare the old and new outputs of the

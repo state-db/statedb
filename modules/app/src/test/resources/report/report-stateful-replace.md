@@ -1,7 +1,7 @@
 ### Terraform `plan` — `shop-org/infra/prod`
 
 > [!CAUTION]
-> **This plan deletes or replaces 1 stateful resource. Data in it can be lost; check backups before applying.**
+> **This plan deletes or replaces 1 stateful resource. Data in it can be lost; check backups first.**
 >
 > **Destructive changes:** 1 replace · 1 delete
 >

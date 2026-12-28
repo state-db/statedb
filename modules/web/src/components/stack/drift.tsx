@@ -1,4 +1,5 @@
 import { SdkCallout, SdkToneBadge } from "@/components/sdk/controls";
+import type { WorkspaceKindRules } from "@/components/stack/workspace-kind";
 import type { DriftStatus, DriftedResource } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -50,25 +51,27 @@ export function DriftBadge({
 
 /**
  * Names what a drift check found changed outside the tool before its change list; drift on a
- * stateful resource is a caution, since the next apply may revert data it holds. Null when the
- * check found no drifted resource.
+ * stateful resource is a caution, since the next deployment may revert it. Null when the check found
+ * no drifted resource.
  */
 export function DriftCallout({
   resources,
-  tool,
+  rules,
+  showResources = true,
 }: {
+  showResources?: boolean;
   resources: Pick<DriftedResource, "urn" | "name" | "type" | "stateful">[];
-  tool: string;
+  rules: Pick<WorkspaceKindRules, "driftTool" | "applyCommand" | "codeNoun">;
 }) {
   if (resources.length === 0) return null;
   const stateful = resources.filter((resource) => resource.stateful);
   const title =
     stateful.length > 0
-      ? `Drift on ${stateful.length} stateful ${stateful.length === 1 ? "resource" : "resources"}. The next apply may revert changes to the data ${stateful.length === 1 ? "it holds" : "they hold"}; reconcile before applying.`
-      : `${resources.length} ${resources.length === 1 ? "resource" : "resources"} changed outside ${tool}`;
+      ? `Drift on ${stateful.length} stateful ${stateful.length === 1 ? "resource" : "resources"}. The next ${rules.applyCommand} may revert the changes. To keep them, update your ${rules.codeNoun} first.`
+      : `${resources.length} ${resources.length === 1 ? "resource" : "resources"} changed outside ${rules.driftTool}`;
   return (
     <SdkCallout tone={stateful.length > 0 ? "destructive" : "warning"} title={title}>
-      {stateful.length > 0 && (
+      {showResources && stateful.length > 0 && (
         <ul className="mt-1 flex min-w-0 flex-col gap-1.5">
           {stateful.map((resource) => (
             <li key={resource.urn} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

@@ -109,7 +109,7 @@ export function RunDetailView({
             {run.kind === "refresh" ? (
               <DriftCallout
                 resources={run.changes.changed}
-                tool={workspaceKindRules(run.workspaceKind).driftTool}
+                rules={workspaceKindRules(run.workspaceKind)}
               />
             ) : (
               <DestructiveChangesCallout
@@ -122,6 +122,7 @@ export function RunDetailView({
 
         <TabsPanel value="changes">
           <RunChangesPanel
+            noun={workspaceKindRules(run.workspaceKind).noun}
             changes={run.changes}
             eventStatuses={eventStatuses}
             truncated={run.changesTruncated}

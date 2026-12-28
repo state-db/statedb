@@ -12,6 +12,7 @@ import {
   Database,
   GitPullRequest,
   KeyRound,
+  Layers,
   LogOut,
   Menu as MenuIcon,
   Moon,
@@ -40,6 +41,7 @@ import {
 } from "@/components/sdk/styles";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useTerraformProjects } from "@/hooks/useTerraformProjects";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { api, type CurrentUser, type OrgMembership } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -145,8 +147,15 @@ const OWNER_ADMIN_PAGES = new Set(["/console/admin/tokens", "/console/admin/audi
 
 function SidebarBody({ user }: { user: CurrentUser }) {
   const { pathname } = useLocation();
+  const { selectedOrg } = useShell();
+  const org = terraformPathOrg(pathname) ?? selectedOrg;
+  const terraformProjects = useTerraformProjects(org);
   const nav: NavLink[] = [
     { label: "Stacks", to: "/console", icon: Database },
+    // Organizations that only use Pulumi have no Terraform projects and no link.
+    ...(org && terraformProjects.data?.length
+      ? [{ label: "Terraform projects", to: `/console/${encodeURIComponent(org)}/-/projects`, icon: Layers }]
+      : []),
     { label: "Tokens", to: "/console/account/tokens", icon: KeyRound },
   ];
   const admin: NavLink[] = [
@@ -451,7 +460,6 @@ function UserMenu({ user }: { user: CurrentUser }) {
 // so the organization, project, stack and run names shrink first.
 const FIXED_CRUMBS = new Set([
   "console",
-  "-",
   "account",
   "tokens",
   "integrations",
@@ -475,10 +483,18 @@ function ConsoleBreadcrumb() {
 
   const crumbs = [
     { label: "console", to: "/console" },
-    ...segments.map((segment, index) => ({
-      label: decodeURIComponent(segment),
-      to: `/console/${segments.slice(0, index + 1).join("/")}`,
-    })),
+    ...segments.flatMap((segment, index) => {
+      // The Terraform route marker belongs in link targets only.
+      if (index === 1 && segment === "-" && ["projects", "workspaces"].includes(segments[2])) {
+        return [];
+      }
+      return [
+        {
+          label: decodeURIComponent(segment),
+          to: `/console/${segments.slice(0, index + 1).join("/")}`,
+        },
+      ];
+    }),
   ];
 
   return (
@@ -520,6 +536,14 @@ function ConsoleBreadcrumb() {
   );
 }
 
+const TERRAFORM_PROJECTS_PATH = /^\/console\/[^/]+\/-\/projects(\/|$)/;
+
+/** The organization a Terraform page's path names, which the organization switcher may not match. */
+function terraformPathOrg(pathname: string): string | null {
+  const segment = /^\/console\/([^/]+)\/-\//.exec(pathname)?.[1];
+  return segment ? decodeURIComponent(segment) : null;
+}
+
 function isActive(pathname: string, to: string) {
   if (to === "/console") {
     const firstSegment = getFirstConsoleSegment(pathname);
@@ -527,6 +551,7 @@ function isActive(pathname: string, to: string) {
       pathname === "/console" ||
       (pathname.startsWith("/console/") &&
         firstSegment !== null &&
+        !TERRAFORM_PROJECTS_PATH.test(pathname) &&
         !["account", "admin", "login", "integrations"].includes(firstSegment))
     );
   }

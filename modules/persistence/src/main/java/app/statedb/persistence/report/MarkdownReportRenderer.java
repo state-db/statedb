@@ -233,7 +233,7 @@ public class MarkdownReportRenderer {
           .append(stateful == 1 ? " stateful resource" : " stateful resources")
           .append(". Data in ")
           .append(stateful == 1 ? "it" : "them")
-          .append(" can be lost; check backups before applying.**\n>\n> ");
+          .append(" can be lost; check backups first.**\n>\n> ");
     } else {
       callout.append("> [!WARNING]\n> ");
     }
@@ -270,9 +270,12 @@ public class MarkdownReportRenderer {
         .append("> [!CAUTION]\n> **Drift on ")
         .append(stateful)
         .append(stateful == 1 ? " stateful resource" : " stateful resources")
-        .append(".** The next apply may revert changes to the data ")
-        .append(stateful == 1 ? "it holds" : "they hold")
-        .append("; reconcile before applying.\n>");
+        .append(".** The next ")
+        .append(applyCommand(report.tool()))
+        .append(" may revert the changes. To keep them, update your ")
+        .append(report.tool())
+        .append("Pulumi".equals(report.tool()) ? " program" : " configuration")
+        .append(" first.\n>");
     for (ChangeReport.DestructiveChange resource : drift.statefulResources()) {
       callout
           .append("\n> - ")
@@ -285,6 +288,14 @@ public class MarkdownReportRenderer {
       callout.append("\n> - and ").append(more).append(" more");
     }
     return callout.toString();
+  }
+
+  private static String applyCommand(String tool) {
+    return switch (tool) {
+      case "Pulumi" -> "`pulumi up`";
+      case "OpenTofu" -> "`tofu apply`";
+      default -> "`terraform apply`";
+    };
   }
 
   private static void addCount(List<String> counts, int count, String verb) {

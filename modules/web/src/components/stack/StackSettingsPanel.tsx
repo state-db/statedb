@@ -47,7 +47,7 @@ export function StackSettingsPanel({
   const canDelete = canDeleteStack(detail);
 
   return (
-    <section aria-label="Stack settings" className="divide-y rounded-xl border bg-card">
+    <section aria-label={`${capitalize(workspaceKind.noun)} settings`} className="divide-y rounded-xl border bg-card">
       <Setting title="Metadata">
         <dl className="space-y-3">
           <Metadata label="Created"><SdkTimestamp value={detail.createdAt} /></Metadata>
@@ -105,7 +105,7 @@ export function StackSettingsPanel({
         </Button>
       )}>
         <p>Base snapshot <code>v{detail.baseSnapshotVersion}</code> · {detail.journalEntriesSinceCompaction.toLocaleString()} journal entries since snapshot</p>
-        {isAdmin && (running || detail.lock) && <p className="mt-1 text-xs text-muted-foreground">Compaction is available after the active operation releases the stack.</p>}
+        {isAdmin && (running || detail.lock) && <p className="mt-1 text-xs text-muted-foreground">Compaction is available after the active operation releases the {workspaceKind.noun}.</p>}
       </Setting>
       )}
 

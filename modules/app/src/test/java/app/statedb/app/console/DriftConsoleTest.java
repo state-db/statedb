@@ -87,6 +87,7 @@ class DriftConsoleTest extends DatabaseTest {
     String report = check.getString("data.attributes.report");
     assertTrue(report.contains("drift check"), report);
     assertTrue(report.contains("Drift on 1 stateful resource"), report);
+    assertTrue(report.contains("The next `terraform apply` may revert the changes."), report);
     assertFalse(report.contains("plaintext"), report);
 
     JsonPath detail = detail("net");

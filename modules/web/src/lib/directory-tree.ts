@@ -31,28 +31,9 @@ export interface RepositoryGroup {
   failedCount: number;
 }
 
-/** An HCP project the explorer narrows Terraform leaves to. */
-export interface HcpProjectFilter {
-  org: string;
-  project: string;
-}
-
-/** Every HCP project the directory's Terraform leaves hold, by organization then name. */
-export function hcpProjectsOf(projects: ProjectDirectoryEntry[]): HcpProjectFilter[] {
-  const seen = new Map<string, HcpProjectFilter>();
-  for (const entry of projects) {
-    for (const project of entry.hcpProjects ?? []) {
-      seen.set(`${entry.org}\0${project}`, { org: entry.org, project });
-    }
-  }
-  return [...seen.values()].sort(
-    (a, b) => a.org.localeCompare(b.org) || a.project.localeCompare(b.project),
-  );
-}
-
 /**
- * Identifies a leaf: a Pulumi project, or a Terraform root module or HCP project, which can share
- * a Pulumi project's name.
+ * Identifies a leaf: a Pulumi project, a Terraform root module, or a Terraform project, which can
+ * share a Pulumi project's name.
  */
 export function leafKey(entry: ProjectDirectoryEntry): string {
   return [
@@ -83,8 +64,8 @@ export function leafLabel(entry: ProjectDirectoryEntry): string {
 }
 
 /**
- * The project a leaf's name opens. A Terraform root module spans HCP projects, so it opens none;
- * its HCP projects are listed beside it.
+ * The project a leaf's name opens. A Terraform root module spans projects, so it opens none; its
+ * projects are listed beside it.
  */
 export function leafProject(entry: ProjectDirectoryEntry): string | null {
   return isTerraformLeaf(entry) && entry.vcsOwner && entry.vcsRepo ? null : entry.project;
@@ -94,16 +75,9 @@ export function filterDirectoryProjects(
   projects: ProjectDirectoryEntry[],
   search: string,
   status: DirectoryStatusFilter,
-  hcpProject: HcpProjectFilter | null = null,
 ): ProjectDirectoryEntry[] {
   const term = search.trim().toLowerCase();
   return projects.filter((entry) => {
-    if (
-      hcpProject &&
-      (entry.org !== hcpProject.org || !(entry.hcpProjects ?? []).includes(hcpProject.project))
-    ) {
-      return false;
-    }
     if (status === "running" && entry.runningCount === 0) {
       return false;
     }
