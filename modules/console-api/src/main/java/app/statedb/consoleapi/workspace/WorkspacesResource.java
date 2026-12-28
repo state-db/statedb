@@ -39,6 +39,7 @@ import app.statedb.persistence.update.RecentUpdatesFinder;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.update.UpdateActorAttribution;
 import app.statedb.persistence.update.UpdateActorAttributionFinder;
+import app.statedb.persistence.vcs.CiRunLinks;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -149,6 +150,7 @@ public class WorkspacesResource {
       @QueryParam("vcsOwner") String vcsOwner,
       @QueryParam("vcsRepo") String vcsRepo,
       @QueryParam("vcsRoot") String vcsRoot,
+      @QueryParam("status") String status,
       @QueryParam("project") String project,
       @QueryParam("page") Integer requestedPage) {
     if (org == null || ((vcsOwner == null || vcsRepo == null) && project == null)) {
@@ -163,6 +165,7 @@ public class WorkspacesResource {
             vcsRepo,
             vcsRoot,
             project,
+            normalizeStatus(status),
             requestedPage == null ? 1 : requestedPage,
             PAGE_SIZE);
     List<WorkspaceResponse> items =
@@ -269,7 +272,8 @@ public class WorkspacesResource {
         toActorResponse(item.actor()),
         item.startedAt(),
         item.endedAt(),
-        item.prNumber());
+        item.prNumber(),
+        item.githubRepository());
   }
 
   // A project belongs to one kind, so a project filter also names its kind; Pulumi is the default.
@@ -326,7 +330,9 @@ public class WorkspacesResource {
                 summary.lastUpdate().status(),
                 summary.lastUpdate().startedAt(),
                 summary.lastUpdate().version(),
-                toActorResponse(summary.lastUpdate().actor())),
+                toActorResponse(summary.lastUpdate().actor()),
+                summary.lastUpdate().githubRepository(),
+                summary.lastUpdate().source()),
         summary.lock() == null
             ? null
             : new LockResponse(
@@ -596,6 +602,8 @@ public class WorkspacesResource {
                         update.message != null ? update.message : update.description,
                         history.summaries().get(update.id),
                         toActorResponse(history.actors().get(update.id)),
+                        CiRunLinks.githubRepository(update.tags, update.metadata),
+                        CiRunLinks.source(update.metadata),
                         update.startedAt,
                         update.endedAt))
             .toList();
@@ -637,7 +645,9 @@ public class WorkspacesResource {
                 summary.lastUpdate().status(),
                 summary.lastUpdate().startedAt(),
                 summary.lastUpdate().version(),
-                toActorResponse(summary.lastUpdate().actor())),
+                toActorResponse(summary.lastUpdate().actor()),
+                summary.lastUpdate().githubRepository(),
+                summary.lastUpdate().source()),
         summary.lock() == null
             ? null
             : new LockResponse(
@@ -646,7 +656,7 @@ public class WorkspacesResource {
         toDriftResponse(summary.drift()));
   }
 
-  private static ActorResponse toActorResponse(UpdateActorAttribution actor) {
+  static ActorResponse toActorResponse(UpdateActorAttribution actor) {
     return actor == null
         ? null
         : new ActorResponse(
@@ -702,7 +712,9 @@ public class WorkspacesResource {
       String status,
       Instant startedAt,
       Integer version,
-      ActorResponse actor) {}
+      ActorResponse actor,
+      String githubRepository,
+      Map<String, String> source) {}
 
   public record ActorResponse(
       String kind,
@@ -819,7 +831,8 @@ public class WorkspacesResource {
       ActorResponse actor,
       Instant startedAt,
       Instant endedAt,
-      Long prNumber) {}
+      Long prNumber,
+      String githubRepository) {}
 
   public record RecentUpdatesResponse(
       List<RecentUpdateRow> running, List<RecentUpdateRow> recent) {}
@@ -832,6 +845,8 @@ public class WorkspacesResource {
       String message,
       JsonNode summary,
       ActorResponse actor,
+      String githubRepository,
+      Map<String, String> source,
       Instant startedAt,
       Instant endedAt) {}
 }

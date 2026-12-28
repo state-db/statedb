@@ -19,7 +19,7 @@ export function DestructiveChangesCallout({
   const noun = tofu ? "plan" : "preview";
   const title =
     stateful > 0
-      ? `This ${noun} deletes or replaces ${stateful} stateful ${stateful === 1 ? "resource" : "resources"}. Data in ${stateful === 1 ? "it" : "them"} can be lost; check backups before applying.`
+      ? `This ${noun} deletes or replaces ${stateful} stateful ${stateful === 1 ? "resource" : "resources"}. Data in ${stateful === 1 ? "it" : "them"} can be lost; check backups first.`
       : summary.deletes + summary.replaces > 0
         ? `This ${noun} deletes or replaces resources`
         : `This ${noun} removes resources from state without deleting them`;

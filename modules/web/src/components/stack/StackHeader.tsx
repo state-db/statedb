@@ -22,13 +22,16 @@ import {
   lastUpdateActorLabel,
   saveJson,
 } from "@/components/stack/stack-model";
-import { DriftBadge } from "@/components/stack/drift";
-import { workspaceKindRules } from "@/components/stack/workspace-kind";
+import { ActivitySource } from "@/components/run/RunSource";
+import { DriftBadge, driftLabel } from "@/components/stack/drift";
+import { capitalize, workspaceKindRules } from "@/components/stack/workspace-kind";
 import { api, redirectToLogin, UnauthorizedError, type StackDetail, type Workspace } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export function StackHeader({
   detail,
+  driftOpen,
+  onToggleDrift,
   outputCount,
   siblingStacks,
   onSelectStack,
@@ -37,6 +40,8 @@ export function StackHeader({
   canReadAudit = false,
 }: {
   detail: StackDetail;
+  driftOpen: boolean;
+  onToggleDrift: () => void;
   outputCount: number;
   siblingStacks: Workspace[];
   onSelectStack?: (name: string) => void;
@@ -121,7 +126,17 @@ export function StackHeader({
                 {workspaceKind.badge}
               </SdkToneBadge>
             )}
-            <DriftBadge drift={detail.drift} />
+            {detail.drift && (
+              <Button
+                aria-label={`${driftOpen ? "Hide" : "Show"} drift details for ${name}: ${driftLabel(detail.drift)}`}
+                aria-expanded={driftOpen}
+                onClick={onToggleDrift}
+                className={cn("inline-flex items-center gap-1 rounded-md hover:bg-accent", focusRing)}
+              >
+                <DriftBadge drift={detail.drift} />
+                <ChevronDown size={13} aria-hidden="true" className={cn(driftOpen && "rotate-180")} />
+              </Button>
+            )}
             {workspaceKind.projectChip && (
               <Button
                 render={workspaceKind.projectLink(org, project)}
@@ -144,7 +159,7 @@ export function StackHeader({
               Audit log
             </Button>
           )}
-          <Toolbar aria-label="Stack actions" className="flex items-center gap-1.5">
+          <Toolbar aria-label={`${capitalize(workspaceKind.noun)} actions`} className="flex items-center gap-1.5">
             {onRefresh && (
               <ToolbarButton
                 onClick={() => void onRefresh()}
@@ -195,6 +210,7 @@ export function StackHeader({
                   {lastUpdate.actor && <>{lastUpdateActorLabel(lastUpdate.actor)} · </>}
                   <SdkTimestamp value={lastUpdate.startedAt} />
                 </span>
+                <ActivitySource update={lastUpdate} runIdentity={running ? "active run" : "latest run"} />
               </dd>
             ) : <dd className="mt-0.5 text-sm">No runs yet</dd>}
           </div>
@@ -216,15 +232,15 @@ export function StackHeader({
         )}
       </div>
 
-      <TabsList aria-label="Stack sections" className="relative flex flex-wrap items-center gap-0.5 border-t px-2 sm:px-4">
+      <TabsList aria-label={`${capitalize(workspaceKind.noun)} sections`} className="relative flex flex-wrap items-center gap-0.5 border-t px-2 sm:px-4">
         <SectionTab
           value="resources"
           label="Resources"
           count={workspaceKind.stateUnreadable(detail) ? undefined : (detail.resourceCount ?? detail.resources.length)}
         />
         <SectionTab value="outputs" label="Outputs" count={outputCount} />
-        <SectionTab value="activity" label="Activity" />
-        <SectionTab value="history" label="History" />
+        <SectionTab value="activity" label="Runs" />
+        <SectionTab value="history" label="State history" />
         <SectionTab value="settings" label="Settings" />
         <TabsIndicator className={sdkTabsIndicatorClass} />
       </TabsList>

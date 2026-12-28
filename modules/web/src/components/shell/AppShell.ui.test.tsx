@@ -7,7 +7,7 @@ import { toast } from "@ui-sdk/react/toast";
 
 import { AppShell, DESKTOP_QUERY } from "@/components/shell/AppShell";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
-import { api, type AdminOrganization, type CurrentUser } from "@/lib/api";
+import { api, type AdminOrganization, type CurrentUser, type TerraformProject } from "@/lib/api";
 import { createTestRouter, setMediaMatches } from "@/test/dom";
 
 const agent = createAgent();
@@ -53,15 +53,19 @@ function renderShell({
   desktop,
   path = "/console",
   orgs = [adminOrg("acme"), adminOrg("beta")],
+  terraformProjects = {},
 }: {
   user: CurrentUser;
   desktop: boolean;
   path?: string;
   orgs?: AdminOrganization[];
+  /** Terraform projects by organization. */
+  terraformProjects?: Record<string, TerraformProject[]>;
 }) {
   setMediaMatches((query) => desktop && query === DESKTOP_QUERY);
   spyOn(api.user, "get").mockImplementation(() => Promise.resolve(user));
   spyOn(api.admin.orgs, "list").mockImplementation(() => Promise.resolve(orgs));
+  spyOn(api.terraformProjects, "list").mockImplementation((org) => Promise.resolve(terraformProjects[org] ?? []));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { router, Provider } = createTestRouter(
     () => (
@@ -119,7 +123,8 @@ describe("AppShell", () => {
     expect(within(crumbs).getByRole("link", { name: "net" }).getAttribute("href")).toBe(
       "/console/acme/-/workspaces/net",
     );
-    for (const name of ["acme", "-", "workspaces", "plans"]) {
+    expect(within(crumbs).queryByText("-")).toBeNull();
+    for (const name of ["acme", "workspaces", "plans"]) {
       expect(within(crumbs).queryByRole("link", { name }), name).toBeNull();
       expect(within(crumbs).getByText(name)).toBeTruthy();
     }
@@ -133,7 +138,44 @@ describe("AppShell", () => {
     expect(within(crumbs).getByRole("link", { name: "projects" }).getAttribute("href")).toBe(
       "/console/acme/-/projects",
     );
-    expect(within(crumbs).queryByRole("link", { name: "-" })).toBeNull();
+    expect(within(crumbs).queryByText("-")).toBeNull();
+  });
+
+  test("links Terraform projects only for an organization that has them", async () => {
+    const router = renderShell({
+      user: DEVELOPER,
+      desktop: true,
+      terraformProjects: { acme: [{ name: "default", isDefault: true, workspaces: 1, canManage: true }] },
+    });
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    expect(within(nav).queryByRole("link", { name: "Terraform projects" })).toBeNull();
+
+    await agent.act({
+      steps: [{ ref: "Organization: All organizations", action: "press", args: ["Acme owner"] }],
+    });
+    const link = await within(nav).findByRole("link", { name: "Terraform projects" });
+    expect(link.getAttribute("aria-current")).toBeNull();
+
+    await userEvent.click(link);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/console/acme/-/projects"));
+    expect(within(nav).getByRole("link", { name: "Terraform projects" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByRole("link", { name: "Stacks" }).getAttribute("aria-current")).toBeNull();
+
+    await agent.act({ steps: [{ ref: "Organization: Acme", action: "press", args: ["Beta Corp member"] }] });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/console/beta"));
+    await waitFor(() => expect(within(nav).queryByRole("link", { name: "Terraform projects" })).toBeNull());
+  });
+
+  test("takes the Terraform projects link's organization from a Terraform page's path", async () => {
+    renderShell({
+      user: ADMIN,
+      desktop: true,
+      path: "/console/acme/-/projects/platform",
+      terraformProjects: { acme: [{ name: "platform", isDefault: false, workspaces: 1, canManage: true }] },
+    });
+    const link = await screen.findByRole("link", { name: "Terraform projects" });
+    expect(link.getAttribute("href")).toBe("/console/acme/-/projects");
+    expect(link.getAttribute("aria-current")).toBe("page");
   });
 
   test("keeps a deep breadcrumb on one line and shows only the last two crumbs on a phone", async () => {
@@ -144,7 +186,7 @@ describe("AppShell", () => {
     expect(list.className).not.toContain("flex-wrap");
     const hiddenOnPhone = (text: string) =>
       within(crumbs).getByText(text).closest("li")?.className.includes("max-sm:hidden");
-    for (const name of ["console", "acme", "-", "workspaces", "net"]) {
+    for (const name of ["console", "acme", "workspaces", "net"]) {
       expect(hiddenOnPhone(name), name).toBe(true);
     }
     expect(hiddenOnPhone("plans")).toBe(false);
@@ -156,7 +198,7 @@ describe("AppShell", () => {
 
     const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
     const item = (text: string) => within(crumbs).getByText(text).closest("li");
-    for (const word of ["console", "-", "workspaces", "plans"]) {
+    for (const word of ["console", "workspaces", "plans"]) {
       expect(item(word)?.className, word).toContain("shrink-0");
       expect(item(word)?.className, word).not.toContain("min-w-0");
     }

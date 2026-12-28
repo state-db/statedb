@@ -6,6 +6,7 @@ import app.statedb.persistence.lock.StackLock;
 import app.statedb.persistence.update.StackUpdate;
 import app.statedb.persistence.update.UpdateActorAttribution;
 import app.statedb.persistence.update.UpdateActorAttributionFinder;
+import app.statedb.persistence.vcs.CiRunLinks;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -64,6 +65,7 @@ public class WorkspaceListFinder {
       String vcsRepo,
       String vcsRoot,
       String project,
+      String status,
       int page,
       int pageSize) {
     // Status is read for the whole leaf so the first page holds its running and failed rows.
@@ -72,6 +74,7 @@ public class WorkspaceListFinder {
                 directoryFinder.terraformLeaf(
                     userId, org, vcsKind, vcsOwner, vcsRepo, vcsRoot, project))
             .stream()
+            .filter(w -> matchesStatus(w, status))
             .sorted(URGENCY)
             .toList();
     int size = Math.max(1, pageSize);
@@ -89,6 +92,18 @@ public class WorkspaceListFinder {
               (WorkspaceSummary w) -> w.lastUpdate() == null ? null : w.lastUpdate().startedAt(),
               Comparator.nullsLast(Comparator.reverseOrder()))
           .thenComparing(WorkspaceSummary::stackName);
+
+  private static boolean matchesStatus(WorkspaceSummary w, String status) {
+    if (status == null) {
+      return true;
+    }
+    return switch (status) {
+      case "running" -> urgency(w) == 0;
+      case "failed" -> w.failed();
+      case "drifted" -> w.drift() != null && w.drift().state() == DriftStatus.State.DRIFTED;
+      default -> false;
+    };
+  }
 
   private static int urgency(WorkspaceSummary w) {
     if (w.lock() != null
@@ -180,7 +195,9 @@ public class WorkspaceListFinder {
                         statusWireValue(u.status),
                         u.startedAt,
                         u.dryRun ? null : u.version,
-                        actors.get(u.id))));
+                        actors.get(u.id),
+                        CiRunLinks.githubRepository(u.tags, u.metadata),
+                        CiRunLinks.source(u.metadata))));
     return latest;
   }
 

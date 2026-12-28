@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -246,6 +247,7 @@ class TofuPlanPromotionTest extends DatabaseTest {
             });
     String plan = upload("net", ROTATED, query).getString("data.id");
     assertEquals(host, updateTags(plan).get("vcs:kind"));
+    assertNull(preview("-", "net", plan).get("githubRepository"));
     assertEquals(run, preview("-", "net", plan).getString("ciRun.url"));
 
     String verified = upload("net", ROTATED, "verify=true&plan=" + plan).getString("data.id");
@@ -412,11 +414,43 @@ class TofuPlanPromotionTest extends DatabaseTest {
   }
 
   @Test
+  void activityLinksTheReviewAndRunDetailsIdentifyItsActor() {
+    createWorkspace("net");
+    String query = "repository=acme/infra&pull-request=7&commit=" + HEAD;
+    String plan = upload("net", TofuPlanTest.PLAN, query).getString("data.id");
+    JsonPath details = preview("-", "net", plan);
+    String actor = details.getString("actor.principalId");
+    assertNotNull(actor);
+    JsonPath history =
+        console()
+            .get("/api/workspaces/" + ORG + "/-/net/updates")
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath();
+    JsonPath stack =
+        console()
+            .get("/api/workspaces/" + ORG + "/-/net")
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath();
+    assertEquals("acme/infra", stack.getString("lastUpdate.githubRepository"));
+    assertEquals(HEAD, stack.getMap("lastUpdate.source").get("git.head"));
+    assertEquals(actor, history.getString("updates[0].actor.principalId"));
+    assertEquals("acme/infra", history.getString("updates[0].githubRepository"));
+    assertEquals("7", history.getMap("updates[0].source").get("ci.pr.number"));
+    assertEquals(HEAD, history.getMap("updates[0].source").get("git.head"));
+    assertNull(history.get("updates[0].metadata"));
+  }
+
+  @Test
   void runsLinkTheirCiRunOnlyWhenItIsAnHttpsRunOnTheVcsHost() throws Exception {
     String net = createWorkspace("net");
     String ci = "run-url=" + encode(RUN) + "&workflow=deploy&job=plan";
     String plan = upload("net", TofuPlanTest.PLAN, ci).getString("data.id");
     JsonPath preview = preview("-", "net", plan);
+    assertEquals("acme/infra", preview.getString("githubRepository"));
     assertEquals(RUN, preview.getString("ciRun.url"));
     assertEquals("deploy", preview.getString("ciRun.workflow"));
     assertEquals("plan", preview.getString("ciRun.job"));
@@ -750,7 +784,24 @@ class TofuPlanPromotionTest extends DatabaseTest {
     JsonPath preview = preview("app", "dev", linked.toString());
     assertEquals("https://github.com/acme/app/actions/runs/7", preview.getString("ciRun.url"));
     assertEquals("GitHub Actions", preview.getString("ciRun.system"));
+    assertEquals("acme/app", preview.getString("githubRepository"));
+    assertNull(preview("app", "dev", other.toString()).get("githubRepository"));
     assertNull(preview("app", "dev", other.toString()).get("ciRun"));
+  }
+
+  @Test
+  void githubLinksRequireARepositoryOnGitHub() {
+    Map<String, Object> tags =
+        Map.of("vcs:kind", "github.com", "vcs:owner", "acme", "vcs:repo", "infra");
+    assertEquals("acme/infra", CiRunLinks.githubRepository(tags, null));
+    assertEquals(
+        "acme/app",
+        CiRunLinks.githubRepository(Map.of("gitHub:owner", "acme", "gitHub:repo", "app"), null));
+    for (String repo : List.of(".", "..", "a/b", "repo?redirect", "repo#fragment")) {
+      assertNull(
+          CiRunLinks.githubRepository(
+              Map.of("vcs:kind", "github.com", "vcs:owner", "acme", "vcs:repo", repo), null));
+    }
   }
 
   @Test

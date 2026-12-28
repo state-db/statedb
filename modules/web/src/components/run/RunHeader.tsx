@@ -52,6 +52,7 @@ import {
   sdkTabsIndicatorClass,
   sdkTabsTabClass,
 } from "@/components/sdk/styles";
+import { RunSource } from "@/components/run/RunSource";
 import { workspaceKindRules } from "@/components/stack/workspace-kind";
 import type { RunDetail, UpdateHistoryPage, UpdateHistoryRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -228,7 +229,7 @@ export function RunHeader({
                   render={workspaceKind.stackLink(org, project, stack, "activity")}
                   className={cn(sdkMenuItemClass, "justify-between")}
                 >
-                  <span>All activity</span>
+                  <span>All runs</span>
                   <ArrowUpRight size={13} aria-hidden="true" />
                 </MenuItem>
               </MenuContent>
@@ -236,7 +237,7 @@ export function RunHeader({
           </div>
         </div>
 
-        <dl className="my-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border pt-2.5 sm:grid-cols-4 sm:gap-6">
+        <dl className="my-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border pt-2.5 sm:grid-cols-4 sm:gap-x-6">
           <div>
             <dt className="text-[11px] font-medium text-muted-foreground">Started</dt>
             <dd className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
@@ -248,7 +249,7 @@ export function RunHeader({
           </div>
 
           <div className="min-w-0">
-            <dt className="text-[11px] font-medium text-muted-foreground">Actor</dt>
+            <dt className="text-[11px] font-medium text-muted-foreground">{attribution.title}</dt>
             <dd className="mt-0.5 text-sm">
               {actor && hasActorDetails ? (
                 <SdkInfoTooltip
@@ -305,18 +306,11 @@ export function RunHeader({
               )}
             </dd>
           </div>
+          <RunSource run={run} />
           {review && (
-            <div className="min-w-0">
+            <div className="col-span-2 min-w-0">
               <dt className="text-[11px] font-medium text-muted-foreground">Review</dt>
               <dd className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                {review.pullRequest && (
-                  <span className="text-foreground">PR #{review.pullRequest}</span>
-                )}
-                {review.commit && (
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {review.commit.slice(0, 7)}
-                  </span>
-                )}
                 {review.planId && (
                   <Button
                     render={workspaceKind.runLink(org, project, stack, {
@@ -337,7 +331,7 @@ export function RunHeader({
             </div>
           )}
           {run.ciRun && (
-            <div className="min-w-0">
+            <div className="col-span-2 min-w-0">
               <dt className="text-[11px] font-medium text-muted-foreground">CI</dt>
               <dd className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                 {ciRunCaption && (

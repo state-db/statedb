@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/console/EmptyState";
 import { SdkOptionSelect, SdkPagination, SdkSearchField, SdkSegmentedTabs } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkSegmentedClass } from "@/components/sdk/styles";
+import { StackDriftSection } from "@/components/stack/StackDriftSection";
 import { PendingDeleteBadge, ResourceInspector } from "@/components/stack/ResourceInspector";
 import {
   buildResourceRows,
@@ -35,8 +36,8 @@ import {
   type ResourceSortKey,
   type ViewMode,
 } from "@/components/stack/stack-model";
-import { PULUMI_WORKSPACE, type WorkspaceKindRules } from "@/components/stack/workspace-kind";
-import type { PulumiResource } from "@/lib/api";
+import { capitalize, PULUMI_WORKSPACE, type WorkspaceKindRules } from "@/components/stack/workspace-kind";
+import type { PulumiResource, StackDetail } from "@/lib/api";
 import { resourceLabelMap } from "@/lib/utils";
 
 const sortOptions: { value: ResourceSortKey; label: string }[] = [
@@ -69,8 +70,10 @@ export function StackResourcesPanel({
   resources,
   workspaceKind = PULUMI_WORKSPACE,
   stateUnreadable = false,
+  driftDetail,
 }: {
   resources: PulumiResource[];
+  driftDetail?: StackDetail;
   workspaceKind?: WorkspaceKindRules;
   /** The workspace has state that statedb cannot read, such as client-side encrypted state. */
   stateUnreadable?: boolean;
@@ -135,12 +138,36 @@ export function StackResourcesPanel({
   const hasResourceKinds = resources.some((resource) => resource.custom === false)
     && resources.some((resource) => resource.custom !== false);
 
+  const driftSection = driftDetail?.drift && (
+    <StackDriftSection
+      detail={driftDetail}
+      drift={driftDetail.drift}
+      canInspect={(urn) => !stateUnreadable && resourcesByUrn.has(urn)}
+      onInspect={(urn) => {
+        const target = resourcesByUrn.get(urn);
+        if (!target) return;
+        setTrail([identities.get(target)!.key]);
+        if (wide) workspace.current?.scrollIntoView?.({ block: "nearest" });
+      }}
+    />
+  );
+
   // Unreadable state still lists the workspace entry its CLI reports, which is no resource.
   if (stateUnreadable) {
-    return <EmptyState icon={Package} title="State is encrypted" description="The state is encrypted, so state-db cannot list its resources." />;
+    return (
+      <>
+        {driftSection}
+        <EmptyState icon={Package} title="State is encrypted" description="The state is encrypted, so state-db cannot list its resources." />
+      </>
+    );
   }
   if (!hasResources) {
-    return <EmptyState icon={Package} title="No resources" description={workspaceKind.emptyResourcesHint} />;
+    return (
+      <>
+        {driftSection}
+        <EmptyState icon={Package} title="No resources" description={workspaceKind.emptyResourcesHint} />
+      </>
+    );
   }
   const countOf = (items: PulumiResource[]) => workspaceKind.countResources(items);
   const total = countOf(resources);
@@ -244,85 +271,88 @@ export function StackResourcesPanel({
   );
 
   return (
-    <section ref={workspace} aria-label="Stack resources" className="rounded-xl border bg-card">
-      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-3 sm:px-4">
-        <SdkSearchField
-          label="Filter resources"
-          clearLabel="Clear resource search"
-          placeholder="Find a resource…"
-          value={query}
-          onValueChange={(value) => { setQuery(value); setPage(1); }}
-          className="w-full min-w-40 sm:w-64"
-        />
-        {providers.length > 1 && (
-          <SdkOptionSelect
-            label="Filter by provider"
-            value={providerFilter}
+    <>
+      {driftSection}
+      <section ref={workspace} aria-label={`${capitalize(workspaceKind.noun)} resources`} className="rounded-xl border bg-card">
+        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-3 sm:px-4">
+          <SdkSearchField
+            label="Filter resources"
+            clearLabel="Clear resource search"
+            placeholder="Find a resource…"
+            value={query}
+            onValueChange={(value) => { setQuery(value); setPage(1); }}
+            className="w-full min-w-40 sm:w-64"
+          />
+          {providers.length > 1 && (
+            <SdkOptionSelect
+              label="Filter by provider"
+              value={providerFilter}
+              options={[
+                { value: "all", label: "All providers" },
+                ...providers.map(({ provider, count }) => ({ value: provider, label: `${provider} (${count})` })),
+              ]}
+              onValueChange={(value) => { setProvider(value); setPage(1); }}
+            />
+          )}
+          {hasResourceKinds && (
+            <SdkOptionSelect
+              label="Filter by resource kind"
+              value={kind}
+              options={kindOptions}
+              onValueChange={(value) => { setKind(value); setPage(1); }}
+            />
+          )}
+          {filterActive && (
+            <Button onClick={clearFilters} className={sdkButtonClass("ghost", "icon")} aria-label="Clear all resource filters">
+              <X size={14} aria-hidden="true" />
+            </Button>
+          )}
+          <SdkSegmentedTabs
+            label="Resource view"
+            value={view}
+            onValueChange={(value: ViewMode) => {
+              setView(value);
+              setPage(1);
+              try {
+                window.localStorage.setItem(RESOURCE_VIEW_STORAGE_KEY, value);
+              } catch {
+                // Storage can be blocked in private browsing.
+              }
+            }}
             options={[
-              { value: "all", label: "All providers" },
-              ...providers.map(({ provider, count }) => ({ value: provider, label: `${provider} (${count})` })),
+              { value: "flat", label: <><List size={14} aria-hidden="true" /> List</> },
+              { value: "tree", label: <><Network size={14} aria-hidden="true" /> Tree</> },
             ]}
-            onValueChange={(value) => { setProvider(value); setPage(1); }}
+            className={`${sdkSegmentedClass} ml-auto`}
           />
-        )}
-        {hasResourceKinds && (
-          <SdkOptionSelect
-            label="Filter by resource kind"
-            value={kind}
-            options={kindOptions}
-            onValueChange={(value) => { setKind(value); setPage(1); }}
-          />
-        )}
-        {filterActive && (
-          <Button onClick={clearFilters} className={sdkButtonClass("ghost", "icon")} aria-label="Clear all resource filters">
-            <X size={14} aria-hidden="true" />
-          </Button>
-        )}
-        <SdkSegmentedTabs
-          label="Resource view"
-          value={view}
-          onValueChange={(value: ViewMode) => {
-            setView(value);
-            setPage(1);
-            try {
-              window.localStorage.setItem(RESOURCE_VIEW_STORAGE_KEY, value);
-            } catch {
-              // Storage can be blocked in private browsing.
-            }
-          }}
-          options={[
-            { value: "flat", label: <><List size={14} aria-hidden="true" /> List</> },
-            { value: "tree", label: <><Network size={14} aria-hidden="true" /> Tree</> },
-          ]}
-          className={`${sdkSegmentedClass} ml-auto`}
-        />
-      </div>
+        </div>
 
-      {wide ? (
-        <Resizable aria-label="Resource workspace" className="min-h-[27rem]" step={5}>
-          <ResizablePanel id="resource-list" defaultSize={42} minSize={30} className="min-w-0">
-            {list}
-          </ResizablePanel>
-          <ResizableHandle
-            aria-label="Resize resource inspector"
-            className="relative z-10 w-px shrink-0 cursor-col-resize touch-none bg-border after:absolute after:inset-y-0 after:-inset-x-1.5 hover:bg-primary focus-visible:bg-primary focus-visible:outline-2 focus-visible:outline-ring"
-          />
-          <ResizablePanel id="resource-inspector" minSize={38} className="min-w-0 bg-background/35">
-            {inspector ?? (
-              <div className="grid min-h-[27rem] place-items-center p-6">
-                <div className="text-center">
-                  <span className="mx-auto mb-3 grid size-10 place-items-center rounded-lg bg-muted/80 text-muted-foreground">
-                    <PanelRight size={19} aria-hidden="true" />
-                  </span>
-                  <p className="text-sm font-semibold">Select a resource</p>
-                  <p className="mt-1 text-xs text-muted-foreground">Inspect its recorded state and dependencies.</p>
+        {wide ? (
+          <Resizable aria-label="Resource workspace" className="min-h-[27rem]" step={5}>
+            <ResizablePanel id="resource-list" defaultSize={42} minSize={30} className="min-w-0">
+              {list}
+            </ResizablePanel>
+            <ResizableHandle
+              aria-label="Resize resource inspector"
+              className="relative z-10 w-px shrink-0 cursor-col-resize touch-none bg-border after:absolute after:inset-y-0 after:-inset-x-1.5 hover:bg-primary focus-visible:bg-primary focus-visible:outline-2 focus-visible:outline-ring"
+            />
+            <ResizablePanel id="resource-inspector" minSize={38} className="min-w-0 bg-background/35">
+              {inspector ?? (
+                <div className="grid min-h-[27rem] place-items-center p-6">
+                  <div className="text-center">
+                    <span className="mx-auto mb-3 grid size-10 place-items-center rounded-lg bg-muted/80 text-muted-foreground">
+                      <PanelRight size={19} aria-hidden="true" />
+                    </span>
+                    <p className="text-sm font-semibold">Select a resource</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Inspect its recorded state and dependencies.</p>
+                  </div>
                 </div>
-              </div>
-            )}
-          </ResizablePanel>
-        </Resizable>
-      ) : <>{list}{inspector}</>}
-    </section>
+              )}
+            </ResizablePanel>
+          </Resizable>
+        ) : <>{list}{inspector}</>}
+      </section>
+    </>
   );
 }
 

@@ -8,12 +8,15 @@ body.
 
 ### Added
 
+- Recent updates link to GitHub pull requests. Stack and workspace headers, **Runs** and run
+  details link to pull requests and commits. Run details also link to the repository.
+
 - Terraform and OpenTofu store state in statedb through the `cloud` block or the `remote`
   backend. Workspaces belong to statedb organizations, authenticate with statedb API tokens, follow
   stack roles and grants, and appear in the console with their resources, outputs, lock, and
   history. Plans and applies run locally.
 
-- A **History** tab on every stack and workspace lists its state versions. Anyone who can read the
+- A **State history** tab on every stack and workspace lists its state versions. Anyone who can read the
   stack can download a version with secrets masked, and organization owners can restore an earlier
   one after reviewing the resources it adds, removes, and changes.
 
@@ -44,10 +47,20 @@ body.
 
 ### Changed
 
+- The home page filters stacks and workspaces inside each project. Search opens the full result
+  list in the table. Back restores the previous search, filters and expanded projects.
+
+- **Runs** lists updates and previews. The drift badge opens check details, where selecting a
+  resource opens its inspector. Checks with drift open automatically.
+
 - Deploying the 0.2.0 image returns to 0.2.0 after an upgrade, with no SQL to run. The upgraded
   schema and its data stay in place.
 
 ### Fixed
+
+- Terraform breadcrumbs omit the internal `-` route segment.
+
+- Run details show who started the run even when it falls outside the latest 50 runs.
 
 - A browser reloads the console shell on every visit instead of reusing a cached copy for up to
   24 hours after an upgrade. Content-hashed JavaScript and CSS stay cached.

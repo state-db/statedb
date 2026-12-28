@@ -147,7 +147,7 @@ to callers who can read secrets.
 
 ## State history and rollback
 
-The workspace's **History** tab lists every state version with its serial, the
+The workspace's **State history** tab lists every state version with its serial, the
 run that wrote it, who wrote it, and its resource count. **Download** saves a
 version with sensitive values masked; `terraform state pull` and the API return
 raw state.
@@ -740,13 +740,12 @@ Each workspace shows a drift status from its latest check:
 | Drifted (N resources) | The latest check found resources or outputs changed outside Terraform |
 | Unknown | No check in the drift window, 7 days by default; see [Drift status](/docs/operations/#drift-status) |
 
-The status appears on the workspace's header and on the home page, whose
-**Drifted** filter keeps the projects with drifted workspaces and lists those
-workspaces first. The workspace's **Resources**
-tab lists the drifted resources and their changed attributes, the drifted
-outputs, and a link to the check. A stale check's findings stay listed under
+Select the drift badge on the workspace to view the latest check in
+**Resources**. Select a drifted resource to inspect its recorded state.
+The **Drifted** filter on the home page shows only workspaces with drift.
+A stale check's findings stay listed under
 the Unknown status. Drift on a resource whose type holds data opens with a
-caution, because the next apply may revert changes made to it.
+caution, because the next `terraform apply` may revert changes made to it.
 
 ## Access
 

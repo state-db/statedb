@@ -519,12 +519,12 @@ describe("Run detail workspace", () => {
     expect(retryRun.ok, retryRun.error?.message).toBe(true);
     expect(onRetryRun).toHaveBeenCalledTimes(1);
 
-    // Recent runs menu shows distinct preview prefixes, All activity, and routes cleanly
+    // Recent runs menu shows distinct preview prefixes, All runs, and routes cleanly
     const openRecent = await agentAct([{ ref: "Recent runs", action: "press" }]);
     expect(openRecent.ok, openRecent.error?.message).toBe(true);
     assertEveryControlNamed();
     expect(screen.getByRole("menuitem", { name: "Open Refresh (v41)" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "All activity" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "All runs" })).toBeTruthy();
     expect(
       screen.getByRole("menuitem", { name: "Open preview (aaaa1111-2222-3333-4444-555555555551)" }),
     ).toBeTruthy();
@@ -729,7 +729,8 @@ describe("Run detail workspace", () => {
     });
 
     await renderRun({ run: runWithGit, history: null, initialTab: "log" });
-    expect(screen.getByText("Git author · Margaret Hamilton")).toBeTruthy();
+    expect(screen.getByText("Git author")).toBeTruthy();
+    expect(screen.getByText("Margaret Hamilton")).toBeTruthy();
     expect(screen.getByText("3.240.0")).toBeTruthy();
     expect(screen.getByText("python")).toBeTruthy();
     expect(screen.getByText("—")).toBeTruthy();
@@ -740,12 +741,13 @@ describe("Run detail workspace", () => {
       metadata: { environment: { "exec.agent": "github-actions" } },
     });
     await renderRun({ run: runWithExec, history: null });
-    expect(screen.getByText("Execution · github-actions")).toBeTruthy();
+    expect(screen.getByText("Execution")).toBeTruthy();
+    expect(screen.getByText("github-actions")).toBeTruthy();
 
     cleanup();
     const runNoActor = makeRun({ id: "bare-run", metadata: {} });
     await renderRun({ run: runNoActor, history: null });
-    expect(screen.getByText("Actor not recorded")).toBeTruthy();
+    expect(screen.getByText("Unknown")).toBeTruthy();
 
     expect(defaultRunTab("in-progress")).toBe("log");
     expect(defaultRunTab("failed")).toBe("log");
@@ -1004,11 +1006,44 @@ describe("Run detail workspace", () => {
     assertEveryControlNamed();
   });
 
+  test("links a Pulumi PR and its head when the checkout SHA is absent", async () => {
+    const head = "6c22ef1" + "a".repeat(33);
+    await renderRun({
+      run: makeRun({
+        githubRepository: "acme/platform",
+        metadata: {
+          environment: {
+            "ci.pr.number": "418",
+            "ci.pr.headSHA": head,
+            "git.headName": "refs/heads/scale-workers",
+          },
+        },
+      }),
+    });
+
+    expect(screen.getByText("scale-workers")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open PR #418 in acme/platform" }).getAttribute("href"))
+      .toBe("https://github.com/acme/platform/pull/418");
+    expect(screen.getByRole("link", { name: /Open commit 6c22ef1/ }).getAttribute("href"))
+      .toBe(`https://github.com/acme/platform/commit/${head}`);
+    assertEveryControlNamed();
+  });
+
+  test("keeps a PR without a repository as text", async () => {
+    await renderRun({
+      run: makeRun({ metadata: { environment: { "ci.pr.number": "24", "git.head": "../bad" } } }),
+    });
+    expect(screen.getByText("PR #24").closest("a")).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open commit/ })).toBeNull();
+  });
+
   test("links a Terraform apply to the plan it applied", async () => {
     await renderRun({
       run: makeRun({
         workspaceKind: "tofu",
         version: 5,
+        actor: SAMPLE_HISTORY.updates[0].actor,
+        githubRepository: "acme/infra",
         message: null,
         runtime: "OpenTofu 1.9.0",
         pulumiVersion: null,
@@ -1023,8 +1058,10 @@ describe("Run detail workspace", () => {
       eventFeed: { events: [], phase: "ready", error: null },
     });
 
-    expect(screen.getByText("PR #7")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open PR #7 in acme/infra" }).getAttribute("href"))
+      .toBe("https://github.com/acme/infra/pull/7");
     expect(screen.getByText("bbbbbbb")).toBeTruthy();
+    expect(screen.getByText("Ada Lovelace")).toBeTruthy();
     expect(screen.getByText("Matches review")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Open applied plan" });
     expect(link.getAttribute("href")).toBe(
@@ -1364,7 +1401,7 @@ describe("Run detail workspace", () => {
 
     const callout = screen.getByRole("alert");
     expect(callout.textContent).toContain(
-      "This plan deletes or replaces 1 stateful resource. Data in it can be lost; check backups before applying.",
+      "This plan deletes or replaces 1 stateful resource. Data in it can be lost; check backups first.",
     );
     expect(callout.textContent).toContain("1 replace · 11 deletes · 1 forget");
     const items = within(callout).getAllByRole("listitem");

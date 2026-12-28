@@ -49,6 +49,10 @@ export interface WorkspaceKindRules {
   settingsSection: "compaction" | "connect";
   /** The tool a drift check compares state with, as drift messages name it. */
   driftTool: string;
+  /** The command that changes infrastructure. */
+  applyCommand: string;
+  /** What the user edits to change infrastructure. */
+  codeNoun: string;
   /** How to run the scheduled drift check that reports to state-db. */
   driftCheckHint: string;
   emptyResourcesHint: string;
@@ -109,6 +113,8 @@ export const PULUMI_WORKSPACE: WorkspaceKindRules = {
   ciRunCaption: (run) => run.system,
   settingsSection: "compaction",
   driftTool: "Pulumi",
+  applyCommand: "pulumi up",
+  codeNoun: "Pulumi program",
   driftCheckHint: "Run pulumi refresh --preview-only on a schedule in CI to check this stack for drift.",
   emptyResourcesHint: "Run pulumi up on this stack to deploy resources.",
   emptyOutputsHint: "Export values with pulumi.export(...).",
@@ -177,6 +183,8 @@ export const TOFU_WORKSPACE: WorkspaceKindRules = {
   ciRunCaption: (run) => [run.workflow, run.job].filter(Boolean).join(" / ") || null,
   settingsSection: "connect",
   driftTool: "Terraform",
+  applyCommand: "terraform apply",
+  codeNoun: "Terraform configuration",
   driftCheckHint:
     "Run the state-db GitHub Action with mode: drift on a schedule in CI to check this workspace for drift.",
   emptyResourcesHint: "Run terraform apply in this workspace to deploy resources.",

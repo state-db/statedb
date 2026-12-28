@@ -95,7 +95,7 @@ const RECENT: RecentUpdatesResponse = {
   ],
 };
 
-const NETWORK_STACKS = [stack("network", "prod"), stack("network", "dev")];
+const NETWORK_STACKS = [stack("network", "prod", { failed: true }), stack("network", "dev")];
 
 function mockApi({
   directory = DIRECTORY,
@@ -116,7 +116,7 @@ function mockApi({
 
 function renderExplorer(props: Partial<Parameters<typeof WorkspaceExplorer>[0]> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const { Provider } = createTestRouter(
+  const { Provider, router } = createTestRouter(
     () => (
       <QueryClientProvider client={client}>
         <WorkspaceExplorer org={null} emptyState={<FirstRunOnboarding />} {...props} />
@@ -125,6 +125,7 @@ function renderExplorer(props: Partial<Parameters<typeof WorkspaceExplorer>[0]> 
     "/console",
   );
   render(<Provider />);
+  return router;
 }
 
 function namedControls() {
@@ -177,11 +178,63 @@ describe("Home page", () => {
       ),
     );
 
+    expect(screen.queryByRole("link", { name: "Open stack acme/network/dev" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open stack acme/network/prod" })).toBeTruthy();
     const search = await agent.act({
       steps: [{ ref: "Search stacks", action: "setValue", args: ["zzz"] }],
     });
     expect(search.ok, search.error?.message).toBe(true);
     await screen.findByText("No stacks or projects match");
+  });
+
+  test("restores the search, filter and expanded project on Back", async () => {
+    mockApi();
+    const router = renderExplorer();
+    await screen.findByRole("link", { name: "Open project acme/network" });
+    const result = await agent.act({
+      steps: [
+        { ref: "Explorer status filter", action: "setValue", args: ["failed"] },
+        { ref: "Search stacks", action: "setValue", args: ["network"] },
+        { ref: "Toggle stacks for acme/network", action: "toggle" },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    await screen.findByRole("link", { name: "Open stack acme/network/prod" });
+    router.history.push("/console/acme/platform/prod");
+    await waitFor(() => expect(screen.queryByDisplayValue("network")).toBeNull());
+    router.history.back();
+    await screen.findByDisplayValue("network");
+    expect(await screen.findByRole("link", { name: "Open stack acme/network/prod" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open stack acme/network/dev" })).toBeNull();
+  });
+
+  test("opens the complete search in the table with the same query", async () => {
+    mockApi();
+    const items = Array.from({ length: 14 }, (_, i) => stack("network", `prod-${i}`));
+    spyOn(api.workspaces, "list").mockResolvedValue({ items, page: 1, pageSize: 25, total: 14 });
+    renderExplorer();
+    await screen.findByRole("heading", { name: "Stacks" });
+    const result = await agent.act({
+      steps: [{ ref: "Search stacks", action: "setValue", args: ["prod"] }],
+    });
+    expect(result.ok).toBe(true);
+    await screen.findByRole("button", { name: "View all 14 results" });
+    await agent.act({ steps: [{ ref: "View all 14 results", action: "press" }] });
+    await screen.findByText("prod-13");
+    expect(screen.getByDisplayValue("prod")).toBeTruthy();
+  });
+
+  test("opens a recent update and its GitHub PR independently", async () => {
+    mockApi({
+      recent: {
+        running: [],
+        recent: [{ ...RECENT.recent[0], prNumber: 418, githubRepository: "acme/platform" }],
+      },
+    });
+    renderExplorer();
+    const pr = await screen.findByRole("link", { name: /Open PR #418 in acme\/platform/ });
+    expect(pr.getAttribute("href")).toBe("https://github.com/acme/platform/pull/418");
+    expect(screen.getByRole("link", { name: /^Open update v3/ }).contains(pr)).toBe(false);
   });
 
   test("summarizes a recent update by what it replaces, deletes and moves", async () => {
@@ -289,7 +342,7 @@ describe("Home page", () => {
     expect(expand.ok, expand.error?.message).toBe(true);
     const prodRow = await screen.findByRole("link", { name: "Open stack acme/network/prod" });
     expect(prodRow.textContent).toContain("drifted");
-    expect(screen.getByRole("link", { name: "Open stack acme/network/dev" }).textContent).not.toContain("drifted");
+    expect(screen.queryByRole("link", { name: "Open stack acme/network/dev" })).toBeNull();
   });
 
   test("marks a total that leaves out workspaces whose state is encrypted", async () => {
@@ -357,7 +410,7 @@ describe("Home page", () => {
     expect(screen.getByText(/pulumi login http:\/\/localhost:5173\/pulumi/)).toBeTruthy();
   });
 
-  test("places Terraform workspaces under their repository and filters by HCP project", async () => {
+  test("places Terraform workspaces under their repository", async () => {
     const tofu = (overrides: Partial<ProjectDirectoryEntry> & { project: string }) =>
       project({ kind: "tofu", stackCount: 1, ...overrides });
     mockApi({
@@ -388,25 +441,13 @@ describe("Home page", () => {
 
     const labels = namedControls();
     for (const label of [
-      "Open Terraform projects of acme",
-      "Filter by HCP project",
-      "Toggle stacks for Terraform acme/acme/infra/cloud",
-      "Open HCP project default of Terraform acme/acme/infra/cloud",
-      "Open HCP project platform of Terraform acme/acme/infra/cloud",
+      "Toggle workspaces for Terraform acme/acme/infra/cloud",
+      "Open Terraform project default of Terraform acme/acme/infra/cloud",
+      "Open Terraform project platform of Terraform acme/acme/infra/cloud",
       "Open project Terraform project acme/sandbox",
     ]) {
       expect(labels, `${label} is missing from the snapshot`).toContain(label);
     }
-
-    const filter = await agent.act({
-      steps: [{ ref: "Filter by HCP project", action: "setValue", args: ["acme/sandbox"] }],
-    });
-    expect(filter.ok, filter.error?.message).toBe(true);
-    await waitFor(() =>
-      expect(screen.queryByRole("link", { name: "Open project acme/network" })).toBeNull(),
-    );
-    expect(screen.queryByRole("button", { name: "Toggle stacks for Terraform acme/acme/infra/cloud" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Open project Terraform project acme/sandbox" })).toBeTruthy();
   });
 
   test("pages a Terraform leaf's workspaces from the server", async () => {
@@ -433,30 +474,29 @@ describe("Home page", () => {
       return Promise.resolve({ items, page, pageSize: 50, total: 120 });
     });
     renderExplorer({ org: "acme", scopedToOrg: true });
-    await screen.findByRole("button", { name: "Toggle stacks for Terraform acme/acme/infra/cloud" });
+    await screen.findByRole("button", { name: "Toggle workspaces for Terraform acme/acme/infra/cloud" });
 
     const expand = await agent.act({
-      steps: [{ ref: "Toggle stacks for Terraform acme/acme/infra/cloud", action: "toggle" }],
+      steps: [{ ref: "Toggle workspaces for Terraform acme/acme/infra/cloud", action: "toggle" }],
     });
     expect(expand.ok, expand.error?.message).toBe(true);
-    await screen.findByText("Showing 1–50 of 120 stacks");
+    await screen.findByText("Showing 1–50 of 120 workspaces");
     expect(leaf).toHaveBeenCalledWith({
       org: "acme",
       vcsKind: "github.com",
       vcsOwner: "acme",
       vcsRepo: "infra",
       vcsRoot: "cloud",
-      project: null,
       page: 1,
     });
 
     const jumped = await agent.act({
       steps: [
-        { ref: "Jump to stack page of Terraform acme/acme/infra/cloud", action: "setValue", args: ["3"] },
+        { ref: "Jump to workspace page of Terraform acme/acme/infra/cloud", action: "setValue", args: ["3"] },
       ],
     });
     expect(jumped.ok, jumped.error?.message).toBe(true);
-    await screen.findByText("Showing 101–120 of 120 stacks");
+    await screen.findByText("Showing 101–120 of 120 workspaces");
     expect(leaf).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 }));
   });
 

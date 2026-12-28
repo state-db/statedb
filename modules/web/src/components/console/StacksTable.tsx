@@ -43,7 +43,7 @@ export function StacksTable({
         groupByProject(rows).map((group) => (
           <section
             key={`${group.org}/${group.project}`}
-            aria-label={`${group.org}/${group.project} stacks`}
+            aria-label={`${group.org}/${group.project} ${workspaceKindRules(group.rows[0]?.kind).noun}s`}
             className="border-t first:border-t-0 md:first:border-t"
           >
             <ProjectGroupHeading group={group} />
@@ -93,7 +93,7 @@ function ProjectGroupHeading({ group }: { group: ProjectGroup }) {
           <SdkToneBadge tone="warning">{summary.drifted} drifted</SdkToneBadge>
         )}
         <SdkToneBadge tone="muted" className="font-mono">
-          {summary.stacks} {pluralize("stack", summary.stacks)}
+          {summary.stacks} {pluralize(workspaceKindRules(group.rows[0]?.kind).noun, summary.stacks)}
         </SdkToneBadge>
         <SdkToneBadge tone="muted" className="font-mono">
           {formatResourceTotal(summary.resources, summary.resourcesUncounted)}{" "}
@@ -125,7 +125,7 @@ function StackRow({ row, showKind }: { row: Workspace; showKind: boolean }) {
     >
       <div className="flex min-w-0 items-center gap-2">
         <Button
-          aria-label={`Open stack ${row.org}/${row.project}/${row.stack}`}
+          aria-label={`Open ${workspaceKindRules(row.kind).noun} ${row.org}/${row.project}/${row.stack}`}
           render={workspaceKindRules(row.kind).stackLink(row.org, row.project, row.stack)}
           className={cn(
             "min-w-0 truncate rounded text-sm font-semibold text-primary hover:underline",

@@ -97,7 +97,7 @@ last error and retry count. Compaction does not block the CLI, so queued jobs ar
 
 ## State history
 
-A stack or workspace's **History** tab lists its state versions newest first,
+A stack or workspace's **State history** tab lists its state versions newest first,
 with the run that wrote each one. Anyone who can read the stack can download a
 version, with secrets masked. Organization owners can restore an earlier
 version as the new current state; the dialog first shows the resources the
@@ -204,11 +204,10 @@ Each stack shows a drift status from its latest check:
 | Drifted (N resources) | The latest check found resources or outputs changed outside Pulumi |
 | Unknown | No check or refresh in the drift window, 7 days by default; see [Drift status](/docs/operations/#drift-status) |
 
-The status appears on the stack's header and on the home page, whose
-**Drifted** filter keeps the projects with drifted stacks and lists those
-stacks first. The stack's **Resources** tab
-lists the drifted resources and their changed properties, the drifted outputs,
-and a link to the check. A stale check's findings stay listed under the Unknown
+Select the drift badge on the stack to view the latest check in
+**Resources**. Select a drifted resource to inspect its recorded state.
+The **Drifted** filter on the home page shows only stacks with drift.
+A stale check's findings stay listed under the Unknown
 status. Drift on a resource whose type holds data opens with a caution, because
 the next `pulumi up` may revert changes made to it. `pulumi preview --refresh`
 is not a drift check, because its changes mix drift with changes to the

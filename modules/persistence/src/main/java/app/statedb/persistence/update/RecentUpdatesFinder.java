@@ -2,6 +2,7 @@ package app.statedb.persistence.update;
 
 import app.statedb.persistence.events.UpdateEvent;
 import app.statedb.persistence.stack.StackListFinder;
+import app.statedb.persistence.vcs.CiRunLinks;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -144,7 +145,13 @@ public class RecentUpdatesFinder {
             u.started_by_api_token_id,
             u.started_at,
             u.ended_at,
-            NULLIF(BTRIM(u.metadata->'environment'->>'ci.pr.number'), '') AS pr_number
+            NULLIF(BTRIM(u.metadata->'environment'->>'ci.pr.number'), '') AS pr_number,
+            u.tags->>'vcs:kind' AS host,
+            u.tags->>'vcs:owner' AS owner_name,
+            u.tags->>'vcs:repo' AS repo,
+            u.tags->>'gitHub:owner' AS gh_owner,
+            u.tags->>'gitHub:repo' AS gh_repo,
+            u.metadata->'environment'->>'ci.build.url' AS ci_url
           FROM visible_stacks vs
           JOIN stack_updates u ON u.stack_id = vs.stack_id
           WHERE u.status = 'in-progress'
@@ -171,7 +178,8 @@ public class RecentUpdatesFinder {
             u.started_by_api_token_id,
             u.started_at,
             u.ended_at,
-            u.pr_number
+            u.pr_number,
+            u.host, u.owner_name, u.repo, u.gh_owner, u.gh_repo, u.ci_url
           FROM visible_stacks vs
           CROSS JOIN LATERAL (
             SELECT
@@ -186,7 +194,13 @@ public class RecentUpdatesFinder {
               u.started_at,
               u.created_at,
               u.ended_at,
-              NULLIF(BTRIM(u.metadata->'environment'->>'ci.pr.number'), '') AS pr_number
+              NULLIF(BTRIM(u.metadata->'environment'->>'ci.pr.number'), '') AS pr_number,
+              u.tags->>'vcs:kind' AS host,
+              u.tags->>'vcs:owner' AS owner_name,
+              u.tags->>'vcs:repo' AS repo,
+              u.tags->>'gitHub:owner' AS gh_owner,
+              u.tags->>'gitHub:repo' AS gh_repo,
+              u.metadata->'environment'->>'ci.build.url' AS ci_url
             FROM stack_updates u
             WHERE u.stack_id = vs.stack_id
           """);
@@ -233,7 +247,14 @@ public class RecentUpdatesFinder {
               toUuid(row.get("started_by_api_token_id")),
               toInstant(row.get("started_at")),
               toInstant(row.get("ended_at")),
-              parsePositiveLong(row.get("pr_number", String.class))));
+              parsePositiveLong(row.get("pr_number", String.class)),
+              CiRunLinks.githubRepository(
+                  row.get("host", String.class),
+                  row.get("owner_name", String.class),
+                  row.get("repo", String.class),
+                  row.get("gh_owner", String.class),
+                  row.get("gh_repo", String.class),
+                  row.get("ci_url", String.class))));
     }
     return results;
   }
@@ -255,7 +276,8 @@ public class RecentUpdatesFinder {
         actors.get(r.id()),
         r.startedAt(),
         r.endedAt(),
-        r.prNumber());
+        r.prNumber(),
+        r.githubRepository());
   }
 
   private static UUID toUuid(Object value) {
@@ -311,7 +333,8 @@ public class RecentUpdatesFinder {
       UUID startedByApiTokenId,
       Instant startedAt,
       Instant endedAt,
-      Long prNumber) {}
+      Long prNumber,
+      String githubRepository) {}
 
   public record RecentUpdateItem(
       UUID id,
@@ -328,7 +351,8 @@ public class RecentUpdatesFinder {
       UpdateActorAttribution actor,
       Instant startedAt,
       Instant endedAt,
-      Long prNumber) {}
+      Long prNumber,
+      String githubRepository) {}
 
   public record RecentUpdatesResult(
       List<RecentUpdateItem> running, List<RecentUpdateItem> recent) {}

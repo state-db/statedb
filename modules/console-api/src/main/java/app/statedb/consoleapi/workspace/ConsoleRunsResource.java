@@ -17,6 +17,7 @@ import app.statedb.persistence.stack.WorkspaceRules;
 import app.statedb.persistence.stack.WorkspaceRulesLookup;
 import app.statedb.persistence.update.ConsoleUpdateHistoryFinder;
 import app.statedb.persistence.update.StackUpdate;
+import app.statedb.persistence.update.UpdateActorAttributionFinder;
 import app.statedb.persistence.vcs.CiRunLinks;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.inject.Inject;
@@ -50,6 +51,7 @@ public class ConsoleRunsResource {
 
   @Inject AuthorizedResource authorized;
   @Inject ConsoleUpdateHistoryFinder finder;
+  @Inject UpdateActorAttributionFinder actors;
   @Inject UpdateEventReader eventReader;
   @Inject RunChangeDeriver changeDeriver;
   @Inject WorkspaceRulesLookup workspaceRules;
@@ -146,13 +148,15 @@ public class ConsoleRunsResource {
         stream.truncated(),
         update.config == null ? Map.of() : update.config,
         update.options == null ? Map.of() : update.options,
+        WorkspacesResource.toActorResponse(actors.forUpdates(List.of(update)).get(update.id)),
         rules.runMetadata(update),
         rules.ciRun(ref, update).orElse(null),
+        CiRunLinks.githubRepository(update.tags, update.metadata),
         rules.kind().name());
   }
 
   // A run read from its state has no events, engine summary, configuration, or options.
-  private static RunResponse stateResponse(
+  private RunResponse stateResponse(
       StackRef ref, WorkspaceRules rules, StackUpdate update, RunChanges changes) {
     return new RunResponse(
         update.id,
@@ -169,8 +173,10 @@ public class ConsoleRunsResource {
         false,
         Map.of(),
         Map.of(),
+        WorkspacesResource.toActorResponse(actors.forUpdates(List.of(update)).get(update.id)),
         rules.runMetadata(update),
         rules.ciRun(ref, update).orElse(null),
+        CiRunLinks.githubRepository(update.tags, update.metadata),
         rules.kind().name());
   }
 
@@ -197,8 +203,10 @@ public class ConsoleRunsResource {
       boolean changesTruncated,
       Map<String, Object> config,
       Map<String, Object> options,
+      WorkspacesResource.ActorResponse actor,
       Map<String, Object> metadata,
       CiRunLinks.CiRun ciRun,
+      String githubRepository,
       String workspaceKind) {}
 
   public record EventResponse(int sequence, String kind, String severity, JsonNode payload) {}

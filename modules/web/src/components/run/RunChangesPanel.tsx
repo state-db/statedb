@@ -96,6 +96,7 @@ function matchesOperationTab(op: string, tab: OperationFilter): boolean {
 }
 
 export function RunChangesPanel({
+  noun,
   changes,
   eventStatuses,
   truncated,
@@ -106,6 +107,7 @@ export function RunChangesPanel({
   state,
   onStateChange,
 }: {
+  noun: string;
   changes: RunChanges;
   eventStatuses: Map<string, ResourceEventStatus>;
   truncated: boolean;
@@ -440,6 +442,7 @@ export function RunChangesPanel({
 
               {showOutputs && (
                 <RunOutputsCard
+                  noun={noun}
                   outputs={changedOutputs}
                   live={live}
                   spaced={filteredChanged.length > 0 || hasUnchanged}

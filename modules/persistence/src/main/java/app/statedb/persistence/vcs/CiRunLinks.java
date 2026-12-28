@@ -3,6 +3,8 @@ package app.statedb.persistence.vcs;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -35,6 +37,55 @@ public class CiRunLinks {
 
   /** A CI run as the console and reports show it; labels are null when the client sent none. */
   public record CiRun(String url, String system, String workflow, String job) {}
+
+  public static Map<String, String> source(Map<String, Object> metadata) {
+    if (metadata == null || !(metadata.get("environment") instanceof Map<?, ?> env)) {
+      return Map.of();
+    }
+    Map<String, String> source = new HashMap<>();
+    for (String key : List.of("ci.pr.number", "git.head", "ci.pr.headSHA")) {
+      if (env.get(key) instanceof String value && value.length() <= 40) {
+        source.put(key, value);
+      }
+    }
+    return source;
+  }
+
+  /** Use the repository recorded at run time, even if the workspace has since moved. */
+  public static String githubRepository(Map<String, Object> tags, Map<String, Object> metadata) {
+    Map<?, ?> env =
+        metadata != null && metadata.get("environment") instanceof Map<?, ?> map ? map : Map.of();
+    Map<?, ?> vcs = tags == null ? Map.of() : tags;
+    return githubRepository(
+        label(vcs.get("vcs:kind")),
+        label(vcs.get("vcs:owner")),
+        label(vcs.get("vcs:repo")),
+        label(vcs.get("gitHub:owner")),
+        label(vcs.get("gitHub:repo")),
+        env.get(URL) instanceof String url ? url : null);
+  }
+
+  public static String githubRepository(
+      String host, String owner, String repo, String legacyOwner, String legacyRepo, String ciUrl) {
+    if (host != null && !DEFAULT_HOST.equalsIgnoreCase(host)) {
+      return null;
+    }
+    if (host == null || owner == null || repo == null) {
+      owner = legacyOwner;
+      repo = legacyRepo;
+    }
+    if (owner == null || repo == null) {
+      return parse(ciUrl, Set.of(DEFAULT_HOST))
+          .map(uri -> uri.getPath().substring(1, uri.getPath().indexOf("/actions/runs/")))
+          .orElse(null);
+    }
+    return owner.matches("[A-Za-z0-9-]{1,39}")
+            && repo.matches("[A-Za-z0-9._-]{1,100}")
+            && !repo.equals(".")
+            && !repo.equals("..")
+        ? owner + "/" + repo
+        : null;
+  }
 
   /** The CI run recorded in {@code environment}, when its URL is acceptable for the org. */
   public Optional<CiRun> read(UUID orgId, Map<String, Object> environment) {
