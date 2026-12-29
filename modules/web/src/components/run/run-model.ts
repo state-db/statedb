@@ -566,6 +566,7 @@ export function changesEmptyState({
   truncated,
   groups,
   changedOutputsCount,
+  driftTool = "Pulumi",
 }: {
   refresh: boolean;
   live: boolean;
@@ -573,6 +574,7 @@ export function changesEmptyState({
   truncated: boolean;
   groups: RunChanges;
   changedOutputsCount: number;
+  driftTool?: string;
 }): { title: string; description: string } {
   if (live) {
     return refresh
@@ -592,12 +594,16 @@ export function changesEmptyState({
     status === "succeeded" &&
     !truncated &&
     changedOutputsCount === 0 &&
-    groups.activity.length === 0 &&
-    groups.unchanged.length > 0
+    groups.activity.length === 0
   ) {
+    // A clean Terraform drift check lists no unchanged resources.
+    const checked =
+      groups.unchanged.length > 0
+        ? `checked ${resourceCount(groups.unchanged.length)} and found`
+        : "found";
     return {
       title: "No drift detected",
-      description: `Pulumi checked ${resourceCount(groups.unchanged.length)} and found no state changes.`,
+      description: `${driftTool} ${checked} no state changes.`,
     };
   }
   if (truncated || status !== "succeeded") {
@@ -610,9 +616,10 @@ export function changesEmptyState({
     };
   }
   if (groups.activity.length > 0 || groups.unchanged.length > 0) {
+    const total = groups.activity.length + groups.unchanged.length;
     return {
       title: "No state changes",
-      description: `${resourceCount(groups.activity.length + groups.unchanged.length)} were checked without a displayable state change.`,
+      description: `${resourceCount(total)} ${total === 1 ? "was" : "were"} checked without a displayable state change.`,
     };
   }
   return {

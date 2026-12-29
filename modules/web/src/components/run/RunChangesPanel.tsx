@@ -36,7 +36,8 @@ import {
   type SegmentedOption,
 } from "@/components/sdk/controls";
 import { sdkButtonClass } from "@/components/sdk/styles";
-import type { RunChanges, RunResourceChange } from "@/lib/api";
+import { PULUMI_WORKSPACE, TOFU_WORKSPACE } from "@/components/stack/workspace-kind";
+import type{ RunChanges, RunResourceChange } from "@/lib/api";
 import { resourceLabelMap } from "@/lib/utils";
 
 const PAGE_SIZE = 25;
@@ -221,6 +222,7 @@ export function RunChangesPanel({
     }));
   }
 
+  const workspaceKind = noun === TOFU_WORKSPACE.noun ? TOFU_WORKSPACE : PULUMI_WORKSPACE;
   const empty = changesEmptyState({
     refresh,
     live,
@@ -228,6 +230,7 @@ export function RunChangesPanel({
     truncated,
     groups: changes,
     changedOutputsCount: changedOutputs.length,
+    driftTool: workspaceKind.driftTool,
   });
 
   const allUnchanged = useMemo(
