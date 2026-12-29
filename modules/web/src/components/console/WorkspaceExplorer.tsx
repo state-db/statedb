@@ -41,7 +41,7 @@ import {
   SdkTimestamp,
   SdkToneBadge,
 } from "@/components/sdk/controls";
-import { focusRing, sdkButtonClass, sdkSegmentedClass } from "@/components/sdk/styles";
+import { focusRing, sdkButtonClass } from "@/components/sdk/styles";
 import {
   api,
   NotFoundError,
@@ -597,7 +597,7 @@ function ExplorerHeader({
             { value: "explorer", label: <><FolderTree size={14} aria-hidden="true" /> Explorer</> },
             { value: "table", label: <><List size={14} aria-hidden="true" /> Table</> },
           ]}
-          className={`${sdkSegmentedClass} ml-auto`}
+          className="ml-auto"
         />
       </div>
     </header>

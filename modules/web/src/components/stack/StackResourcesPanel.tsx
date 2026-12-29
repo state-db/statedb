@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { EmptyState } from "@/components/console/EmptyState";
 import { SdkOptionSelect, SdkPagination, SdkSearchField, SdkSegmentedTabs } from "@/components/sdk/controls";
-import { sdkButtonClass, sdkSegmentedClass } from "@/components/sdk/styles";
+import { sdkButtonClass } from "@/components/sdk/styles";
 import { StackDriftSection } from "@/components/stack/StackDriftSection";
 import { PendingDeleteBadge, ResourceInspector } from "@/components/stack/ResourceInspector";
 import {
@@ -323,7 +323,7 @@ export function StackResourcesPanel({
               { value: "flat", label: <><List size={14} aria-hidden="true" /> List</> },
               { value: "tree", label: <><Network size={14} aria-hidden="true" /> Tree</> },
             ]}
-            className={`${sdkSegmentedClass} ml-auto`}
+            className="ml-auto"
           />
         </div>
 
