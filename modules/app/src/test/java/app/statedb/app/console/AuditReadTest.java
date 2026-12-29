@@ -391,6 +391,60 @@ class AuditReadTest extends DatabaseTest {
     }
   }
 
+  @Test
+  void targetSearchesMatchWildcardCharactersLiterally() {
+    for (String target : List.of("my_app", "myXapp", "100%", "1000", "a\\b", "ab")) {
+      record(orgId, ORG, AuditAction.STACK_DELETE, target, 1);
+      read(
+          orgId,
+          ORG,
+          UUID.randomUUID(),
+          target,
+          DataAccessAction.STATE_DOWNLOAD,
+          "oidc_cli_token",
+          0);
+    }
+    for (String target : List.of("my_app", "100%", "a\\b")) {
+      admin()
+          .queryParam("target", target)
+          .get("/api/admin/audit")
+          .then()
+          .statusCode(200)
+          .body("total", is(1))
+          .body("events.targetName", contains(target));
+      admin()
+          .queryParam("target", target)
+          .get("/api/admin/audit/access")
+          .then()
+          .statusCode(200)
+          .body("total", is(1))
+          .body("rows.targetName", contains(target));
+    }
+  }
+
+  @Test
+  void actorSearchesMatchUnderscoresLiterally() {
+    actAs("a_b", "Under_Score", "actor/literal");
+    actAs("axb", "UnderXScore", "actor/wildcard");
+    // The first term matches only an email, the second only a display name.
+    for (String actor : List.of("a_b@example.com", "under_score")) {
+      admin()
+          .queryParam("actor", actor)
+          .get("/api/admin/audit")
+          .then()
+          .statusCode(200)
+          .body("total", is(1))
+          .body("events.targetName", contains("actor/literal"));
+      admin()
+          .queryParam("actor", actor)
+          .get("/api/admin/audit/access")
+          .then()
+          .statusCode(200)
+          .body("total", is(1))
+          .body("rows.targetName", contains("actor/literal"));
+    }
+  }
+
   private static void record(UUID orgId, String org, AuditAction action, String target, int n) {
     requiringNew()
         .run(
@@ -428,6 +482,34 @@ class AuditReadTest extends DatabaseTest {
                     items,
                     null,
                     new AuditClient.Info("203.0.113.7", "pulumi-cli/1")));
+  }
+
+  private void actAs(String sub, String displayName, String targetName) {
+    requiringNew()
+        .run(
+            () -> {
+              User user = user(sub);
+              user.displayName = displayName;
+              AuditEvent event = new AuditEvent();
+              event.orgId = orgId;
+              event.orgName = ORG;
+              event.action = AuditAction.STACK_RENAME.wire();
+              event.outcome = AuditEvent.Outcome.succeeded;
+              event.actorUserId = user.id;
+              event.targetKind = AuditEvent.TargetKind.stack;
+              event.targetId = UUID.randomUUID();
+              event.targetName = targetName;
+              event.detail = AuditDetail.of();
+              event.persist();
+              dataAccess.upsert(
+                  new AuditActor(user.id, null, "oidc_cli_token"),
+                  DataAccessAction.STATE_DOWNLOAD,
+                  new AuditTarget(
+                      AuditEvent.TargetKind.stack, event.targetId, targetName, orgId, ORG),
+                  0,
+                  null,
+                  new AuditClient.Info("203.0.113.7", "pulumi-cli/1"));
+            });
   }
 
   private static User user(String sub) {

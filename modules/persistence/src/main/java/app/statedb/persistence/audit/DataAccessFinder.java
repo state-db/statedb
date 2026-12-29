@@ -51,7 +51,7 @@ public class DataAccessFinder {
       params.and("targetId", filter.targetId());
     }
     if (filter.target() != null) {
-      where.append(" and lower(targetName) like :target");
+      where.append(" and lower(targetName) like :target escape '\\'");
       params.and("target", AuditEventFinder.like(filter.target()));
     }
     if (filter.actor() != null) {
