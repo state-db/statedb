@@ -74,14 +74,17 @@ function Section({ title, description, children }: { title: string; description:
 function LocksSection({ query }: { query: UseQueryResult<AdminLock[], Error> }) {
   const queryClient = useQueryClient();
   const unlock = useMutation({
-    mutationFn: (lock: AdminLock) =>
-      api.workspaces.forceUnlock(lock.org, lock.project, lock.stack, lock.lockId),
+    mutationFn: (lock: AdminLock) => {
+      const project = workspaceKindRules(lock.kind).pathProject(lock.project);
+      return api.workspaces.forceUnlock(lock.org, project, lock.stack, lock.lockId);
+    },
     onSuccess: async (_, lock) => {
+      const project = workspaceKindRules(lock.kind).pathProject(lock.project);
       toast.success(`${stackPath(lock)} unlocked`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: LOCKS_KEY }),
         queryClient.invalidateQueries({
-          queryKey: ["workspace", lock.org, lock.project, lock.stack],
+          queryKey: ["workspace", lock.org, project, lock.stack],
         }),
       ]);
     },

@@ -230,6 +230,20 @@ describe("Admin operations page", () => {
     expect(await screen.findByText("acme/infra/staging unlocked")).toBeTruthy();
   });
 
+  test("force unlocks a Terraform workspace through the sentinel project", async () => {
+    const forceUnlock = spyOn(api.workspaces, "forceUnlock").mockImplementation(() => Promise.resolve());
+    renderPage({ locks: [lock("network", { kind: "tofu", project: "default", update: null })], jobs: [] });
+    await screen.findByRole("table", { name: "Active locks" });
+
+    approveConfirm = true;
+    const result = await agent.act({
+      steps: [{ ref: "Force unlock acme/default/network (#-network)", action: "press", args: ["Release lock"] }],
+    });
+    expect(result.ok, result.error?.message).toBe(true);
+    await waitFor(() => expect(forceUnlock).toHaveBeenCalledTimes(1));
+    expect(forceUnlock.mock.calls[0].slice(0, 4)).toEqual(["acme", "-", "network", "lock-network"]);
+  });
+
   test("reports a failed force unlock", async () => {
     spyOn(api.workspaces, "forceUnlock").mockImplementation(() => Promise.reject(new Error("lock already released")));
     renderPage();
