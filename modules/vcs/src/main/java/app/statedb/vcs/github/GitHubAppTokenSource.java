@@ -87,6 +87,10 @@ public class GitHubAppTokenSource implements GitHubTokenSource {
         throw new IllegalStateException("GitHub repository id is not numeric", failure);
       }
     }
+    return token(connection, credentials, repositoryId);
+  }
+
+  String token(VcsConnection connection, AppCredentials credentials, long repositoryId) {
     CacheKey key =
         new CacheKey(
             connection.id,
@@ -102,9 +106,16 @@ public class GitHubAppTokenSource implements GitHubTokenSource {
     CachedToken minted = mint(connection.installationId, repositoryId, credentials, now);
     cache.put(key, minted);
     cache
-        .keySet()
+        .entrySet()
         .removeIf(
-            candidate -> candidate.connectionId.equals(key.connectionId) && !candidate.equals(key));
+            entry -> {
+              CacheKey candidate = entry.getKey();
+              return candidate.connectionId.equals(key.connectionId)
+                  && (candidate.connectionVersion != key.connectionVersion
+                      || candidate.appVersion != key.appVersion
+                      || candidate.installationId != key.installationId
+                      || !now.isBefore(entry.getValue().expiresAt.minus(REFRESH_MARGIN)));
+            });
     return minted.value;
   }
 
