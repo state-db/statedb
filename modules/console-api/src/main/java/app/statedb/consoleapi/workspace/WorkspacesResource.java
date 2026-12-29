@@ -227,6 +227,9 @@ public class WorkspacesResource {
       @QueryParam("status") String status,
       @QueryParam("limit") Integer requestedLimit) {
     String statusFilter = normalizeStatus(status);
+    if ("drifted".equals(statusFilter)) {
+      throw new BadRequestException("invalid status");
+    }
     int limit = requestedLimit == null ? 25 : Math.max(1, Math.min(requestedLimit, 50));
     RecentUpdatesFinder.RecentUpdatesResult result =
         recentUpdatesFinder.find(
