@@ -60,7 +60,9 @@ public class OrganizationMembersResource {
     Set<UUID> memberIds =
         new HashSet<>(
             OrgMember.<OrgMember>list("orgId", org.id).stream().map(m -> m.userId).toList());
-    return User.<User>list("order by email").stream()
+    return User.<User>list(
+            "iss <> ?1 and deactivatedAt is null order by email", ServiceAccountCreator.SERVICE_ISS)
+        .stream()
         .filter(u -> !memberIds.contains(u.id))
         .map(u -> new UserDto(u.id, u.email, u.displayName))
         .toList();

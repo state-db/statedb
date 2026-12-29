@@ -7,10 +7,13 @@ import static app.statedb.app.console.OidcConsoleSessionFixture.loginAs;
 import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 
 import app.statedb.app.DatabaseTest;
 import app.statedb.persistence.identity.OrgMember;
+import app.statedb.persistence.identity.ServiceAccountCreator;
 import app.statedb.persistence.identity.User;
 import app.statedb.persistence.policy.PolicyGrant;
 import app.statedb.persistence.stack.StackRef;
@@ -18,6 +21,7 @@ import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.oidc.server.OidcWiremockTestResource;
 import io.restassured.http.Cookie;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -142,6 +146,43 @@ class OrganizationMembersResourceTest extends DatabaseTest {
           .then()
           .statusCode(400)
           .body(containsString("invalid human role"));
+    }
+  }
+
+  @Test
+  void serviceAccountsAndDeactivatedUsersAreNotCandidates() {
+    Cookie session = loginAs(ORG, OrgMember.Role.owner);
+    UUID active = candidate("active-candidate", "active@example.com");
+    UUID service = candidate("service-candidate", "service-candidate@example.com");
+    UUID deactivated = candidate("deactivated-candidate", "deactivated@example.com");
+    requiringNew()
+        .run(
+            () -> {
+              User.<User>findById(service).iss = ServiceAccountCreator.SERVICE_ISS;
+              User.<User>findById(deactivated).deactivatedAt = Instant.now();
+            });
+    String path = "/api/orgs/" + ORG + "/members";
+
+    given()
+        .cookie(session.getName(), session.getValue())
+        .when()
+        .get(path + "/candidates")
+        .then()
+        .statusCode(200)
+        .body("id", hasItem(active.toString()))
+        .body("id", not(hasItem(service.toString())))
+        .body("id", not(hasItem(deactivated.toString())));
+
+    for (UUID userId : List.of(service, deactivated)) {
+      given()
+          .cookie(session.getName(), session.getValue())
+          .contentType("application/json")
+          .body(Map.of("userId", userId, "role", "member"))
+          .when()
+          .post(path)
+          .then()
+          .statusCode(400)
+          .body(containsString("cannot be added as organization members"));
     }
   }
 
