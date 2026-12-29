@@ -11,67 +11,6 @@ declare global {
   var __UI_SDK_STRICT__: boolean | undefined;
 }
 
-const SKIP_KEYS = new Set([
-  "undefined",
-  "NaN",
-  "Infinity",
-  "eval",
-  "Function",
-  "Object",
-  "Array",
-  "String",
-  "Number",
-  "Boolean",
-  "Symbol",
-  "BigInt",
-  "Error",
-  "TypeError",
-  "RangeError",
-  "SyntaxError",
-  "ReferenceError",
-  "URIError",
-  "EvalError",
-  "Promise",
-  "Map",
-  "Set",
-  "WeakMap",
-  "WeakSet",
-  "RegExp",
-  "Date",
-  "Math",
-  "JSON",
-  "Reflect",
-  "Proxy",
-  "ArrayBuffer",
-  "DataView",
-  "Int8Array",
-  "Uint8Array",
-  "Uint8ClampedArray",
-  "Int16Array",
-  "Uint16Array",
-  "Int32Array",
-  "Uint32Array",
-  "Float32Array",
-  "Float64Array",
-  "BigInt64Array",
-  "BigUint64Array",
-  "console",
-  "setTimeout",
-  "clearTimeout",
-  "setInterval",
-  "clearInterval",
-  "queueMicrotask",
-  "structuredClone",
-  "fetch",
-  "Headers",
-  "Request",
-  "Response",
-  "URL",
-  "URLSearchParams",
-  "crypto",
-  "performance",
-]);
-
 const FORCE_WINDOW_KEYS = new Set([
   "window",
   "self",
@@ -116,7 +55,6 @@ export function setupDom() {
   const win = dom.window as unknown as Record<string, unknown>;
 
   for (const key of Object.getOwnPropertyNames(win)) {
-    if (SKIP_KEYS.has(key) && !FORCE_WINDOW_KEYS.has(key)) continue;
     if (key in globalThis && !FORCE_WINDOW_KEYS.has(key)) continue;
     try {
       const desc = Object.getOwnPropertyDescriptor(win, key);
@@ -129,30 +67,6 @@ export function setupDom() {
     } catch {
       // Ignore non-configurable host globals.
     }
-  }
-
-  Object.defineProperty(globalThis, "window", {
-    value: dom.window,
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(globalThis, "document", {
-    value: dom.window.document,
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(globalThis, "navigator", {
-    value: dom.window.navigator,
-    configurable: true,
-    writable: true,
-  });
-
-  if (!("PointerEvent" in globalThis)) {
-    Object.defineProperty(globalThis, "PointerEvent", {
-      value: dom.window.MouseEvent,
-      configurable: true,
-      writable: true,
-    });
   }
 
   Object.defineProperty(dom.window, "matchMedia", {
