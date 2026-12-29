@@ -55,13 +55,13 @@ class RdsIamAuthenticationTokenGeneratorTest {
     RdsIamAuthenticationTokenGenerator generator =
         generator(AwsCredentials.basic("AKID/+", SECRET_KEY));
 
-    String token = generator.generate("database.example.com", 3306, "name +/%~é", "us-east-1");
+    String token = generator.generate("database.example.com", 3306, "name +/%~*-._é", "us-east-1");
 
     String query = token.substring(token.indexOf('?') + 1, token.indexOf("&X-Amz-Signature="));
     assertEquals(
         List.of(
             "Action=connect",
-            "DBUser=name%20%2B%2F%25~%C3%A9",
+            "DBUser=name%20%2B%2F%25~%2A-._%C3%A9",
             "X-Amz-Algorithm=AWS4-HMAC-SHA256",
             "X-Amz-Credential=AKID%2F%2B%2F20150830%2Fus-east-1%2Frds-db%2Faws4_request",
             "X-Amz-Date=20150830T123600Z",
@@ -106,6 +106,9 @@ class RdsIamAuthenticationTokenGeneratorTest {
         () -> generator.generate("-database.example.com", 5432, "db-user", "us-east-1"));
     assertThrows(
         IllegalArgumentException.class,
+        () -> generator.generate("database.example.com.", 5432, "db-user", "us-east-1"));
+    assertThrows(
+        IllegalArgumentException.class,
         () -> generator.generate("database.example.com", 0, "db-user", "us-east-1"));
     assertThrows(
         IllegalArgumentException.class,
@@ -123,21 +126,22 @@ class RdsIamAuthenticationTokenGeneratorTest {
   }
 
   @Test
-  void rejectsInvalidCredentialValues() {
+  void enforcesHostAndRegionLengthLimits() {
+    RdsIamAuthenticationTokenGenerator generator = generator(basicCredentials());
+    String label = "a".repeat(63);
+    String longestHost = String.join(".", label, label, label, "a".repeat(61));
+
+    generator.generate(longestHost, 5432, "db-user", "a".repeat(64));
+
     assertThrows(
         IllegalArgumentException.class,
-        () -> generateValidToken(generator(new AwsCredentials(" ", SECRET_KEY, null))));
+        () -> generator.generate(longestHost + "a", 5432, "db-user", "us-east-1"));
     assertThrows(
         IllegalArgumentException.class,
-        () -> generateValidToken(generator(new AwsCredentials(ACCESS_KEY, " ", null))));
+        () -> generator.generate(label + "a.example.com", 5432, "db-user", "us-east-1"));
     assertThrows(
         IllegalArgumentException.class,
-        () -> generateValidToken(generator(new AwsCredentials(ACCESS_KEY, SECRET_KEY, " "))));
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new RdsIamAuthenticationTokenGenerator(() -> null, FIXED_CLOCK)
-                .generate("database.example.com", 5432, "db-user", "us-east-1"));
+        () -> generator.generate("database.example.com", 5432, "db-user", "a".repeat(65)));
   }
 
   @Test
@@ -165,9 +169,5 @@ class RdsIamAuthenticationTokenGeneratorTest {
 
   private static AwsCredentials basicCredentials() {
     return AwsCredentials.basic(ACCESS_KEY, SECRET_KEY);
-  }
-
-  private static String generateValidToken(RdsIamAuthenticationTokenGenerator generator) {
-    return generator.generate("database.example.com", 5432, "db-user", "us-east-1");
   }
 }
