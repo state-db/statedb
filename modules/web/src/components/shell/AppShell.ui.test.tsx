@@ -7,7 +7,7 @@ import { toast } from "@ui-sdk/react/toast";
 
 import { AppShell, DESKTOP_QUERY } from "@/components/shell/AppShell";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
-import { api, type AdminOrganization, type CurrentUser, type TerraformProject } from "@/lib/api";
+import { api, UnauthorizedError, type AdminOrganization, type CurrentUser, type TerraformProject } from "@/lib/api";
 import { createTestRouter, setMediaMatches } from "@/test/dom";
 
 const agent = createAgent();
@@ -55,6 +55,7 @@ function renderShell({
   orgs = [adminOrg("acme"), adminOrg("beta")],
   terraformProjects = {},
   publicBaseUrl = null,
+  getUser = () => Promise.resolve(user),
 }: {
   user: CurrentUser;
   desktop: boolean;
@@ -63,9 +64,10 @@ function renderShell({
   /** Terraform projects by organization. */
   terraformProjects?: Record<string, TerraformProject[]>;
   publicBaseUrl?: string | null;
+  getUser?: () => Promise<CurrentUser>;
 }) {
   setMediaMatches((query) => desktop && query === DESKTOP_QUERY);
-  spyOn(api.user, "get").mockImplementation(() => Promise.resolve(user));
+  spyOn(api.user, "get").mockImplementation(getUser);
   spyOn(api.admin.orgs, "list").mockImplementation(() => Promise.resolve(orgs));
   spyOn(api.cliConnection, "get").mockImplementation(() => Promise.resolve({ publicBaseUrl }));
   spyOn(api.terraformProjects, "list").mockImplementation((org) => Promise.resolve(terraformProjects[org] ?? []));
@@ -80,8 +82,8 @@ function renderShell({
     ),
     path,
   );
-  render(<Provider />);
-  return router;
+  const { container } = render(<Provider />);
+  return { router, container, client };
 }
 
 function assertEveryControlNamed() {
@@ -95,6 +97,33 @@ function assertEveryControlNamed() {
 }
 
 describe("AppShell", () => {
+  test("offers a retry when the current user fails to load", async () => {
+    let failures = 1;
+    renderShell({
+      user: ADMIN,
+      desktop: true,
+      getUser: () => (failures-- > 0 ? Promise.reject(new Error("Server unavailable")) : Promise.resolve(ADMIN)),
+    });
+
+    expect(await screen.findByText("Could not load your account")).toBeTruthy();
+    expect(screen.getByText("Server unavailable")).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("navigation", { name: "Console" })).toBeTruthy();
+    expect(screen.queryByText("Could not load your account")).toBeNull();
+  });
+
+  test("renders nothing when the session is unauthorized", async () => {
+    const { container, client } = renderShell({
+      user: ADMIN,
+      desktop: true,
+      getUser: () => Promise.reject(new UnauthorizedError()),
+    });
+
+    await waitFor(() => expect(client.getQueryState(["current-user"])?.status).toBe("error"));
+    await waitFor(() => expect(container.innerHTML).toBe(""));
+  });
+
   test("renders one sidebar on desktop with the current page marked", async () => {
     renderShell({ user: ADMIN, desktop: true, path: "/console/admin/orgs" });
 
@@ -145,7 +174,7 @@ describe("AppShell", () => {
   });
 
   test("links Terraform projects only for an organization that has them", async () => {
-    const router = renderShell({
+    const { router } = renderShell({
       user: DEVELOPER,
       desktop: true,
       terraformProjects: { acme: [{ name: "default", isDefault: true, workspaces: 1, canManage: true }] },
@@ -212,7 +241,7 @@ describe("AppShell", () => {
   });
 
   test("moves the navigation into a drawer on phones and closes it after navigating", async () => {
-    const router = renderShell({ user: DEVELOPER, desktop: false });
+    const { router } = renderShell({ user: DEVELOPER, desktop: false });
 
     await screen.findByRole("button", { name: "Open navigation" });
     expect(screen.queryByRole("navigation", { name: "Console" })).toBeNull();
@@ -239,7 +268,7 @@ describe("AppShell", () => {
   });
 
   test("lets a member switch organizations from a menu", async () => {
-    const router = renderShell({ user: DEVELOPER, desktop: true });
+    const { router } = renderShell({ user: DEVELOPER, desktop: true });
     await screen.findByRole("navigation", { name: "Console" });
 
     const picked = await agent.act({
@@ -253,7 +282,7 @@ describe("AppShell", () => {
 
   test("lets an admin search organizations and caps the list", async () => {
     const orgs = Array.from({ length: 60 }, (_, index) => adminOrg(`org-${String(index).padStart(2, "0")}`));
-    const router = renderShell({ user: ADMIN, desktop: true, orgs });
+    const { router } = renderShell({ user: ADMIN, desktop: true, orgs });
     const trigger = await screen.findByRole("button", { name: "Organization: All organizations" });
 
     await userEvent.click(trigger);
@@ -290,7 +319,7 @@ describe("AppShell", () => {
   });
 
   test("shows CLI setup with the configured public URL from the header", async () => {
-    const router = renderShell({ user: DEVELOPER, desktop: true, publicBaseUrl: "https://statedb.example.com/" });
+    const { router } = renderShell({ user: DEVELOPER, desktop: true, publicBaseUrl: "https://statedb.example.com/" });
     await screen.findByRole("navigation", { name: "Console" });
 
     const opened = await agent.act({ steps: [{ ref: "Show CLI setup", action: "press" }] });
