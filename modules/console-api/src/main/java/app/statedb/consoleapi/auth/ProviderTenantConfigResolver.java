@@ -64,14 +64,14 @@ public class ProviderTenantConfigResolver implements TenantConfigResolver {
   }
 
   private String tenantId(RoutingContext context) {
+    // The route wins: a leftover cookie from another provider must not redirect this sign-in.
+    Matcher m = AUTH_ROUTE.matcher(context.normalizedPath());
+    if (m.find()) {
+      return m.group(1);
+    }
     String fromCookie = context.get(TENANT_ID_ATTRIBUTE);
     if (fromCookie != null && !fromCookie.isBlank()) {
       return fromCookie;
-    }
-    String path = context.normalizedPath();
-    Matcher m = AUTH_ROUTE.matcher(path);
-    if (m.find()) {
-      return m.group(1);
     }
     return null;
   }
