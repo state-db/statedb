@@ -1,5 +1,9 @@
 package app.statedb.app.console;
 
+import static app.statedb.app.console.LocalGlassTestSupport.COOKIE;
+import static app.statedb.app.console.LocalGlassTestSupport.PASSWORD;
+import static app.statedb.app.console.LocalGlassTestSupport.login;
+import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -468,6 +472,21 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
     var failedOnly = recentUpdatesFinder.find(user.id, "recent-org", false, "failed", 25);
     assertTrue(failedOnly.running().isEmpty());
     assertEquals(List.of(failed.id), failedOnly.recent().stream().map(r -> r.id()).toList());
+  }
+
+  @Test
+  void recentUpdatesRejectsTheDriftedStatus() {
+    String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
+    Map.of("drifted", 400, "running", 200, "failed", 200)
+        .forEach(
+            (status, expected) ->
+                given()
+                    .cookie(COOKIE, cookie)
+                    .queryParam("status", status)
+                    .when()
+                    .get("/api/workspaces/updates/recent")
+                    .then()
+                    .statusCode(expected));
   }
 
   private Organization org(String name, String displayName) {
