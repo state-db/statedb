@@ -31,7 +31,7 @@ export function pulumiSignatureOf(value: unknown): string | null {
 // `secure`/`ciphertext` are the encrypted config shapes, outside this encoding.
 export function isPulumiSecret(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  if ("secure" in value || "ciphertext" in value) return true;
+  if (typeof value.secure === "string" || typeof value.ciphertext === "string") return true;
   const signature = pulumiSignatureOf(value);
   if (signature === null) return false;
   switch (signature) {
