@@ -16,8 +16,9 @@ import jakarta.enterprise.event.Observes;
  *
  * <p>It deliberately does NOT match {@code /api/*}, {@code /pulumi/*}, {@code /tfe/*}, or {@code
  * /q/*} so unknown API paths keep their normal JSON 404 (returning an HTML page there would confuse
- * the Pulumi CLI), and it skips paths whose last segment looks like a file (has a dot) so a missing
- * asset still 404s instead of yielding the app shell.
+ * the Pulumi CLI). {@code /console} and {@code /console/*} always fall back to {@code /index.html},
+ * since stack and project names may contain dots. Elsewhere, a path whose last segment has a dot
+ * still 404s, so a missing asset never yields the app shell.
  */
 @ApplicationScoped
 public class SpaRouteFilter {
@@ -46,8 +47,9 @@ public class SpaRouteFilter {
       return;
     }
 
+    boolean isConsolePath = path.equals("/console") || path.startsWith("/console/");
     String lastSegment = path.substring(path.lastIndexOf('/') + 1);
-    if (lastSegment.indexOf('.') >= 0) {
+    if (!isConsolePath && lastSegment.indexOf('.') >= 0) {
       rc.next();
       return;
     }

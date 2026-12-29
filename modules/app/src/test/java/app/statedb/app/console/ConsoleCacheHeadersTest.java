@@ -31,6 +31,16 @@ class ConsoleCacheHeadersTest {
   }
 
   @Test
+  void aDottedConsolePathGetsTheShellWhileAMissingAssetIsNotFound() {
+    page("/console/acme/shop/dev.us")
+        .then()
+        .statusCode(200)
+        .header("Cache-Control", equalTo("no-store"))
+        .body(containsString("<div id=\"root\">"));
+    page("/assets/nonexistent.js").then().statusCode(404);
+  }
+
+  @Test
   void aConditionalRequestForTheShellGetsTheCurrentCopy() {
     for (String path : new String[] {"/", "/index.html", "/acme"}) {
       given()
