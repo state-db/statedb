@@ -14,6 +14,7 @@ import app.statedb.app.DatabaseTest;
 import app.statedb.app.audit.AuditEvents;
 import app.statedb.persistence.audit.AuditAction;
 import app.statedb.persistence.audit.AuditEvent;
+import app.statedb.persistence.identity.OidcProvider;
 import app.statedb.persistence.identity.User;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -24,6 +25,7 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.eclipse.microprofile.config.ConfigProvider;
 import org.junit.jupiter.api.BeforeEach;
@@ -169,6 +171,38 @@ class OidcLoginFlowTest extends DatabaseTest {
         .body("organizations", hasSize(0));
 
     assertEquals(1, AuditEvents.of(AuditAction.LOGIN).size(), "a session request is not a sign-in");
+  }
+
+  @Test
+  void flowRouteProviderWinsOverAnotherProvidersSessionCookie() {
+    requiringNew()
+        .run(
+            () -> {
+              OidcProvider provider = new OidcProvider();
+              provider.name = "second";
+              provider.issuerUrl = issuer();
+              provider.clientId = "second-client";
+              provider.clientSecret = "secret";
+              provider.scopes = List.of("openid");
+              provider.enabled = true;
+              provider.persist();
+            });
+    Cookie session = OidcConsoleSessionFixture.login();
+    requiringNew().run(() -> OidcProvider.update("enabled = false where name = ?1", PROVIDER));
+
+    Response start =
+        given()
+            .redirects()
+            .follow(false)
+            .accept("text/html")
+            .cookie(session.getName(), session.getValue())
+            .when()
+            .get("/api/auth/flow/second");
+
+    start.then().statusCode(302);
+    String authorizeUrl = start.getHeader("Location");
+    assertTrue(authorizeUrl.startsWith(issuer()), "redirected to the provider issuer");
+    assertEquals("second-client", queryParams(authorizeUrl).get("client_id"));
   }
 
   private static Cookie sessionCookie(Response response) {
