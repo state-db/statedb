@@ -43,8 +43,15 @@ prefixes only and does not grow with the console's own routes.
 For a self-hosted backend, the CLI prints these links only when
 `PULUMI_CONSOLE_DOMAIN` names the console host. Pulumi's `CloudConsoleURL`
 otherwise derives a console host only from an `api.` hostname or
-`localhost:8080`, and omits the link for anything else. The empty stack list and
-the tokens page show the export line next to `pulumi login`.
+`localhost:8080`, and omits the link for anything else. The empty stack list,
+the tokens page and the header's CLI setup drawer ask users to export
+`PULUMI_BACKEND_URL` and `PULUMI_CONSOLE_DOMAIN` from their shell profile, so a
+bare `pulumi login` and every later command reach statedb.
+
+CLI setup commands use `STATEDB_REPORTS_PUBLIC_BASE_URL` when it is set
+(`GET /api/cli-connection`), and otherwise the address the browser reached the
+console on. The Pulumi login URL keeps the configured path prefix; Terraform,
+OpenTofu and `PULUMI_CONSOLE_DOMAIN` use its host.
 
 ## Console routes
 

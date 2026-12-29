@@ -78,6 +78,11 @@ export interface CurrentUser {
   organizations: OrgMembership[];
 }
 
+export interface CliConnection {
+  /** The configured public base URL, or null to use the address the browser reached. */
+  publicBaseUrl: string | null;
+}
+
 export interface AuthProvider {
   name: string;
   displayName: string;
@@ -762,6 +767,9 @@ export const api = {
   },
   user: {
     get: () => request<CurrentUser>("/user"),
+  },
+  cliConnection: {
+    get: () => request<CliConnection>("/cli-connection"),
   },
   tokens: {
     list: () => request<ApiToken[]>("/tokens"),

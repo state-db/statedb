@@ -16,6 +16,7 @@ import {
   terraformTokenVariable,
 } from "@/components/stack/stack-model";
 import { canDeleteStack, capitalize, workspaceKindRules } from "@/components/stack/workspace-kind";
+import { useCliEndpoints } from "@/hooks/useCliEndpoints";
 import type { RepositoryLink, StackDetail, WorkspaceLock } from "@/lib/api";
 
 interface SettingsProps {
@@ -235,7 +236,7 @@ function EditRepository({
 }
 
 function TerraformConnect({ detail }: { detail: StackDetail }) {
-  const host = window.location.host;
+  const { host } = useCliEndpoints();
   const block = terraformCloudBlock(detail, host);
   const tokenVariable = terraformTokenVariable(host);
   return (

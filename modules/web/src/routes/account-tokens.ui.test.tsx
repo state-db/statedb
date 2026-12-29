@@ -47,6 +47,7 @@ function token(id: string, description: string, overrides: Partial<ApiToken> = {
 }
 
 function renderPage(tokens: ApiToken[]) {
+  spyOn(api.cliConnection, "get").mockImplementation(() => Promise.resolve({ publicBaseUrl: null }));
   spyOn(api.tokens, "list").mockImplementation(() => Promise.resolve(tokens));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -112,7 +113,8 @@ describe("Account tokens page", () => {
     const host = window.location.host;
     const text = document.body.textContent ?? "";
     expect(text).toContain("Pulumi, Terraform and OpenTofu");
-    expect(text).toContain(`pulumi login ${window.location.origin}/pulumi`);
+    expect(text).toContain(`export PULUMI_BACKEND_URL=${window.location.origin}/pulumi`);
+    expect(text).toContain(`export PULUMI_CONSOLE_DOMAIN=${host}`);
     expect(text).toContain(`terraform login ${host}`);
     expect(text).toContain(`tofu login ${host}`);
     expect(text).toMatch(/TF_TOKEN_|credentials "/);
