@@ -121,10 +121,6 @@ public class WorkspaceListFinder {
     return assemble(List.of(stack)).get(0);
   }
 
-  public WorkspaceOverview overview(UUID userId, String org) {
-    return directoryFinder.find(userId, org).overview();
-  }
-
   private List<WorkspaceSummary> assemble(List<StackSummary> stacks) {
     if (stacks.isEmpty()) {
       return List.of();

@@ -238,12 +238,6 @@ class WorkspaceListFinderTest extends DatabaseTest {
         finder.findVisibleToUserPaged(user.id, org.name, "bet", null, 1, 50);
     assertEquals(
         List.of("beta"), searched.items().stream().map(WorkspaceSummary::stackName).toList());
-
-    WorkspaceListFinder.WorkspaceOverview overview = finder.overview(user.id, org.name);
-    assertEquals(3, overview.stacks());
-    assertEquals(1, overview.projects());
-    assertEquals(1, overview.failed());
-    assertEquals(1, overview.running());
   }
 
   @Test
