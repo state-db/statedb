@@ -85,7 +85,7 @@ export function PropertyDiffTable({
 }
 
 function headerSign(view: PropertyView): { sign: string; tone: string; tint?: string } {
-  if (view.kind === "secret") {
+  if (view.kind === "secret" || view.kind === "unrecorded") {
     if (view.action === "added") return { sign: "+ ", tone: "text-kelp-lit" };
     if (view.action === "removed") return { sign: "- ", tone: "text-coral-lit" };
     return { sign: "~ ", tone: "text-gold-lit" };
@@ -138,6 +138,8 @@ export function PropertyDiffRow({
         </span>
       </>
     );
+  } else if (view.kind === "unrecorded") {
+    inline = <span className="text-haze">Value not recorded</span>;
   } else if (view.kind === "inline") {
     inline = <InlineDiff action={view.action} oldText={view.oldText} newText={view.newText} />;
   } else if (view.kind === "formatting") {

@@ -21,10 +21,17 @@ export interface DiffLine {
   secret?: true;
 }
 
+type DiffAction = "added" | "removed" | "changed";
+
 export type PropertyView =
   | {
       kind: "secret";
-      action: "added" | "removed" | "changed";
+      action: DiffAction;
+      forcesReplacement: boolean;
+    }
+  | {
+      kind: "unrecorded";
+      action: DiffAction;
       forcesReplacement: boolean;
     }
   | {
@@ -540,12 +547,29 @@ function isEntirelySecretValues(
   return false;
 }
 
+// Redaction can leave both sides of a changed value identical.
+function hasRedaction(value: unknown): boolean {
+  if (value === SECRET || value === "[secret]") return true;
+  if (Array.isArray(value)) return value.some(hasRedaction);
+  return isRecord(value) && Object.values(value).some(hasRedaction);
+}
+
 export function classifyPropertyChange(
   property: RunPropertyChange,
   options: { op: string; showInternal: boolean },
 ): PropertyView {
   const category = canonicalOperationCategory(options.op);
   const forcesReplacement = category === "replace" && property.kind.endsWith("-replace");
+
+  if (!property.oldPresent && !property.newPresent) {
+    const action =
+      category === "create" || property.kind.startsWith("add")
+        ? "added"
+        : category === "delete" || property.kind.startsWith("delete")
+          ? "removed"
+          : "changed";
+    return { kind: "unrecorded", action, forcesReplacement };
+  }
 
   const rawOld = property.oldPresent ? sanitizePreservingSecrets(property.oldValue) : undefined;
   const rawNew = property.newPresent ? sanitizePreservingSecrets(property.newValue) : undefined;
@@ -601,7 +625,15 @@ export function classifyOutputChange(output: RunOutputChange): PropertyView {
   const oldVal = output.oldPresent ? sanitizePreservingSecrets(output.oldValue) : undefined;
   const newVal = output.newPresent ? sanitizePreservingSecrets(output.newValue) : undefined;
 
+  const redactedUpdate =
+    output.kind === "update" &&
+    output.oldPresent &&
+    output.newPresent &&
+    hasRedaction(newVal) &&
+    deepEqual(oldVal, newVal);
+
   if (
+    redactedUpdate ||
     isEntirelySecretValues(output.oldPresent, output.oldValue, output.newPresent, output.newValue)
   ) {
     return {
@@ -626,6 +658,10 @@ function classifyDiffPair(
   newPresent: boolean,
   forcesReplacement: boolean,
 ): PropertyView {
+  if (!oldPresent && !newPresent) {
+    return { kind: "unrecorded", action: "changed", forcesReplacement };
+  }
+
   const effectiveOld = oldPresent ? oldVal : undefined;
   const effectiveNew = newPresent ? newVal : undefined;
 
