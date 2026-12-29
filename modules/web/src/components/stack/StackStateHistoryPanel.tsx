@@ -18,7 +18,7 @@ import { focusRing, sdkButtonClass } from "@/components/sdk/styles";
 import { ActivityActorCell } from "@/components/stack/StackActivityPanel";
 import { saveJson } from "@/components/stack/stack-model";
 import { workspaceKindRules, type WorkspaceKindRules } from "@/components/stack/workspace-kind";
-import { api, type StackDetail, type StateHistoryPage, type StateVersionRow } from "@/lib/api";
+import { api, type StackDetail, type StateVersionRow } from "@/lib/api";
 
 /** Earlier state versions of a stack, each downloadable and restorable as the current state. */
 export function StackStateHistoryPanel({ detail }: { detail: StackDetail }) {
@@ -26,10 +26,11 @@ export function StackStateHistoryPanel({ detail }: { detail: StackDetail }) {
   const workspaceKind = workspaceKindRules(detail.kind);
   const { org, name: stack } = detail;
   const project = workspaceKind.pathProject(detail.project);
+  const displayPath = workspaceKind.displayPath(org, detail.project, stack);
   const [page, setPage] = useState(1);
   const historyKey = ["stack-state-versions", org, project, stack];
 
-  const history = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: [...historyKey, page],
     queryFn: () => api.workspaces.stateVersions(org, project, stack, page),
   });
@@ -58,57 +59,6 @@ export function StackStateHistoryPanel({ detail }: { detail: StackDetail }) {
     meta: { errorToast: "Could not restore the state version" },
   });
 
-  return (
-    <StackStateHistoryView
-      org={org}
-      project={project}
-      stack={stack}
-      displayPath={workspaceKind.displayPath(org, detail.project, stack)}
-      workspaceKind={workspaceKind}
-      data={history.data}
-      isLoading={history.isLoading}
-      error={history.error}
-      page={page}
-      onPageChange={setPage}
-      onRetry={() => void history.refetch()}
-      onDownload={(version) => download.mutateAsync(version)}
-      onRestore={(version, currentState) => restore.mutateAsync({ version, currentState })}
-      isRestoring={restore.isPending}
-    />
-  );
-}
-
-export function StackStateHistoryView({
-  org,
-  project,
-  stack,
-  displayPath,
-  workspaceKind,
-  data,
-  isLoading,
-  error,
-  page,
-  onPageChange,
-  onRetry,
-  onDownload,
-  onRestore,
-  isRestoring,
-}: {
-  org: string;
-  project: string;
-  stack: string;
-  displayPath: string;
-  workspaceKind: WorkspaceKindRules;
-  data?: StateHistoryPage;
-  isLoading: boolean;
-  error: unknown;
-  page: number;
-  onPageChange: (page: number) => void;
-  onRetry: () => void;
-  onDownload: (version: number) => Promise<unknown>;
-  onRestore: (version: number, currentState: string) => Promise<unknown>;
-  isRestoring: boolean;
-}) {
   if (isLoading) {
     return (
       <div className="flex flex-col gap-2">
@@ -119,7 +69,7 @@ export function StackStateHistoryView({
     );
   }
   if (error || !data) {
-    return <SdkLoadError title="Could not load state history" error={error} onRetry={onRetry} />;
+    return <SdkLoadError title="Could not load state history" error={error} onRetry={() => void refetch()} />;
   }
 
   const pageCount = Math.max(1, Math.ceil(data.total / data.pageSize));
@@ -153,9 +103,9 @@ export function StackStateHistoryView({
               displayPath={displayPath}
               workspaceKind={workspaceKind}
               canRestore={data.canRestore}
-              onDownload={onDownload}
-              onRestore={onRestore}
-              isRestoring={isRestoring}
+              onDownload={(version) => download.mutateAsync(version)}
+              onRestore={(version, currentState) => restore.mutateAsync({ version, currentState })}
+              isRestoring={restore.isPending}
             />
           ))}
         </ol>
@@ -169,7 +119,7 @@ export function StackStateHistoryView({
         page={page}
         pageCount={pageCount}
         pageSize={data.pageSize}
-        onPageChange={onPageChange}
+        onPageChange={setPage}
       />
     </section>
   );
