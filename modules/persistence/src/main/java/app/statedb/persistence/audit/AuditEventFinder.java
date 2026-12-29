@@ -59,7 +59,7 @@ public class AuditEventFinder {
       params.and("targetId", filter.targetId());
     }
     if (filter.target() != null) {
-      where.append(" and lower(targetName) like :target");
+      where.append(" and lower(targetName) like :target escape '\\'");
       params.and("target", like(filter.target()));
     }
     if (filter.actor() != null) {
@@ -106,7 +106,8 @@ public class AuditEventFinder {
   /** Matches actors by email or display name; binds {@code :actor}. */
   static final String ACTOR_MATCH =
       " and actorUserId in (select u.id from User u"
-          + " where lower(u.email) like :actor or lower(u.displayName) like :actor)";
+          + " where lower(u.email) like :actor escape '\\'"
+          + " or lower(u.displayName) like :actor escape '\\')";
 
   static Map<UUID, String> actorNames(List<UUID> actorIds) {
     List<UUID> ids = actorIds.stream().filter(Objects::nonNull).distinct().toList();
