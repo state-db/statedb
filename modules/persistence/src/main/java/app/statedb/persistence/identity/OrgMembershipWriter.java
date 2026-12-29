@@ -23,6 +23,14 @@ public class OrgMembershipWriter {
     requireHuman(role);
     User user = User.findById(userId);
     if (user == null) throw new RequestValidationException("user does not exist");
+    if (ServiceAccountCreator.SERVICE_ISS.equals(user.iss)) {
+      throw new RequestValidationException(
+          "service accounts cannot be added as organization members");
+    }
+    if (user.deactivatedAt != null) {
+      throw new RequestValidationException(
+          "deactivated users cannot be added as organization members");
+    }
     if (OrgMember.findById(new OrgMember.PK(orgId, userId)) != null) {
       throw new RequestValidationException("user is already a member");
     }

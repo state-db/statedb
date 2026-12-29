@@ -5,13 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import app.statedb.app.DatabaseTest;
+import app.statedb.persistence.RequestValidationException;
 import app.statedb.persistence.identity.LastOwnerException;
 import app.statedb.persistence.identity.OrgMember;
 import app.statedb.persistence.identity.OrgMembershipWriter;
 import app.statedb.persistence.identity.Organization;
+import app.statedb.persistence.identity.ServiceAccountCreator;
 import app.statedb.persistence.identity.User;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,6 +63,20 @@ class OrgMembershipWriterTest extends DatabaseTest {
   @Test
   void serviceRoleIsRejected() {
     assertThrows(RuntimeException.class, () -> writer.add(orgId, otherId, OrgMember.Role.service));
+  }
+
+  @Test
+  void serviceAccountIsRejected() {
+    requiringNew().run(() -> User.<User>findById(otherId).iss = ServiceAccountCreator.SERVICE_ISS);
+    assertThrows(
+        RequestValidationException.class, () -> writer.add(orgId, otherId, OrgMember.Role.member));
+  }
+
+  @Test
+  void deactivatedUserIsRejected() {
+    requiringNew().run(() -> User.<User>findById(otherId).deactivatedAt = Instant.now());
+    assertThrows(
+        RequestValidationException.class, () -> writer.add(orgId, otherId, OrgMember.Role.member));
   }
 
   private static UUID user(String sub) {
