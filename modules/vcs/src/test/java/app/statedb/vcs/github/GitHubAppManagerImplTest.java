@@ -110,6 +110,19 @@ class GitHubAppManagerImplTest {
   }
 
   @Test
+  void rejectsInvalidOrganizationName() {
+    assertThrows(
+        RequestValidationException.class,
+        () -> manager.manifest(URI.create("https://db.example/"), "csrf-state", "not/valid"));
+  }
+
+  @Test
+  void rejectsInvalidManifestCode() {
+    assertThrows(RequestValidationException.class, () -> manager.completeManifest(null));
+    assertThrows(RequestValidationException.class, () -> manager.completeManifest("too-short"));
+  }
+
+  @Test
   void manifestConversionKeepsOAuthCredentialsForEncryptedStorage() {
     manager.completeManifest("abcdefghijklmnopqrstuvwxyz123456");
     assertEquals("PRIVATE-KEY-FROM-GITHUB", registrations.replacement.privateKeyPem());

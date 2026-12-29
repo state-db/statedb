@@ -81,7 +81,8 @@ public class GitHubAppManagerImpl implements GitHubAppManager {
     if (githubOrganization != null && !githubOrganization.isBlank()) {
       String organization = githubOrganization.strip();
       if (!ORGANIZATION.matcher(organization).matches()) {
-        throw new IllegalArgumentException("GitHub organization is not a valid account name");
+        throw new app.statedb.persistence.RequestValidationException(
+            "GitHub organization is not a valid account name");
       }
       path = "/organizations/" + organization + "/settings/apps/new";
     }
@@ -109,7 +110,8 @@ public class GitHubAppManagerImpl implements GitHubAppManager {
   @Override
   public AppStatus completeManifest(String code) {
     if (code == null || !MANIFEST_CODE.matcher(code).matches()) {
-      throw new IllegalArgumentException("GitHub manifest code is invalid");
+      throw new app.statedb.persistence.RequestValidationException(
+          "GitHub manifest code is invalid");
     }
     HttpRequest request =
         baseRequest(apiBase.resolve("/app-manifests/" + code + "/conversions"))
