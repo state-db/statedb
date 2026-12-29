@@ -1541,6 +1541,31 @@ describe("Run detail workspace", () => {
     expect(screen.getByText("Following live output")).toBeTruthy();
   });
 
+  test("heads a diagnostic for a resource without a step with its type and name", async () => {
+    const urn =
+      "urn:pulumi:prod::platform::acme:web:Site$aws:s3/bucket:Bucket::site-logs";
+    await renderRun({
+      initialTab: "log",
+      eventFeed: {
+        events: [
+          {
+            sequence: 1,
+            kind: "diagnostic",
+            severity: "warning",
+            payload: { diagnosticEvent: { urn, message: "bucket ACL is deprecated" } },
+          },
+        ],
+        phase: "ready",
+        error: null,
+      },
+    });
+
+    const logText = screen.getByRole("region", { name: "Run log output" }).textContent ?? "";
+    expect(logText).toContain("aws:s3/bucket:Bucket (site-logs):");
+    expect(logText).not.toContain("pulumi:pulumi:Stack:");
+    expect(logText).not.toContain("acme:web:Site");
+  });
+
   test("useRunEvents drains multiple pages, preserves buffer on error, retries from cursor, and serializes final drain", async () => {
     const calls: { after: number; aborted?: boolean }[] = [];
     let failSecondPage = true;
