@@ -1,5 +1,6 @@
 package app.statedb.persistence.lock;
 
+import app.statedb.persistence.DatabaseClock;
 import app.statedb.persistence.PersistenceIds;
 import app.statedb.persistence.stack.CompactionJob;
 import app.statedb.persistence.stack.Stack;
@@ -13,9 +14,9 @@ import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.jboss.logging.Logger;
@@ -179,7 +180,7 @@ public class StackLockAcquirer {
 
     Object[] row = rows.get(0);
     UUID returnedLeaseId = (UUID) row[0];
-    Instant expiresAt = toInstant(row[1]);
+    Instant expiresAt = Objects.requireNonNull(DatabaseClock.toInstant(row[1]));
 
     UUID abandonedUpdateId = Stack.<Stack>findById(stackId).activeUpdateId;
     if (abandonedUpdateId != null && !abandonedUpdateId.equals(updateId)) {
@@ -206,13 +207,5 @@ public class StackLockAcquirer {
 
     return Optional.of(
         new Lease(returnedLeaseId, plaintextToken, lockConfig.leaseTtl(), expiresAt));
-  }
-
-  // Hibernate's native-query timestamptz mapping varies across versions; accept either.
-  private static Instant toInstant(Object value) {
-    if (value instanceof Instant i) return i;
-    if (value instanceof OffsetDateTime o) return o.toInstant();
-    if (value instanceof java.sql.Timestamp t) return t.toInstant();
-    throw new IllegalStateException("unexpected timestamp type: " + value.getClass());
   }
 }

@@ -1,5 +1,6 @@
 package app.statedb.persistence.update;
 
+import app.statedb.persistence.DatabaseClock;
 import app.statedb.persistence.events.UpdateEvent;
 import app.statedb.persistence.stack.StackListFinder;
 import app.statedb.persistence.vcs.CiRunLinks;
@@ -9,9 +10,7 @@ import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import jakarta.persistence.Tuple;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -245,8 +244,8 @@ public class RecentUpdatesFinder {
               row.get("message", String.class),
               toUuid(row.get("started_by_user_id")),
               toUuid(row.get("started_by_api_token_id")),
-              toInstant(row.get("started_at")),
-              toInstant(row.get("ended_at")),
+              DatabaseClock.toInstant(row.get("started_at")),
+              DatabaseClock.toInstant(row.get("ended_at")),
               parsePositiveLong(row.get("pr_number", String.class)),
               CiRunLinks.githubRepository(
                   row.get("host", String.class),
@@ -288,22 +287,6 @@ public class RecentUpdatesFinder {
       return uuid;
     }
     return UUID.fromString(value.toString());
-  }
-
-  private static Instant toInstant(Object value) {
-    if (value == null) {
-      return null;
-    }
-    if (value instanceof Instant instant) {
-      return instant;
-    }
-    if (value instanceof OffsetDateTime odt) {
-      return odt.toInstant();
-    }
-    if (value instanceof Timestamp ts) {
-      return ts.toInstant();
-    }
-    throw new IllegalStateException("Unexpected timestamp type: " + value.getClass().getName());
   }
 
   private static Long parsePositiveLong(String value) {
