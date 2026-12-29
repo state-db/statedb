@@ -35,6 +35,7 @@ import {
   type ResourceDisplayRow,
   type RunEventFeedState,
 } from "@/components/run/run-model";
+import { resourceName, resourceType } from "@/components/stack/stack-model";
 import { SdkLoadError, SdkSegmentedTabs } from "@/components/sdk/controls";
 import { focusRing, sdkButtonClass } from "@/components/sdk/styles";
 import type { RunChanges, RunEvent } from "@/lib/api";
@@ -138,11 +139,10 @@ export function RunLogPanel({
   // Grouped by resource in display order like the CLI's Diagnostics section;
   // stack-level messages and program output belong to the stack.
   const diagnosticGroups = useMemo(() => {
-    const rowUrns = new Set(rows.map((row) => row.urn));
     const groups = new Map<string, RunEvent[]>();
     for (const event of visibleMessages) {
       const urn = diagnosticUrn(event);
-      const key = urn && rowUrns.has(urn) ? urn : urn || rootRow?.urn || "";
+      const key = urn || rootRow?.urn || "";
       const list = groups.get(key);
       if (list) list.push(event);
       else groups.set(key, [event]);
@@ -151,7 +151,7 @@ export function RunLogPanel({
     return [...groups.entries()].sort(
       ([a], [b]) => (order.get(a) ?? -1) - (order.get(b) ?? -1),
     );
-  }, [rootRow, rows, tree, visibleMessages]);
+  }, [rootRow, tree, visibleMessages]);
 
   const rowMessageCounts = useMemo(() => {
     const counts = new Map<string, MessageCounts>();
@@ -334,7 +334,11 @@ export function RunLogPanel({
                     <div key={urn || "stack"} className="mb-4 last:mb-0">
                       <div className="text-(--tide-lit)">
                         {"  "}
-                        {row ? `${row.type} (${row.name}):` : "pulumi:pulumi:Stack:"}
+                        {row
+                          ? `${row.type} (${row.name}):`
+                          : urn
+                            ? urnHeader(urn)
+                            : "pulumi:pulumi:Stack:"}
                       </div>
                       {grouped.map((event) => (
                         <MessageLines key={event.sequence} event={event} preview={preview} />
@@ -388,6 +392,13 @@ export function RunLogPanel({
       </div>
     </section>
   );
+}
+
+function urnHeader(urn: string): string {
+  if (!urn.includes("::")) return `${urn}:`;
+  // A child's URN type is "parentType$type"; step rows show only the last one.
+  const type = resourceType({ urn }).split("$").pop();
+  return `${type} (${resourceName({ urn })}):`;
 }
 
 function LogBlock({ title, children }: { title: string; children: ReactNode }) {
