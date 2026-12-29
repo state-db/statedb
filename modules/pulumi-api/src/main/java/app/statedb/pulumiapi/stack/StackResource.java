@@ -6,9 +6,8 @@ import app.statedb.persistence.authz.Authorize;
 import app.statedb.persistence.authz.AuthorizedResource;
 import app.statedb.persistence.authz.CurrentPrincipal;
 import app.statedb.persistence.authz.PulumiStackEntityLoader;
+import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackDeleter;
-import app.statedb.persistence.stack.StackHead;
-import app.statedb.persistence.stack.StackHeadFinder;
 import app.statedb.persistence.stack.StackImporter;
 import app.statedb.persistence.stack.StackNotFoundException;
 import app.statedb.persistence.stack.StackRef;
@@ -36,8 +35,6 @@ import java.util.UUID;
 @Path("/pulumi/api/stacks/{org}/{project}/{stack}")
 public class StackResource {
 
-  @Inject StackHeadFinder finder;
-
   @Inject AuthorizedResource authorized;
 
   @Inject StackDeleter deleter;
@@ -55,19 +52,18 @@ public class StackResource {
   @Produces(MediaType.APPLICATION_JSON)
   public StackDto get() {
     StackRef ref = authorized.subject(StackRef.class);
-    StackHead head =
-        finder
-            .find(ref)
+    Stack stack =
+        Stack.<Stack>findByIdOptional(ref.stackId())
             .orElseThrow(
                 () ->
                     new StackNotFoundException(ref.orgName(), ref.projectName(), ref.stackName()));
     return new StackDto(
-        head.activeUpdate(),
+        ref.activeUpdateId() == null ? "" : ref.activeUpdateId().toString(),
         null,
-        head.orgName(),
-        head.projectName(),
-        head.stackName(),
-        head.tags());
+        ref.orgName(),
+        ref.projectName(),
+        ref.stackName(),
+        stack.tags == null ? Map.of() : stack.tags);
   }
 
   @DELETE
