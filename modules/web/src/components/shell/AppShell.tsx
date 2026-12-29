@@ -27,6 +27,7 @@ import {
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { BrandMark } from "@/components/brand/BrandMark";
+import { CliHelpDrawer } from "@/components/console/CliSetupGuide";
 import { SdkSkeleton } from "@/components/sdk/controls";
 import {
   focusRing,
@@ -108,7 +109,8 @@ export function AppShell() {
           <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
             {!desktop && <NavigationDrawer user={user} />}
             <ConsoleBreadcrumb />
-            <div className="ml-auto">
+            <div className="ml-auto flex items-center gap-1">
+              <CliHelpDrawer org={selectedOrg} />
               <UserMenu user={user} />
             </div>
           </header>

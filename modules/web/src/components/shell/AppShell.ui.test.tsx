@@ -54,6 +54,7 @@ function renderShell({
   path = "/console",
   orgs = [adminOrg("acme"), adminOrg("beta")],
   terraformProjects = {},
+  publicBaseUrl = null,
 }: {
   user: CurrentUser;
   desktop: boolean;
@@ -61,10 +62,12 @@ function renderShell({
   orgs?: AdminOrganization[];
   /** Terraform projects by organization. */
   terraformProjects?: Record<string, TerraformProject[]>;
+  publicBaseUrl?: string | null;
 }) {
   setMediaMatches((query) => desktop && query === DESKTOP_QUERY);
   spyOn(api.user, "get").mockImplementation(() => Promise.resolve(user));
   spyOn(api.admin.orgs, "list").mockImplementation(() => Promise.resolve(orgs));
+  spyOn(api.cliConnection, "get").mockImplementation(() => Promise.resolve({ publicBaseUrl }));
   spyOn(api.terraformProjects, "list").mockImplementation((org) => Promise.resolve(terraformProjects[org] ?? []));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { router, Provider } = createTestRouter(
@@ -284,5 +287,43 @@ describe("AppShell", () => {
     await userEvent.click(screen.getByRole("button", { name: "Account: admin@example.com" }));
     expect(await screen.findByRole("menuitem", { name: "Light mode" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeTruthy();
+  });
+
+  test("shows CLI setup with the configured public URL from the header", async () => {
+    const router = renderShell({ user: DEVELOPER, desktop: true, publicBaseUrl: "https://statedb.example.com/" });
+    await screen.findByRole("navigation", { name: "Console" });
+
+    const opened = await agent.act({ steps: [{ ref: "Show CLI setup", action: "press" }] });
+    expect(opened.ok, opened.error?.message).toBe(true);
+    const drawer = await screen.findByRole("dialog", { name: "Connect a CLI" });
+    await waitFor(() =>
+      expect(drawer.textContent).toContain("export PULUMI_BACKEND_URL=https://statedb.example.com/pulumi"),
+    );
+    expect(drawer.textContent).toContain("export PULUMI_CONSOLE_DOMAIN=statedb.example.com");
+    assertEveryControlNamed();
+
+    const pick = await agent.act({ steps: [{ ref: "Choose your tool", action: "setValue", args: ["terraform"] }] });
+    expect(pick.ok, pick.error?.message).toBe(true);
+    await within(drawer).findByRole("list", { name: "Terraform setup steps" });
+    expect(drawer.textContent).toContain("terraform login statedb.example.com");
+    expect(drawer.textContent).toContain('hostname     = "statedb.example.com"');
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect a CLI" })).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show CLI setup" })),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Show CLI setup" }));
+    await screen.findByRole("dialog", { name: "Connect a CLI" });
+    const followed = await agent.act({
+      steps: [
+        { ref: "Choose your tool", action: "setValue", args: ["pulumi"] },
+        { ref: "Open tokens", action: "press" },
+      ],
+    });
+    expect(followed.ok, followed.error?.message).toBe(true);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/console/account/tokens"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect a CLI" })).toBeNull());
   });
 });

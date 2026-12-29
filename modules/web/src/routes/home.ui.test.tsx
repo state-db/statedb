@@ -108,6 +108,7 @@ function mockApi({
     directory instanceof Error ? Promise.reject(directory) : Promise.resolve(directory),
   );
   spyOn(api.workspaces, "recentUpdates").mockImplementation(() => Promise.resolve(recent));
+  spyOn(api.cliConnection, "get").mockImplementation(() => Promise.resolve({ publicBaseUrl: null }));
   spyOn(api.workspaces, "list").mockImplementation((filters) => {
     const items = filters?.project === "network" ? NETWORK_STACKS : [...NETWORK_STACKS, stack("scratch", "sandbox")];
     return Promise.resolve({ items, page: 1, pageSize: 25, total: items.length });
@@ -400,14 +401,15 @@ describe("Home page", () => {
 
     const labels = namedControls();
     for (const label of [
+      "Copy shell profile lines",
       "Copy login command",
-      "Copy console domain export",
       "Copy pulumi up command",
       "Open tokens",
     ]) {
       expect(labels).toContain(label);
     }
-    expect(screen.getByText(/pulumi login http:\/\/localhost:5173\/pulumi/)).toBeTruthy();
+    expect(document.body.textContent).toContain("export PULUMI_BACKEND_URL=http://localhost:5173/pulumi");
+    expect(document.body.textContent).toContain("export PULUMI_CONSOLE_DOMAIN=localhost:5173");
   });
 
   test("places Terraform workspaces under their repository", async () => {

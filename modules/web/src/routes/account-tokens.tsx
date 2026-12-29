@@ -17,6 +17,7 @@ import {
 } from "@/components/sdk/controls";
 import { sdkButtonClass, sdkCardClass } from "@/components/sdk/styles";
 import { terraformCredentialsBlock, terraformTokenVariable } from "@/components/stack/stack-model";
+import { useCliEndpoints } from "@/hooks/useCliEndpoints";
 import { api, type ApiToken } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +25,8 @@ const TOKENS_KEY = ["tokens"] as const;
 
 export function AccountTokensPage() {
   const queryClient = useQueryClient();
+  const { pulumiUrl, host } = useCliEndpoints();
+  const tokenVariable = terraformTokenVariable(host);
   const [rawToken, setRawToken] = useState<string | null>(null);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
   const query = useQuery({
@@ -144,13 +147,16 @@ export function AccountTokensPage() {
         <div className="flex flex-col gap-1">
           <h2 id="cli-token-use" className="font-semibold">Use a CLI token</h2>
           <p className="text-sm text-muted-foreground">
-            Export the token you copied, then connect Pulumi to this statedb instance.
+            Add these lines to your shell profile (<code className="font-mono">~/.zshrc</code> or{" "}
+            <code className="font-mono">~/.bashrc</code>) so Pulumi uses this statedb instance and prints links to
+            this console.
           </p>
         </div>
+        <Command value={`export PULUMI_BACKEND_URL=${pulumiUrl}\nexport PULUMI_CONSOLE_DOMAIN=${host}`} />
+        <p className="text-sm text-muted-foreground">Then export the token you copied in your shell and log in.</p>
         <div className="flex flex-col gap-3">
           <Command value="export PULUMI_ACCESS_TOKEN=<your-token>" />
-          <Command value={`pulumi login ${window.location.origin}/pulumi`} />
-          <Command value={`export PULUMI_CONSOLE_DOMAIN=${window.location.host}`} />
+          <Command value="pulumi login" />
         </div>
       </section>
 
@@ -162,12 +168,12 @@ export function AccountTokensPage() {
           </p>
         </div>
         <div className="flex flex-col gap-3">
-          <Command value={`terraform login ${window.location.host}`} />
-          <Command value={`tofu login ${window.location.host}`} />
-          {terraformTokenVariable(window.location.host) ? (
-            <Command value={`export ${terraformTokenVariable(window.location.host)}=<your-token>`} />
+          <Command value={`terraform login ${host}`} />
+          <Command value={`tofu login ${host}`} />
+          {tokenVariable ? (
+            <Command value={`export ${tokenVariable}=<your-token>`} />
           ) : (
-            <Command value={terraformCredentialsBlock(window.location.host)} />
+            <Command value={terraformCredentialsBlock(host)} />
           )}
         </div>
       </section>
@@ -224,7 +230,7 @@ function Expiry({ value }: { value: string }) {
 
 function Command({ value }: { value: string }) {
   return (
-    <code className="overflow-x-auto rounded-md border bg-muted px-3 py-2 font-mono text-sm">
+    <code className="overflow-x-auto rounded-md border bg-muted px-3 py-2 font-mono text-sm whitespace-pre">
       {value}
     </code>
   );
