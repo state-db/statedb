@@ -8,7 +8,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createAgent } from "@ui-sdk/react/agent";
 import { toast } from "@ui-sdk/react/toast";
@@ -231,7 +231,10 @@ async function renderStack({
   onDeleteStack?: () => void;
   onSetRepository?: (link: RepositoryLink) => Promise<unknown>;
 } = {}) {
+  let showDetail: (next: StackDetail) => void = () => {};
   function Harness() {
+    const [current, setCurrent] = useState(detail);
+    showDetail = setCurrent;
     const [tab, setTab] = useState<StackTab>(initialTab);
     const [kind, setKind] = useState("all");
     const [status, setStatus] = useState("all");
@@ -243,7 +246,7 @@ async function renderStack({
 
     return (
       <StackDetailView
-        detail={detail}
+        detail={current}
         tab={tab}
         onTabChange={setTab}
         isAdmin={isAdmin}
@@ -286,7 +289,8 @@ async function renderStack({
   ));
   render(<Provider />);
   await screen.findByRole("heading", { name: "prod" });
-  return { onSelectStack, onForceUnlock, onCompact, onDeleteStack, router };
+  const rerender = (next: StackDetail) => act(() => showDetail(next));
+  return { onSelectStack, onForceUnlock, onCompact, onDeleteStack, router, rerender };
 }
 
 function assertEveryControlNamed() {
@@ -859,17 +863,13 @@ describe("Stack detail workspace", () => {
 
   test("lets a user who can rename the workspace edit its repository", async () => {
     const onSetRepository = mock((link: RepositoryLink) => Promise.resolve(link));
-    await renderStack({
-      initialTab: "settings",
-      isAdmin: false,
-      detail: makeStackDetail({
-        kind: "tofu",
-        project: "default",
-        canRename: true,
-        tags: { "vcs:owner": "acme", "vcs:repo": "infra" },
-      }),
-      onSetRepository,
+    const detail = makeStackDetail({
+      kind: "tofu",
+      project: "default",
+      canRename: true,
+      tags: { "vcs:owner": "acme", "vcs:repo": "infra" },
     });
+    const { rerender } = await renderStack({ initialTab: "settings", isAdmin: false, detail, onSetRepository });
     expect(document.body.textContent).toContain("at the repository root");
     expect(JSON.stringify(agent.snapshot())).not.toContain("Delete stack");
 
@@ -892,6 +892,13 @@ describe("Stack detail workspace", () => {
     await waitFor(() =>
       expect(onSetRepository).toHaveBeenCalledWith({ repository: "acme/network", directory: "cloud/prod" }),
     );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    rerender({ ...detail, tags: { "vcs:owner": "acme", "vcs:repo": "network", "vcs:root": "cloud/prod" } });
+    const reopened = await agentAct([{ ref: "Edit repository of prod", action: "click" }]);
+    expect(reopened.ok, reopened.error?.message).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("GitHub repository").value).toBe("acme/network");
+    expect(screen.getByLabelText<HTMLInputElement>("Directory in the repository").value).toBe("cloud/prod");
   });
 
   test("hides the repository editor from a user who cannot rename the workspace", async () => {

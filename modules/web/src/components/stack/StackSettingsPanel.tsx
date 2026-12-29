@@ -196,7 +196,7 @@ function EditRepository({
       submitLabel="Save repository"
       pending={pending}
       onOpenChange={(open) => {
-        if (!open) {
+        if (open) {
           setRepository(linked);
           setDirectory(detail.tags["vcs:root"] ?? "");
           setSubmitted(false);
