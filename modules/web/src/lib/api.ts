@@ -34,6 +34,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Marks this as a fetch() so quarkus-oidc answers an expired session with 499
   // instead of a redirect to the IdP that this cross-origin fetch can't follow.
   headers.set("X-Requested-With", "XMLHttpRequest");
+  // Identifies a console bundle whose HTML shells are sent no-store so the
+  // backend can clear stale pre-0.3.0 browser caches when an older bundle calls /api/*.
+  headers.set("X-StateDB-Console", "1");
 
   try {
     const res = await fetch(`${BASE}${path}`, {
@@ -668,7 +671,10 @@ export interface RunEventsPage {
 async function breakGlassLogin(password: string): Promise<void> {
   const res = await fetch("/api/auth/local", {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      "X-StateDB-Console": "1",
+    },
     body: new URLSearchParams({ username: "admin", password }),
   });
   if (res.status === 401) {

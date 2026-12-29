@@ -55,6 +55,7 @@ describe("api request", () => {
     const headers = stubFetch(200);
     await api.user.get();
     expect(headers()?.get("X-Requested-With")).toBe("XMLHttpRequest");
+    expect(headers()?.get("X-StateDB-Console")).toBe("1");
   });
 });
 

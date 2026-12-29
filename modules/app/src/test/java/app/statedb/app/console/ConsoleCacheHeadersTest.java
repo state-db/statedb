@@ -1,6 +1,7 @@
 package app.statedb.app.console;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 class ConsoleCacheHeadersTest {
 
   private static final String FUTURE = "Fri, 01 Jan 2100 00:00:00 GMT";
+  private static final String SHELL_COOKIE = "state-db-shell";
 
   @Test
   void theShellIsNeverStoredOnDirectRequestsOrDeepLinks() {
@@ -31,8 +33,45 @@ class ConsoleCacheHeadersTest {
   }
 
   @Test
+  void firstShellLoadClearsStaleCacheAndSetsMarkerCookie() {
+    page("/console")
+        .then()
+        .statusCode(200)
+        .header("Cache-Control", equalTo("no-store"))
+        .header("Clear-Site-Data", equalTo("\"cache\""))
+        .header(
+            "Set-Cookie",
+            allOf(
+                containsString("state-db-shell=1"),
+                containsString("Path=/"),
+                containsString("HttpOnly"),
+                containsString("SameSite=Lax")))
+        .body(containsString("<div id=\"root\">"));
+  }
+
+  @Test
+  void shellLoadWithMarkerCookieSkipsCacheClearAndSetCookie() {
+    given()
+        .accept("text/html")
+        .cookie(SHELL_COOKIE, "1")
+        .when()
+        .get("/console")
+        .then()
+        .statusCode(200)
+        .header("Cache-Control", equalTo("no-store"))
+        .header("Clear-Site-Data", nullValue())
+        .header("Set-Cookie", nullValue())
+        .body(containsString("<div id=\"root\">"));
+  }
+
+  @Test
   void aDottedConsolePathGetsTheShellWhileAMissingAssetIsNotFound() {
     page("/console/acme/shop/dev.us")
+        .then()
+        .statusCode(200)
+        .header("Cache-Control", equalTo("no-store"))
+        .body(containsString("<div id=\"root\">"));
+    page("/console/acme/app/prod-abcd1234.us")
         .then()
         .statusCode(200)
         .header("Cache-Control", equalTo("no-store"))
@@ -57,11 +96,67 @@ class ConsoleCacheHeadersTest {
   }
 
   @Test
+  void staleConsoleFetchClearsCacheWhileCurrentBundleDoesNot() {
+    given()
+        .header("X-Requested-With", "XMLHttpRequest")
+        .when()
+        .get("/api/auth/providers")
+        .then()
+        .statusCode(200)
+        .header("Clear-Site-Data", equalTo("\"cache\""))
+        .header("Set-Cookie", nullValue());
+
+    given()
+        .header("X-Requested-With", "XMLHttpRequest")
+        .header("X-StateDB-Console", "1")
+        .when()
+        .get("/api/auth/providers")
+        .then()
+        .statusCode(200)
+        .header("Clear-Site-Data", nullValue())
+        .header("Set-Cookie", nullValue());
+
+    given()
+        .when()
+        .get("/api/auth/providers")
+        .then()
+        .statusCode(200)
+        .header("Clear-Site-Data", nullValue())
+        .header("Set-Cookie", nullValue());
+  }
+
+  @Test
+  void browserAuthRouteClearsCacheUntilShellCookieIsPresent() {
+    given()
+        .redirects()
+        .follow(false)
+        .when()
+        .get("/api/auth/logout")
+        .then()
+        .statusCode(303)
+        .header("Clear-Site-Data", equalTo("\"cache\""))
+        .header("Set-Cookie", nullValue());
+
+    given()
+        .redirects()
+        .follow(false)
+        .cookie(SHELL_COOKIE, "1")
+        .when()
+        .get("/api/auth/logout")
+        .then()
+        .statusCode(303)
+        .header("Clear-Site-Data", nullValue())
+        .header("Set-Cookie", nullValue());
+  }
+
+  @Test
   void aFileWithoutAHashInItsNameIsNotStored() {
     page("/THIRD-PARTY-NOTICES.txt")
         .then()
         .statusCode(200)
-        .header("Cache-Control", equalTo("no-store"));
+        .header("Cache-Control", equalTo("no-store"))
+        .header("Clear-Site-Data", nullValue())
+        .header("Set-Cookie", nullValue());
   }
 
   @Test
@@ -70,7 +165,9 @@ class ConsoleCacheHeadersTest {
         .then()
         .statusCode(200)
         .header("Cache-Control", containsString("immutable"))
-        .header("Cache-Control", not(containsString("no-store")));
+        .header("Cache-Control", not(containsString("no-store")))
+        .header("Clear-Site-Data", nullValue())
+        .header("Set-Cookie", nullValue());
   }
 
   @Test
@@ -83,6 +180,8 @@ class ConsoleCacheHeadersTest {
           .then()
           .statusCode(anyOf(equalTo(200), equalTo(204)))
           .header("Cache-Control", not(equalTo("no-store")))
+          .header("Clear-Site-Data", nullValue())
+          .header("Set-Cookie", nullValue())
           .body(not(containsString("<div id=\"root\">")));
     }
   }
