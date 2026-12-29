@@ -173,6 +173,45 @@ class LocalGlassLoginTest extends DatabaseTest {
   }
 
   @Test
+  void conflictingProviderWritesAre400() {
+    String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
+    createProvider(cookie, "first", "https://first.invalid", "first-client").then().statusCode(200);
+    String id =
+        createProvider(cookie, "second", "https://second.invalid", "second-client")
+            .then()
+            .statusCode(200)
+            .extract()
+            .path("id");
+
+    createProvider(cookie, "first", "https://third.invalid", "third-client").then().statusCode(400);
+    createProvider(cookie, "third", "https://first.invalid", "first-client").then().statusCode(400);
+    for (Map<String, String> change :
+        List.of(
+            Map.of("name", "first"),
+            Map.of("issuerUrl", "https://first.invalid", "clientId", "first-client"))) {
+      given()
+          .cookie(COOKIE, cookie)
+          .contentType("application/json")
+          .body(change)
+          .when()
+          .patch("/api/admin/providers/" + id)
+          .then()
+          .statusCode(400);
+    }
+  }
+
+  private static Response createProvider(
+      String cookie, String name, String issuerUrl, String clientId) {
+    return given()
+        .cookie(COOKIE, cookie)
+        .contentType("application/json")
+        .body(
+            Map.of("name", name, "issuerUrl", issuerUrl, "clientId", clientId, "clientSecret", "s"))
+        .when()
+        .post("/api/admin/providers");
+  }
+
+  @Test
   void enabledProviderClosesGateAndKillsExistingSessions() {
     String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
     requiringNew()

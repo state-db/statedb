@@ -58,7 +58,6 @@ public class OidcProvidersResource {
     OidcProvider provider = new OidcProvider();
     apply(provider, body, true);
     requireRuntimeName(provider.name);
-    requireUnique(provider, null);
     persist(provider);
     return dto(provider);
   }
@@ -74,7 +73,6 @@ public class OidcProvidersResource {
     }
     apply(provider, body, false);
     requireRuntimeName(provider.name);
-    requireUnique(provider, provider.id);
     persist(provider);
     return dto(provider);
   }
@@ -107,31 +105,6 @@ public class OidcProvidersResource {
   private void requireRuntimeName(String name) {
     if (isBootstrapName(name)) {
       throw new ForbiddenException("the env-managed provider name is reserved");
-    }
-  }
-
-  private void requireUnique(OidcProvider provider, UUID exceptId) {
-    if (exceptId == null) {
-      if (OidcProvider.count("name", provider.name) > 0) {
-        throw new BadRequestException("a provider with that name already exists");
-      }
-      if (OidcProvider.count(
-              "issuerUrl = ?1 and clientId = ?2", provider.issuerUrl, provider.clientId)
-          > 0) {
-        throw new BadRequestException("that issuer URL and client ID are already registered");
-      }
-      return;
-    }
-    if (OidcProvider.count("name = ?1 and id <> ?2", provider.name, exceptId) > 0) {
-      throw new BadRequestException("a provider with that name already exists");
-    }
-    if (OidcProvider.count(
-            "issuerUrl = ?1 and clientId = ?2 and id <> ?3",
-            provider.issuerUrl,
-            provider.clientId,
-            exceptId)
-        > 0) {
-      throw new BadRequestException("that issuer URL and client ID are already registered");
     }
   }
 
@@ -183,8 +156,6 @@ public class OidcProvidersResource {
     }
     if (!blank(body.clientSecret)) {
       provider.clientSecret = body.clientSecret;
-    } else if (creating) {
-      throw new BadRequestException("clientSecret must not be blank");
     }
     if (body.scopes != null) {
       List<String> scopes =
