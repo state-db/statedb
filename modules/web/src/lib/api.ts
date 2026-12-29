@@ -918,10 +918,6 @@ export const api = {
       if (leaf.page) params.set("page", String(leaf.page));
       return request<WorkspacePage>(`/workspaces/terraform-leaf?${params.toString()}`);
     },
-    summary: (org?: string) => {
-      const query = org ? `?org=${encodeURIComponent(org)}` : "";
-      return request<WorkspaceOverview>(`/workspaces/summary${query}`);
-    },
     move: (org: string, workspace: string, project: string) =>
       request<void>(
         `/workspaces/${encodeURIComponent(org)}/-/${encodeURIComponent(workspace)}/project`,

@@ -174,15 +174,6 @@ public class WorkspacesResource {
   }
 
   @GET
-  @Path("/summary")
-  @Produces(MediaType.APPLICATION_JSON)
-  public WorkspaceSummaryResponse summary(@QueryParam("org") String org) {
-    WorkspaceListFinder.WorkspaceOverview overview =
-        workspaceListFinder.overview(currentPrincipal.get().userId(), org);
-    return toSummaryResponse(overview);
-  }
-
-  @GET
   @Path("/directory")
   @Produces(MediaType.APPLICATION_JSON)
   public WorkspaceDirectoryResponse directory(@QueryParam("org") String org) {
