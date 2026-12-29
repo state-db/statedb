@@ -1,9 +1,8 @@
 package app.statedb.persistence.tofu;
 
+import app.statedb.persistence.DatabaseClock;
 import jakarta.enterprise.context.ApplicationScoped;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -80,17 +79,11 @@ public class TofuStateVersionFinder {
                 ((Number) r[3]).longValue(),
                 (String) r[4],
                 (String) r[5],
-                instant(r[6]),
+                DatabaseClock.toInstant(r[6]),
                 r[7] == null ? null : ((Number) r[7]).intValue(),
                 (byte[]) r[8]));
       }
     }
     return new Page(items, rows.isEmpty() ? 0 : ((Number) rows.get(0)[0]).longValue());
-  }
-
-  private static Instant instant(Object value) {
-    if (value instanceof OffsetDateTime time) return time.toInstant();
-    if (value instanceof Timestamp time) return time.toInstant();
-    return (Instant) value;
   }
 }

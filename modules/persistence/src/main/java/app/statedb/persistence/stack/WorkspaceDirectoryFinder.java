@@ -1,14 +1,13 @@
 package app.statedb.persistence.stack;
 
+import app.statedb.persistence.DatabaseClock;
 import app.statedb.persistence.drift.DriftStatusFinder;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import jakarta.persistence.Tuple;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -200,7 +199,7 @@ public class WorkspaceDirectoryFinder {
               row.get("org_name", String.class),
               row.get("project_name", String.class),
               row.get("project_kind", String.class),
-              toInstant(row.get("project_created_at")),
+              DatabaseClock.toInstant(row.get("project_created_at")),
               row.get("vcs_kind", String.class),
               row.get("vcs_owner", String.class),
               row.get("vcs_repo", String.class),
@@ -211,7 +210,7 @@ public class WorkspaceDirectoryFinder {
               row.get("running_count", Number.class).longValue(),
               row.get("failed_count", Number.class).longValue(),
               row.get("drifted_count", Number.class).longValue(),
-              toInstant(row.get("last_activity_at")),
+              DatabaseClock.toInstant(row.get("last_activity_at")),
               List.of(),
               List.of()));
     }
@@ -275,7 +274,7 @@ public class WorkspaceDirectoryFinder {
       return new TerraformWorkspaceRow(
           row.get("org_name", String.class),
           row.get("project_name", String.class),
-          toInstant(row.get("project_created_at")),
+          DatabaseClock.toInstant(row.get("project_created_at")),
           row.get("stack_name", String.class),
           row.get("vcs_kind", String.class),
           row.get("vcs_owner", String.class),
@@ -286,7 +285,7 @@ public class WorkspaceDirectoryFinder {
           Boolean.TRUE.equals(row.get("is_running")),
           Boolean.TRUE.equals(row.get("is_failed")),
           Boolean.TRUE.equals(row.get("is_drifted")),
-          toInstant(row.get("last_activity_at")));
+          DatabaseClock.toInstant(row.get("last_activity_at")));
     }
 
     boolean linked() {
@@ -444,7 +443,7 @@ public class WorkspaceDirectoryFinder {
               row.get("org_id", UUID.class),
               row.get("org_name", String.class),
               rowProject,
-              toInstant(row.get("project_created_at")),
+              DatabaseClock.toInstant(row.get("project_created_at")),
               row.get("stack_name", String.class),
               Workspace.Kind.tofu,
               row.get("version", Number.class).intValue(),
@@ -499,22 +498,6 @@ public class WorkspaceDirectoryFinder {
       return null;
     }
     return normalized;
-  }
-
-  private static Instant toInstant(Object value) {
-    if (value == null) {
-      return null;
-    }
-    if (value instanceof Instant instant) {
-      return instant;
-    }
-    if (value instanceof OffsetDateTime odt) {
-      return odt.toInstant();
-    }
-    if (value instanceof Timestamp ts) {
-      return ts.toInstant();
-    }
-    throw new IllegalStateException("Unexpected timestamp type: " + value.getClass().getName());
   }
 
   public record ProjectDirectoryEntry(
