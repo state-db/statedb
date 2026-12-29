@@ -133,7 +133,7 @@ grep -F 'DEFAULT_BOOTSTRAP_IMAGE=' deploy/aws/deploy.sh | grep -F 'sha256:4ef4db
   fail "guided deploy does not use the verified bootstrap image index"
 grep -F 'ParameterKey=BootstrapImageReference' deploy/aws/deploy.sh >/dev/null ||
   fail "guided deploy does not pass its bootstrap image override to CloudFormation"
-grep -F 'ParameterKey=AdminSubjects' deploy/aws/deploy.sh >/dev/null ||
+grep -F 'ParameterKey=AdminSubjects,ParameterValue=' deploy/aws/deploy.sh >/dev/null ||
   fail "guided deploy does not pass OIDC administrator subjects to CloudFormation"
 grep -F 'ParameterKey=AdminSubjects,UsePreviousValue=true' deploy/aws/deploy.sh >/dev/null ||
   fail "guided updates do not preserve OIDC administrator subjects by default"
@@ -147,6 +147,18 @@ grep -F 'ROLLBACK_COMPLETE' deploy/aws/deploy.sh >/dev/null ||
   fail "guided deploy does not explain how to recover a rolled-back create"
 grep -F 'cloudformation continue-update-rollback' deploy/aws/deploy.sh >/dev/null ||
   fail "guided deploy does not continue a failed update rollback before retrying"
+grep -F 'cloudformation wait stack-rollback-complete' deploy/aws/deploy.sh >/dev/null ||
+  fail "guided deploy does not wait for a continued rollback to finish"
+if grep -F 'stack-update-rollback-complete' deploy/aws/deploy.sh >/dev/null; then
+  fail "guided deploy uses a waiter the AWS CLI does not provide"
+fi
+grep -E '^[[:space:]]+(REVIEW|\*)_IN_PROGRESS\)' deploy/aws/deploy.sh | head -n 1 | grep -F 'REVIEW_IN_PROGRESS' >/dev/null ||
+  fail "guided deploy does not handle REVIEW_IN_PROGRESS before other in-progress states"
+review_branch=$(sed -n '/^[[:space:]]*REVIEW_IN_PROGRESS)/,/;;/p' deploy/aws/deploy.sh)
+for setting in change_type=CREATE completion_waiter=stack-create-complete; do
+  grep -F "$setting" <<<"$review_branch" >/dev/null ||
+    fail "guided deploy does not set $setting for a stack in REVIEW_IN_PROGRESS"
+done
 grep -F 'cloudformation wait stack-delete-complete' deploy/aws/teardown.sh >/dev/null ||
   fail "guided teardown does not wait for deletion"
 echo "AWS installer conformance passed"
