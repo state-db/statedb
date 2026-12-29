@@ -17,8 +17,10 @@ import app.statedb.persistence.update.StartUpdateRequest;
 import app.statedb.persistence.update.StartedUpdate;
 import app.statedb.persistence.vcs.ReportDelivery;
 import app.statedb.persistence.vcs.ReportDeliveryWorker;
+import app.statedb.persistence.vcs.VcsAppRegistration;
 import app.statedb.persistence.vcs.VcsConnection;
 import app.statedb.testsupport.InMemoryVcs;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import java.time.Instant;
@@ -49,6 +51,7 @@ class ReportDeliveryLifecycleTest extends DatabaseTest {
   @Inject StackLockCanceller canceller;
   @Inject ReportDeliveryWorker worker;
   @Inject InMemoryVcs vcs;
+  @Inject MeterRegistry metrics;
 
   private StackRef stack;
 
@@ -167,6 +170,27 @@ class ReportDeliveryLifecycleTest extends DatabaseTest {
   }
 
   @Test
+  void failureThatDoomsTheTransactionIsStillRecorded() {
+    useGitHubAppWithUndecryptableCredentials();
+    Running run = running("undecryptable", HEAD_1);
+    requiringNew()
+        .run(
+            () ->
+                StackUpdate.<StackUpdate>findById(run.update().updateId()).tags =
+                    Map.of("vcs:kind", "github.com", "vcs:owner", OWNER, "vcs:repo", REPOSITORY));
+    complete(run);
+    double attempts = metrics.counter("statedb.reports.attempts").count();
+    Instant before = Instant.now();
+    assertEquals(0, worker.deliverOnce());
+    ReportDelivery pending = delivery(run.update().updateId());
+    assertEquals("pending", pending.state);
+    assertEquals(1, pending.attempts);
+    assertEquals("Could not decrypt VCS App credentials", pending.lastError);
+    assertTrue(pending.nextAttemptAt.isAfter(before));
+    assertEquals(attempts + 1, metrics.counter("statedb.reports.attempts").count());
+  }
+
+  @Test
   void missingCommitDoesNotAllocateAddonStorage() {
     Running run = running("no-commit", null);
     complete(run);
@@ -279,6 +303,26 @@ class ReportDeliveryLifecycleTest extends DatabaseTest {
     requiringNew().run(() -> worker.enqueue(StackUpdate.findById(run.updateId())));
     assertEquals(1, ReportDelivery.count("updateId", run.updateId()));
     assertEquals(REPOSITORY, delivery(run.updateId()).repositoryName);
+  }
+
+  private void useGitHubAppWithUndecryptableCredentials() {
+    requiringNew()
+        .run(
+            () -> {
+              VcsAppRegistration registration = new VcsAppRegistration();
+              registration.host = "github.com";
+              registration.appId = 1;
+              registration.slug = "state-db";
+              registration.owner = OWNER;
+              registration.htmlUrl = "https://github.com/apps/state-db";
+              registration.privateKeyCiphertext = new byte[] {1};
+              registration.clientId = "client";
+              registration.clientSecretCiphertext = new byte[] {1};
+              registration.persist();
+              VcsConnection.update(
+                  "kind = 'github', host = 'github.com', installationId = 1L where orgId = ?1",
+                  stack.orgId());
+            });
   }
 
   private void complete(Running run) {

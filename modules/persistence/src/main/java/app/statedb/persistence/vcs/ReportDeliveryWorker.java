@@ -158,11 +158,8 @@ public class ReportDeliveryWorker {
       try {
         // Commit verified coordinates and rendered body before issuing a remote write. A changed
         // PR head, closed PR or expired event archive must not prevent crash reconciliation.
-        boolean ready = QuarkusTransaction.requiringNew().call(() -> attempt(id, this::prepare));
-        if (ready
-            && QuarkusTransaction.requiringNew()
-                .timeout(90)
-                .call(() -> attempt(id, this::publish))) {
+        boolean ready = runAttempt(id, this::prepare, 0);
+        if (ready && runAttempt(id, this::publish, 90)) {
           delivered++;
         }
       } catch (RuntimeException failure) {
@@ -204,8 +201,34 @@ public class ReportDeliveryWorker {
     boolean run(ReportDelivery d, ReportPublisher publisher, Repository repository);
   }
 
-  /** Runs a step on a still-due delivery and records its retry or terminal failure. */
-  private boolean attempt(UUID id, Step step) {
+  private static final class RollbackOnlyFailure extends RuntimeException {
+    final RuntimeException failure;
+    final boolean attempted;
+
+    RollbackOnlyFailure(RuntimeException failure, boolean attempted) {
+      super(failure);
+      this.failure = failure;
+      this.attempted = attempted;
+    }
+  }
+
+  private boolean runAttempt(UUID id, Step step, int timeoutSeconds) {
+    try {
+      var tx = QuarkusTransaction.requiringNew();
+      if (timeoutSeconds > 0) {
+        tx.timeout(timeoutSeconds);
+      }
+      return tx.call(() -> attempt(id, step));
+    } catch (RollbackOnlyFailure rolledBack) {
+      // A second transaction is safe only here, after the rollback released the row lock.
+      QuarkusTransaction.requiringNew()
+          .run(() -> recordRolledBackFailure(id, rolledBack.failure, rolledBack.attempted));
+      return false;
+    }
+  }
+
+  /** Locks a still-due delivery, or returns null if there is none to work on. */
+  private ReportDelivery lockDue(UUID id) {
     // Native SQL is needed for SKIP LOCKED. No lease timestamps or claimed state survive a crash.
     if (em.createNativeQuery(
             """
@@ -216,13 +239,19 @@ public class ReportDeliveryWorker {
         .setParameter(1, id)
         .getResultList()
         .isEmpty()) {
+      return null;
+    }
+    return ReportDelivery.findById(id);
+  }
+
+  /** Runs a step on a still-due delivery and records its retry or terminal failure. */
+  private boolean attempt(UUID id, Step step) {
+    ReportDelivery d = lockDue(id);
+    if (d == null) {
       return false;
     }
-    ReportDelivery d = ReportDelivery.findById(id);
-    MDC.put("delivery_id", d.id);
-    MDC.put("update_id", d.updateId);
-    MDC.put("stack_id", d.stackId);
-    MDC.put("pr_number", d.targetPrNumber == null ? String.valueOf(d.prNumber) : d.targetPrNumber);
+    int attemptsBefore = d.attempts;
+    bindMdc(d);
     try {
       if (d.createdAt.isBefore(Instant.now().minus(maxAge))) {
         return fail(d, "report exceeded maximum queue age");
@@ -248,30 +277,66 @@ public class ReportDeliveryWorker {
               d.repositoryName);
       return step.run(d, publisher, repository);
     } catch (RuntimeException failure) {
-      String message =
-          failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
-      d.lastError = message.substring(0, Math.min(1000, message.length()));
-      if ((failure instanceof ReportPublisher.Failure remote && !remote.retryable)
-          || d.attempts >= maxAttempts) {
-        return fail(d, d.lastError);
+      // A transactional bean that threw has doomed this transaction, and any writes made here.
+      if (QuarkusTransaction.isRollbackOnly()) {
+        throw new RollbackOnlyFailure(failure, d.attempts > attemptsBefore);
       }
-      long delay = failure instanceof ReportPublisher.Failure remote ? remote.retryAfterSeconds : 0;
-      d.nextAttemptAt =
-          Instant.now().plusSeconds(Math.max(delay, Math.min(300, 1L << Math.min(d.attempts, 8))));
-      Instant expiry = d.createdAt.plus(maxAge);
-      if (d.nextAttemptAt.isAfter(expiry)) {
-        d.nextAttemptAt = expiry;
-      }
-      LOG.warnf(
-          "report retry attempts=%d next_attempt_at=%s reason=%s",
-          d.attempts, d.nextAttemptAt, d.lastError);
-      return false;
+      return recordFailure(d, failure);
     } finally {
-      MDC.remove("delivery_id");
-      MDC.remove("update_id");
-      MDC.remove("stack_id");
-      MDC.remove("pr_number");
+      clearMdc();
     }
+  }
+
+  private void recordRolledBackFailure(UUID id, RuntimeException failure, boolean alreadyCounted) {
+    ReportDelivery d = lockDue(id);
+    if (d == null) {
+      return;
+    }
+    bindMdc(d);
+    try {
+      d.attempts++;
+      if (!alreadyCounted) {
+        metrics.counter("statedb.reports.attempts").increment();
+      }
+      recordFailure(d, failure);
+    } finally {
+      clearMdc();
+    }
+  }
+
+  private boolean recordFailure(ReportDelivery d, RuntimeException failure) {
+    String message =
+        failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
+    d.lastError = message.substring(0, Math.min(1000, message.length()));
+    if ((failure instanceof ReportPublisher.Failure remote && !remote.retryable)
+        || d.attempts >= maxAttempts) {
+      return fail(d, d.lastError);
+    }
+    long delay = failure instanceof ReportPublisher.Failure remote ? remote.retryAfterSeconds : 0;
+    d.nextAttemptAt =
+        Instant.now().plusSeconds(Math.max(delay, Math.min(300, 1L << Math.min(d.attempts, 8))));
+    Instant expiry = d.createdAt.plus(maxAge);
+    if (d.nextAttemptAt.isAfter(expiry)) {
+      d.nextAttemptAt = expiry;
+    }
+    LOG.warnf(
+        "report retry attempts=%d next_attempt_at=%s reason=%s",
+        d.attempts, d.nextAttemptAt, d.lastError);
+    return false;
+  }
+
+  private static void bindMdc(ReportDelivery d) {
+    MDC.put("delivery_id", d.id);
+    MDC.put("update_id", d.updateId);
+    MDC.put("stack_id", d.stackId);
+    MDC.put("pr_number", d.targetPrNumber == null ? String.valueOf(d.prNumber) : d.targetPrNumber);
+  }
+
+  private static void clearMdc() {
+    MDC.remove("delivery_id");
+    MDC.remove("update_id");
+    MDC.remove("stack_id");
+    MDC.remove("pr_number");
   }
 
   /** Verifies the PR target and freezes the rendered body before any remote write. */
