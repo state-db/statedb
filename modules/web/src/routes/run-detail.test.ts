@@ -5,6 +5,7 @@ import {
   countPropertyInternalDiffs,
   stripInternalKeys,
 } from "@/components/run/change-diff";
+import { changesEmptyState } from "@/components/run/run-model";
 import {
   changeSummary,
   formatEventLine,
@@ -310,5 +311,52 @@ describe("run detail presentation", () => {
       { op: "update", showInternal: false },
     );
     expect(formattingView).toMatchObject({ kind: "formatting", hint: "JSON document" });
+  });
+});
+
+describe("changes empty state", () => {
+  const unchanged = (count: number): RunChanges => ({
+    ...emptyChanges,
+    unchanged: Array.from({ length: count }, (_, index) => ({
+      sequence: index + 1,
+      urn: `urn:pulumi:prod::app::aws:s3/bucket:Bucket::assets-${index}`,
+      type: "aws:s3/bucket:Bucket",
+      name: `assets-${index}`,
+      op: "same",
+      stateful: false,
+      replaceReasons: [],
+      properties: [],
+    })),
+  });
+  const succeeded = {
+    live: false,
+    status: "succeeded",
+    truncated: false,
+    changedOutputsCount: 0,
+  };
+
+  test("reports no drift for a clean Terraform or OpenTofu check without resource rows", () => {
+    for (const driftTool of ["Terraform", "OpenTofu"]) {
+      expect(
+        changesEmptyState({ ...succeeded, refresh: true, groups: emptyChanges, driftTool }),
+      ).toEqual({
+        title: "No drift detected",
+        description: `${driftTool} found no state changes.`,
+      });
+    }
+  });
+
+  test("counts the resources a clean Pulumi drift check covered", () => {
+    expect(changesEmptyState({ ...succeeded, refresh: true, groups: unchanged(3) })).toEqual({
+      title: "No drift detected",
+      description: "Pulumi checked 3 resources and found no state changes.",
+    });
+  });
+
+  test("agrees the verb with the number of checked resources", () => {
+    const describeRun = (count: number) =>
+      changesEmptyState({ ...succeeded, refresh: false, groups: unchanged(count) }).description;
+    expect(describeRun(1)).toBe("1 resource was checked without a displayable state change.");
+    expect(describeRun(2)).toBe("2 resources were checked without a displayable state change.");
   });
 });
