@@ -504,6 +504,10 @@ describe("Home page", () => {
     mockApi({ directory: { overview: { stacks: 0, projects: 0, resources: 0, failed: 0, running: 0 }, projects: [] } });
     renderExplorer();
     await screen.findByRole("heading", { name: "Connect your CLI" });
+    const toolPicker = screen.getByLabelText("Choose your tool");
+    for (const className of ["border", "inline-flex", "mt-3"]) {
+      expect(toolPicker.classList.contains(className), className).toBe(true);
+    }
 
     const pick = await agent.act({
       steps: [{ ref: "Choose your tool", action: "setValue", args: ["terraform"] }],

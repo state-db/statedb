@@ -154,7 +154,7 @@ export function SdkSegmentedTabs<T extends string>({
   options,
   value,
   onValueChange,
-  className = sdkSegmentedClass,
+  className,
   indicatorClassName = sdkSegmentedIndicatorClass,
   itemClassName = sdkSegmentedItemClass,
 }: {
@@ -173,7 +173,7 @@ export function SdkSegmentedTabs<T extends string>({
       onValueChange={(next) => {
         if (next) onValueChange(next);
       }}
-      className={className}
+      className={cn(sdkSegmentedClass, className)}
     >
       <SegmentedControlIndicator className={indicatorClassName} />
       {options.map((option) => (
