@@ -42,7 +42,7 @@ public class StackTagWriter {
     stack.persist();
   }
 
-  private static void validate(Map<String, String> tags) {
+  static void validate(Map<String, String> tags) {
     if (tags.size() > MAX_TAGS) {
       throw new RequestValidationException(
           "a stack may have at most " + MAX_TAGS + " tags, got " + tags.size());
