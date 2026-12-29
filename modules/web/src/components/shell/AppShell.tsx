@@ -28,7 +28,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 import { BrandMark } from "@/components/brand/BrandMark";
 import { CliHelpDrawer } from "@/components/console/CliSetupGuide";
-import { SdkSkeleton } from "@/components/sdk/controls";
+import { SdkLoadError, SdkSkeleton } from "@/components/sdk/controls";
 import {
   focusRing,
   sdkButtonClass,
@@ -44,7 +44,7 @@ import { useTheme } from "@/components/theme/ThemeProvider";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useTerraformProjects } from "@/hooks/useTerraformProjects";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { api, type CurrentUser, type OrgMembership } from "@/lib/api";
+import { api, UnauthorizedError, type CurrentUser, type OrgMembership } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type ShellContextValue = {
@@ -66,7 +66,7 @@ export function useShell() {
 export const DESKTOP_QUERY = "(min-width: 1024px)";
 
 export function AppShell() {
-  const { data: user, isLoading } = useCurrentUser();
+  const { data: user, isLoading, error, refetch } = useCurrentUser();
   const desktop = useMediaQuery(DESKTOP_QUERY);
   const [selectedOrg, setSelectedOrgState] = useState<string | null>(() => {
     if (typeof window === "undefined") {
@@ -94,6 +94,13 @@ export function AppShell() {
   }
 
   if (!user) {
+    if (error && !(error instanceof UnauthorizedError)) {
+      return (
+        <div className="p-6">
+          <SdkLoadError title="Could not load your account" error={error} onRetry={() => void refetch()} />
+        </div>
+      );
+    }
     return null;
   }
 
