@@ -31,8 +31,11 @@ public class StackCreator {
       UUID orgId, String orgName, String projectName, String stackName, Map<String, String> tags) {
     NameGrammar.requireValid("project name", projectName);
     NameGrammar.requireValid("stack name", stackName);
+    Map<String, String> safeTags = tags == null ? Map.of() : tags;
+    StackTagWriter.validate(safeTags);
     UUID projectId = projectUpserter.upsert(orgId, projectName);
-    return insert(orgId, orgName, projectId, projectName, stackName, tags, Workspace.Kind.pulumi);
+    return insert(
+        orgId, orgName, projectId, projectName, stackName, safeTags, Workspace.Kind.pulumi);
   }
 
   /** Creates a stack of {@code kind} in an existing project of the same kind. */

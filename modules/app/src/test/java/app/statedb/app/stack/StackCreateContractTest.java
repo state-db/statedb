@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import app.statedb.app.DatabaseTest;
 import io.quarkus.test.junit.QuarkusTest;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -86,6 +88,37 @@ class StackCreateContractTest extends DatabaseTest {
                 .setParameter(3, "dev")
                 .getSingleResult();
     assertEquals(1L, states.longValue());
+  }
+
+  @Test
+  void tooManyTagsReturns400() {
+    Map<String, String> tags =
+        IntStream.rangeClosed(1, 51)
+            .boxed()
+            .collect(Collectors.toMap(i -> "tag" + i, i -> "value"));
+
+    assertTagsRejected(tags);
+  }
+
+  @Test
+  void invalidTagKeyReturns400() {
+    assertTagsRejected(Map.of("bad key", "value"));
+  }
+
+  @Test
+  void oversizedTagValueReturns400() {
+    assertTagsRejected(Map.of("owner", "v".repeat(257)));
+  }
+
+  private void assertTagsRejected(Map<String, String> tags) {
+    given()
+        .header("Authorization", "token " + RAW_TOKEN)
+        .contentType("application/json")
+        .body(Map.of("stackName", "dev", "tags", tags))
+        .when()
+        .post("/pulumi/api/stacks/" + ORG_NAME + "/" + PROJECT)
+        .then()
+        .statusCode(400);
   }
 
   @Test
