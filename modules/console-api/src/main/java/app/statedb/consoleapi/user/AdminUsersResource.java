@@ -48,8 +48,9 @@ public class AdminUsersResource {
     int page = requestedPage == null ? 1 : Math.max(1, requestedPage);
     PanacheQuery<User> query =
         includeService
-            ? User.find("order by email nulls last")
-            : User.find("iss <> ?1 order by email nulls last", ServiceAccountCreator.SERVICE_ISS);
+            ? User.find("order by email nulls last, id")
+            : User.find(
+                "iss <> ?1 order by email nulls last, id", ServiceAccountCreator.SERVICE_ISS);
     long total = query.count();
     List<User> users = query.page(Page.of(page - 1, PAGE_SIZE)).list();
     List<UUID> userIds = users.stream().map(user -> user.id).toList();

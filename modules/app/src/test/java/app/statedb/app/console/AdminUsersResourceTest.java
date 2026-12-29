@@ -7,6 +7,7 @@ import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import app.statedb.app.DatabaseTest;
 import app.statedb.persistence.auth.ApiToken;
@@ -17,6 +18,9 @@ import app.statedb.persistence.identity.User;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -112,5 +116,58 @@ class AdminUsersResourceTest extends DatabaseTest {
         .statusCode(200)
         .body("users.find { it.id == '" + human + "' }.id", is(human))
         .body("users.find { it.id == '" + service + "' }", nullValue());
+  }
+
+  @Test
+  void pagesUsersWithTiedEmailsInIdOrder() {
+    List<String> expected =
+        requiringNew()
+            .call(
+                () -> {
+                  List<User> users = new ArrayList<>();
+                  for (int i = 0; i < 120; i++) {
+                    User user = new User();
+                    user.iss = HUMAN_ISS;
+                    user.sub = "tied-" + i;
+                    user.email = i < 60 ? "tied@example.com" : null;
+                    user.persist();
+                    users.add(user);
+                  }
+                  em.flush();
+                  // Rewrite rows one at a time so physical row order runs against id order.
+                  for (User user : users.reversed()) {
+                    user.displayName = user.sub;
+                    em.flush();
+                  }
+                  return users.stream()
+                      .sorted(
+                          Comparator.comparing(
+                                  (User user) -> user.email,
+                                  Comparator.nullsLast(Comparator.naturalOrder()))
+                              .thenComparing(user -> user.id.toString()))
+                      .map(user -> user.id.toString())
+                      .toList();
+                });
+
+    String cookie = login(PASSWORD).statusCode(200).extract().cookie(COOKIE);
+
+    for (boolean includeService : new boolean[] {false, true}) {
+      List<String> paged = new ArrayList<>();
+      for (int page = 1; page <= 3; page++) {
+        paged.addAll(
+            given()
+                .cookie(COOKIE, cookie)
+                .queryParam("page", page)
+                .queryParam("includeService", includeService)
+                .when()
+                .get("/api/admin/users")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("users.id", String.class));
+      }
+      assertEquals(expected, paged.stream().filter(expected::contains).toList());
+    }
   }
 }
