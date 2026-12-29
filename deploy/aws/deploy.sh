@@ -195,6 +195,8 @@ aws_cli cloudformation validate-template --template-body "file://$template" >/de
 
 if stack_status=$(aws_cli cloudformation describe-stacks --stack-name "$stack_name" \
   --query 'Stacks[0].StackStatus' --output text 2>/dev/null); then
+  change_type=UPDATE
+  completion_waiter=stack-update-complete
   case "$stack_status" in
     ROLLBACK_COMPLETE)
       fail "stack $stack_name is ROLLBACK_COMPLETE; run deploy/aws/teardown.sh, then deploy again"
@@ -206,7 +208,7 @@ if stack_status=$(aws_cli cloudformation describe-stacks --stack-name "$stack_na
       pause "Continue the failed update rollback, then deploy from the last stable stack state?"
       aws_cli cloudformation continue-update-rollback --stack-name "$stack_name"
       echo "Waiting for $stack_name to reach UPDATE_ROLLBACK_COMPLETE..."
-      if ! aws_cli cloudformation wait stack-update-rollback-complete --stack-name "$stack_name"; then
+      if ! aws_cli cloudformation wait stack-rollback-complete --stack-name "$stack_name"; then
         echo "Recent events with reasons:" >&2
         aws_cli cloudformation describe-stack-events --stack-name "$stack_name" \
           --query 'StackEvents[?ResourceStatusReason!=null].[Timestamp,LogicalResourceId,ResourceStatus,ResourceStatusReason] | [0:12]' \
@@ -214,12 +216,15 @@ if stack_status=$(aws_cli cloudformation describe-stacks --stack-name "$stack_na
         fail "stack rollback did not reach UPDATE_ROLLBACK_COMPLETE"
       fi
       ;;
+    REVIEW_IN_PROGRESS)
+      # An unexecuted initial change set leaves a stack that accepts only CREATE.
+      change_type=CREATE
+      completion_waiter=stack-create-complete
+      ;;
     *_IN_PROGRESS)
       fail "stack $stack_name is still $stack_status; wait for it to settle before deploying again"
       ;;
   esac
-  change_type=UPDATE
-  completion_waiter=stack-update-complete
 else
   change_type=CREATE
   completion_waiter=stack-create-complete
