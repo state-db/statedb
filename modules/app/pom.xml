@@ -305,7 +305,6 @@
                         <version>${maven-failsafe-plugin.version}</version>
                         <configuration>
                             <excludes>
-                                <exclude>app/statedb/app/auth/CedarTemplateLinkTest.java</exclude>
                                 <exclude>app/statedb/app/ops/NativeReachabilityMetadataTest.java</exclude>
                             </excludes>
                             <environmentVariables>
@@ -328,7 +327,6 @@
                                 <phase>test</phase>
                                 <configuration>
                                     <includes>
-                                        <include>app/statedb/app/auth/CedarTemplateLinkTest.java</include>
                                         <include>app/statedb/app/ops/NativeReachabilityMetadataTest.java</include>
                                     </includes>
                                     <excludes combine.self="override"/>
