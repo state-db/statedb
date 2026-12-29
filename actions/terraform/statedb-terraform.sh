@@ -303,17 +303,19 @@ find_project() {
 
 # The id of Terraform project $1, created when it does not exist.
 project_id() {
-  local id
-  id=$(find_project "$1")
+  local id post_status post_refusal
+  id=$(find_project "$1") || exit 1
   if [[ -z $id ]]; then
     tfe POST "organizations/$org/projects" -H "Content-Type: application/vnd.api+json" \
       -d "$(jq -n --arg name "$1" '{data: {type: "projects", attributes: {name: $name}}}')"
     if [[ $status == 201 ]]; then
       id=$(jq -r '.data.id' "$work/response")
     else
+      post_status=$status
+      post_refusal=$(refusal)
       # A concurrent job may have created it first.
-      id=$(find_project "$1")
-      [[ -n $id ]] || die "creating project $1 failed ($status): $(refusal)"
+      id=$(find_project "$1") || exit 1
+      [[ -n $id ]] || die "could not create project '$1' (HTTP $post_status): $post_refusal"
     fi
   fi
   echo "$id"
@@ -324,18 +326,21 @@ create_sandbox() {
   tfe GET "organizations/$org/workspaces/$workspace"
   [[ $status == 200 ]] && return 0
   [[ $status == 404 ]] || die "reading workspace $workspace failed ($status): $(refusal)"
-  local body project_ref
+  local body project_ref post_status post_refusal
   body=$(jq -n --arg name "$workspace" '{data: {type: "workspaces", attributes: {name: $name}}}')
   if [[ -n $project ]]; then
-    project_ref=$(project_id "$project")
+    project_ref=$(project_id "$project") || exit 1
     body=$(jq --arg id "$project_ref" \
       '.data.relationships.project.data = {type: "projects", id: $id}' <<<"$body")
   fi
   tfe POST "organizations/$org/workspaces" -H "Content-Type: application/vnd.api+json" -d "$body"
   if [[ $status != 201 ]]; then
+    post_status=$status
+    post_refusal=$(refusal)
     # A concurrent job may have created it first.
     tfe GET "organizations/$org/workspaces/$workspace"
-    [[ $status == 200 ]] || die "creating sandbox $workspace failed: $(refusal)"
+    [[ $status == 200 ]] \
+      || die "creating sandbox $workspace failed (HTTP $post_status): $post_refusal"
   fi
   echo "statedb: created sandbox workspace $workspace"
 }
