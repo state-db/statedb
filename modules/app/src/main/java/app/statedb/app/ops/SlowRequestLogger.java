@@ -26,8 +26,10 @@ public class SlowRequestLogger {
 
   private static final Logger LOG = Logger.getLogger("slow-request");
 
-  /** After static-resource and SPA-fallback handlers, so timing covers the whole request. */
+  /** Before static-resource and SPA-fallback handlers, so timing covers the whole request. */
   private static final int ORDER = Integer.MIN_VALUE + 100;
+
+  private static final String TIMED_KEY = SlowRequestLogger.class.getName() + ".timed";
 
   @Inject AgroalDataSource dataSource;
 
@@ -39,9 +41,17 @@ public class SlowRequestLogger {
   }
 
   private void time(RoutingContext rc) {
+    // reroute() runs this handler again on the same context.
+    if (Boolean.TRUE.equals(rc.get(TIMED_KEY))) {
+      rc.next();
+      return;
+    }
+    rc.put(TIMED_KEY, Boolean.TRUE);
+
     AgroalDataSourceMetrics metrics = dataSource.getMetrics();
     long startedAt = System.nanoTime();
     long connectionsCreatedBefore = metrics.creationCount();
+    String path = rc.normalizedPath();
 
     // bodyEndHandler does not run for a dropped or reset connection; endHandler does.
     rc.addEndHandler(
@@ -54,7 +64,7 @@ public class SlowRequestLogger {
               "slow_request method=%s path=%s status=%d duration_ms=%d created=%d"
                   + " active=%d available=%d awaiting=%d blocked_max_ms=%d",
               rc.request().method().name(),
-              rc.normalizedPath(),
+              path,
               rc.response().getStatusCode(),
               elapsedNanos / 1_000_000L,
               metrics.creationCount() - connectionsCreatedBefore,
