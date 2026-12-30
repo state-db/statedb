@@ -19,6 +19,7 @@ import app.statedb.persistence.stack.Project;
 import app.statedb.persistence.stack.Snapshot;
 import app.statedb.persistence.stack.Stack;
 import app.statedb.persistence.stack.StackState;
+import app.statedb.persistence.stack.StackTagWriter;
 import app.statedb.persistence.stack.Workspace;
 import app.statedb.persistence.stack.WorkspaceDirectoryFinder;
 import app.statedb.persistence.stack.WorkspaceListFinder;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.Test;
 class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
 
   @Inject WorkspaceDirectoryFinder directoryFinder;
+  @Inject StackTagWriter tagWriter;
   @Inject WorkspaceListFinder workspaceListFinder;
   @Inject RecentUpdatesFinder recentUpdatesFinder;
 
@@ -68,8 +70,18 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
             "warehouse",
             "prod",
             Stack.VISIBILITY_INTERNAL,
-            Map.of("gitHub:owner", "acme", "gitHub:repo", "data-warehouse", "vcs:root", "."));
-    Stack standalone = stack(visible, "sandbox", "local", Stack.VISIBILITY_INTERNAL, Map.of());
+            Map.of(
+                "vcs:kind", "github.com",
+                "vcs:owner", "acme",
+                "vcs:repo", "data-warehouse",
+                "vcs:root", "."));
+    Stack standalone =
+        stack(
+            visible,
+            "sandbox",
+            "local",
+            Stack.VISIBILITY_INTERNAL,
+            Map.of("gitHub:owner", "legacy", "gitHub:repo", "sandbox"));
     Stack privateHidden = stack(visible, "secret-proj", "prod", Stack.VISIBILITY_PRIVATE, Map.of());
     Stack privateShared = stack(visible, "shared-proj", "prod", Stack.VISIBILITY_PRIVATE, Map.of());
     grantRead(visible, member, privateShared);
@@ -177,6 +189,174 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
 
   @Test
   @TestTransaction
+  void directoryUsesLatestCompleteRepositoryAmongVisiblePulumiStacks() {
+    Organization org = org("migration", "Migration");
+    User member = user("reader");
+    membership(org, member, OrgMember.Role.member);
+    Stack old =
+        stack(
+            org,
+            "network",
+            "old",
+            Stack.VISIBILITY_INTERNAL,
+            Map.of("vcs:owner", "old", "vcs:repo", "legacy"));
+    Stack prod =
+        stack(
+            org,
+            "network",
+            "prod",
+            Stack.VISIBILITY_INTERNAL,
+            Map.of(
+                "vcs:kind", "github.com",
+                "vcs:owner", "old",
+                "vcs:repo", "legacy",
+                "vcs:root", "wrong"));
+    Stack dev = stack(org, "network", "dev", Stack.VISIBILITY_INTERNAL, Map.of("vcs:root", "dev"));
+    Stack hidden =
+        stack(
+            org,
+            "network",
+            "hidden",
+            Stack.VISIBILITY_PRIVATE,
+            Map.of("vcs:owner", "private", "vcs:repo", "hidden"));
+
+    Instant time = Instant.ofEpochSecond(Instant.now().getEpochSecond() + 60);
+    stateVersion(old, member, 1, time, Map.of("vcs:owner", "old", "vcs:repo", "legacy"));
+    stateVersion(
+        prod,
+        member,
+        1,
+        time.plusSeconds(1),
+        Map.of(
+            "vcs:kind", "bitbucket.org",
+            "vcs:owner", "acme",
+            "vcs:repo", "infra",
+            "vcs:root", "network"));
+    stateVersion(
+        dev,
+        member,
+        1,
+        time.plusSeconds(2),
+        Map.of("vcs:owner", "partial", "gitHub:repo", "other"));
+    stateVersion(hidden, member, 1, time.plusSeconds(3), Map.of("vcs:owner", "x", "vcs:repo", "y"));
+    preview(old, member, time.plusSeconds(5), Map.of("vcs:owner", "fork", "vcs:repo", "infra"));
+    em.flush();
+    em.clear();
+
+    var result = directoryFinder.find(member.id, org.name);
+    assertEquals(1, result.projects().size());
+    var project = result.projects().getFirst();
+    assertEquals(3, project.stackCount());
+    assertEquals("bitbucket.org", project.vcsKind());
+    assertEquals("acme", project.vcsOwner());
+    assertEquals("infra", project.vcsRepo());
+    assertEquals("network", project.vcsRoot());
+    assertEquals(time.plusSeconds(5), project.lastActivityAt());
+  }
+
+  @Test
+  @TestTransaction
+  void directoryFallsBackToStackTagsWhenLatestStateLacksARepository() {
+    Organization org = org("edits", "Edits");
+    User member = user("editor");
+    membership(org, member, OrgMember.Role.member);
+    Stack stack =
+        stack(
+            org,
+            "network",
+            "prod",
+            Stack.VISIBILITY_INTERNAL,
+            Map.of("vcs:owner", "old", "vcs:repo", "legacy", "vcs:root", "original"));
+    Instant time = Instant.now().minusSeconds(60);
+    stateVersion(stack, member, 1, time, Map.of("vcs:owner", "acme", "vcs:repo", "infra"));
+    em.flush();
+    var checkout = directoryFinder.find(member.id, org.name).projects().getFirst();
+    assertEquals("infra", checkout.vcsRepo());
+    assertNull(checkout.vcsRoot());
+
+    stateVersion(stack, member, 2, time.plusSeconds(1), Map.of("vcs:root", "wrong"));
+    em.flush();
+    var fallback = directoryFinder.find(member.id, org.name).projects().getFirst();
+    assertEquals("old", fallback.vcsOwner());
+    assertEquals("legacy", fallback.vcsRepo());
+    assertEquals("original", fallback.vcsRoot());
+
+    stateVersion(stack, member, 3, time.plusSeconds(2), null);
+    em.flush();
+    assertEquals(
+        "legacy", directoryFinder.find(member.id, org.name).projects().getFirst().vcsRepo());
+  }
+
+  @Test
+  @TestTransaction
+  void directoryRanksFallbackTagsByStackTimeAndStateTagsByUpdateTime() {
+    Organization org = org("repo-time", "Repository Time");
+    User member = user("repo-editor");
+    membership(org, member, OrgMember.Role.member);
+    Stack imported = stack(org, "app", "stage", Stack.VISIBILITY_INTERNAL, Map.of());
+    Stack prod = stack(org, "app", "prod", Stack.VISIBILITY_INTERNAL, Map.of());
+    Instant time = Instant.now().minusSeconds(60);
+    stateVersion(imported, member, 1, time, null);
+    stateVersion(prod, member, 1, time.plusSeconds(10), repository("deployed"));
+    tagWriter.replaceTags(imported.id, Map.of("vcs:owner", "acme", "vcs:repo", "manual"));
+    em.flush();
+    assertEquals(
+        "manual", directoryFinder.find(member.id, org.name).projects().getFirst().vcsRepo());
+
+    // A subsequent tagless state must not give the manual tags a newer timestamp.
+    Instant edit = imported.updatedAt;
+    stateVersion(prod, member, 2, edit.plusSeconds(10), repository("current"));
+    stateVersion(imported, member, 2, edit.plusSeconds(20), Map.of("vcs:root", "other"));
+    em.flush();
+    assertEquals(
+        "current", directoryFinder.find(member.id, org.name).projects().getFirst().vcsRepo());
+  }
+
+  @Test
+  @TestTransaction
+  void directoryUsesJournalOrderWhenVersionOrderDiffersOrTheLatestRunIsIncomplete() {
+    Organization org = org("repo-order", "Repository Order");
+    User member = user("repo-reader");
+    membership(org, member, OrgMember.Role.member);
+    Stack prod = stack(org, "app", "prod", Stack.VISIBILITY_INTERNAL, Map.of());
+    Instant time = Instant.now().minusSeconds(60);
+    // Leases can finish out of version order.
+    stateVersion(prod, member, 2, 3, time.plusSeconds(1), repository("older"));
+    stateVersion(prod, member, 1, 4, time, repository("head"));
+    em.flush();
+    assertEquals("head", directoryFinder.find(member.id, org.name).projects().getFirst().vcsRepo());
+
+    // A no-op at the same journal position wins by version.
+    stateVersion(prod, member, 3, 4, time.plusSeconds(2), repository("tie"));
+    em.flush();
+    assertEquals("tie", directoryFinder.find(member.id, org.name).projects().getFirst().vcsRepo());
+
+    StackUpdate pending =
+        update(
+            prod,
+            StackUpdate.Kind.UPDATE,
+            StackUpdate.Status.IN_PROGRESS,
+            false,
+            4,
+            time.plusSeconds(3),
+            member,
+            null);
+    pending.tags = repository("pending");
+    em.flush();
+    var project = directoryFinder.find(member.id, org.name).projects().getFirst();
+    assertEquals("tie", project.vcsRepo());
+    assertEquals(1, project.runningCount());
+
+    pending.status = StackUpdate.Status.CANCELLED;
+    pending.endedAt = time.plusSeconds(4);
+    em.flush();
+    var cancelled = directoryFinder.find(member.id, org.name).projects().getFirst();
+    assertEquals("tie", cancelled.vcsRepo());
+    assertEquals(0, cancelled.runningCount());
+  }
+
+  @Test
+  @TestTransaction
   void directoryGroupsTerraformWorkspacesByRootModuleAcrossProjects() {
     Organization org = org("dir-tofu", "Dir Tofu");
     User member = user("dir-tofu-member");
@@ -201,7 +381,16 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
         "net-dev",
         Stack.VISIBILITY_INTERNAL,
         networkOtherCase);
-    stack(org, Workspace.Kind.tofu, "sandbox", "scratch", Stack.VISIBILITY_INTERNAL, Map.of());
+    Stack scratch =
+        stack(
+            org,
+            Workspace.Kind.tofu,
+            "sandbox",
+            "scratch",
+            Stack.VISIBILITY_INTERNAL,
+            Map.of("vcs:owner", "partial", "gitHub:repo", "other"));
+    stateVersion(scratch, member, 1, Instant.now(), repository("apply"));
+    preview(scratch, member, Instant.now(), Map.of("vcs:owner", "plan", "vcs:repo", "infra"));
     stack(org, Workspace.Kind.tofu, "sandbox", "scratch-2", Stack.VISIBILITY_INTERNAL, Map.of());
     stack(org, "checkout", "dev", Stack.VISIBILITY_INTERNAL, Map.of());
     em.flush();
@@ -236,6 +425,11 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
     assertEquals(2, unlinked.stackCount());
     assertEquals(0, unlinked.unknownCount());
     assertEquals(List.of("sandbox"), unlinked.hcpProjects());
+    assertEquals(
+        2,
+        directoryFinder
+            .terraformLeaf(member.id, org.name, null, null, null, null, "sandbox")
+            .size());
   }
 
   @Test
@@ -587,6 +781,52 @@ class WorkspaceDirectoryAndRecentUpdatesTest extends DatabaseTest {
     StackState state = StackState.<StackState>find("stackId", stack.id).singleResult();
     state.baseSnapshotId = snapshot.id;
     state.baseSnapshotVersion = 1;
+  }
+
+  private static Map<String, Object> repository(String name) {
+    return Map.of("vcs:owner", "acme", "vcs:repo", name);
+  }
+
+  private void stateVersion(
+      Stack stack, User actor, int version, Instant time, Map<String, Object> tags) {
+    stateVersion(stack, actor, version, version, time, tags);
+  }
+
+  private void stateVersion(
+      Stack stack,
+      User actor,
+      int version,
+      long journalSeq,
+      Instant time,
+      Map<String, Object> tags) {
+    StackState state = StackState.<StackState>find("stackId", stack.id).singleResult();
+    state.journalSeq = journalSeq;
+    StackUpdate run = new StackUpdate();
+    run.stackId = stack.id;
+    run.version = version;
+    run.kind = tags == null ? StackUpdate.Kind.IMPORT : StackUpdate.Kind.UPDATE;
+    run.status = StackUpdate.Status.SUCCEEDED;
+    run.startedByUserId = actor.id;
+    run.startedAt = time;
+    run.endedAt = time;
+    run.endJournalSeq = journalSeq;
+    run.tags = tags;
+    run.persist();
+  }
+
+  private void preview(Stack stack, User actor, Instant time, Map<String, Object> tags) {
+    StackUpdate run = new StackUpdate();
+    run.stackId = stack.id;
+    run.dryRun = true;
+    run.kind = StackUpdate.Kind.PREVIEW;
+    run.status = StackUpdate.Status.SUCCEEDED;
+    run.startedByUserId = actor.id;
+    run.startedAt = time;
+    run.endedAt = time;
+    run.tags = tags;
+    StackState state = StackState.<StackState>find("stackId", stack.id).singleResult();
+    run.endJournalSeq = state.journalSeq;
+    run.persist();
   }
 
   private StackUpdate update(

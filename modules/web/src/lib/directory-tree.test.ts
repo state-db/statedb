@@ -47,6 +47,27 @@ describe("directory-tree", () => {
     expect(standalone.rootProjects.map((p) => p.project)).toEqual(["sandbox"]);
   });
 
+  test("keeps repositories with the same owner and name on different hosts separate", () => {
+    const repo = { vcsOwner: "acme", vcsRepo: "infra" };
+    const groups = buildRepositoryTree([
+      entry("network", { ...repo, vcsKind: "github.com" }),
+      entry("compute", { ...repo, vcsKind: "bitbucket.org" }),
+    ]);
+
+    expect(groups.map((group) => group.vcsKind).sort()).toEqual(["bitbucket.org", "github.com"]);
+    expect(groups.every((group) => group.projectCount === 1)).toBe(true);
+  });
+
+  test("keeps GitLab subgroups in the repository name", () => {
+    const repo = { vcsKind: "gitlab.com", vcsOwner: "acme", vcsRepo: "platform/infra" };
+    const groups = buildRepositoryTree([entry("network", repo), entry("compute", repo)]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].vcsRepo).toBe("platform/infra");
+    expect(groups[0].rootProjects).toHaveLength(2);
+    expect(groups[0].folders).toEqual([]);
+  });
+
   test("filters by search term across repo, folder path, project, and status", () => {
     const projects = [
       entry("vpc-core", { vcsOwner: "acme", vcsRepo: "platform-infra", vcsRoot: "infra/network", runningCount: 1 }),

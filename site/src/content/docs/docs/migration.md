@@ -40,6 +40,25 @@ pulumi stack init my-stack
 pulumi stack import --file my-stack.checkpoint.json
 ```
 
+The checkpoint omits repository tags. Run `stack init` from the project's Git
+checkout so Pulumi can detect the repository. If `pulumi stack tag ls` shows
+only a folder or no repository, set the tags on the destination stack.
+Set `vcs:kind` to the Git host, such as `bitbucket.org`, `gitlab.com`, or
+`github.com`. This example links the project to the `infra/network` folder
+in `acme/platform` on Bitbucket.
+
+```sh
+pulumi stack tag set vcs:kind bitbucket.org
+pulumi stack tag set vcs:owner acme
+pulumi stack tag set vcs:repo platform
+pulumi stack tag set vcs:root infra/network
+```
+
+Omit `vcs:root` for a project at the repository root. The console uses the
+newest repository information across the stacks you can see in the project.
+If the latest applied version lacks repository information, the console uses
+the stack tags. Previews do not affect repository grouping.
+
 Finally, confirm the result:
 
 ```sh
