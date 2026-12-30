@@ -116,6 +116,8 @@ interface ExplorerProps {
   scopedToOrg?: boolean;
   showManageMembers?: boolean;
   emptyState?: ReactNode;
+  onOrgLoaded?: () => void;
+  onOrgNotFound?: () => void;
 }
 
 function Explorer({
@@ -124,6 +126,8 @@ function Explorer({
   scopedToOrg = false,
   showManageMembers = false,
   emptyState,
+  onOrgLoaded,
+  onOrgNotFound,
 }: ExplorerProps & { scope: string }) {
   const queryClient = useQueryClient();
   const [viewMode, setViewModeState] = useExplorerState<HomeViewMode>(scope, "view", loadInitialViewMode);
@@ -160,8 +164,20 @@ function Explorer({
 
   // During a rolling deploy, a new browser bundle can hit an older backend replica
   // that returns 404 for /api/workspaces/directory. Fall back to the table view.
-  const directoryUnavailable = !scopedToOrg && directoryQuery.error instanceof NotFoundError;
+  const directoryUnavailable = !scopedToOrg && !org && directoryQuery.error instanceof NotFoundError;
   const effectiveViewMode: HomeViewMode = directoryUnavailable ? "table" : viewMode;
+
+  useEffect(() => {
+    if (scopedToOrg && org && directoryQuery.isSuccess) {
+      onOrgLoaded?.();
+    }
+  }, [scopedToOrg, org, directoryQuery.isSuccess, onOrgLoaded]);
+
+  useEffect(() => {
+    if (org && directoryQuery.error instanceof NotFoundError) {
+      onOrgNotFound?.();
+    }
+  }, [org, directoryQuery.error, onOrgNotFound]);
 
   const recentQuery = useQuery({
     queryKey: [

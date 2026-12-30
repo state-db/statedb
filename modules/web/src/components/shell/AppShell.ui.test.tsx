@@ -302,6 +302,37 @@ describe("AppShell", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Organization: ORG-42" }));
   });
 
+  test("clears a stored unknown organization for a multi-org member on desktop and mobile", async () => {
+    window.localStorage.setItem("state-db-selected-org", "foo");
+    renderShell({ user: DEVELOPER, desktop: true });
+    await screen.findByRole("button", { name: "Organization: All organizations" });
+    await waitFor(() => expect(window.localStorage.getItem("state-db-selected-org")).toBeNull());
+
+    cleanup();
+    window.localStorage.setItem("state-db-selected-org", "foo");
+    renderShell({ user: DEVELOPER, desktop: false });
+    await screen.findByRole("button", { name: "Open navigation" });
+    await waitFor(() => expect(window.localStorage.getItem("state-db-selected-org")).toBeNull());
+  });
+
+  test("replaces a stored unknown organization with a single-org member's organization", async () => {
+    window.localStorage.setItem("state-db-selected-org", "foo");
+    const singleOrgUser: CurrentUser = {
+      ...DEVELOPER,
+      organizations: [{ name: "acme", displayName: "Acme", role: "member" }],
+    };
+    renderShell({ user: singleOrgUser, desktop: true });
+    await screen.findByText("Acme");
+    await waitFor(() => expect(window.localStorage.getItem("state-db-selected-org")).toBe("acme"));
+  });
+
+  test("clears a stored unknown organization for a site admin once orgs load", async () => {
+    window.localStorage.setItem("state-db-selected-org", "foo");
+    renderShell({ user: ADMIN, desktop: true });
+    await screen.findByRole("button", { name: "Organization: All organizations" });
+    await waitFor(() => expect(window.localStorage.getItem("state-db-selected-org")).toBeNull());
+  });
+
   test("toggles the theme from the account menu", async () => {
     renderShell({ user: ADMIN, desktop: true });
     await screen.findByRole("navigation", { name: "Console" });
