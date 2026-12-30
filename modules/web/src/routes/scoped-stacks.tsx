@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { FolderX, Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { EmptyState } from "@/components/console/EmptyState";
 import { WorkspaceExplorer } from "@/components/console/WorkspaceExplorer";
@@ -26,13 +26,18 @@ import { canManageOrganizationMembers } from "@/routes/org-members";
 export function OrgStacksPage({ org }: { org: string }) {
   const { user, setSelectedOrg } = useShell();
 
-  useEffect(() => setSelectedOrg(org), [org, setSelectedOrg]);
+  const handleOrgLoaded = useCallback(() => {
+    if (user.siteAdmin || user.organizations.some((membership) => membership.name === org)) {
+      setSelectedOrg(org);
+    }
+  }, [org, setSelectedOrg, user.organizations, user.siteAdmin]);
 
   return (
     <WorkspaceExplorer
       org={org}
       scopedToOrg
       showManageMembers={canManageOrganizationMembers(user, org)}
+      onOrgLoaded={handleOrgLoaded}
     />
   );
 }

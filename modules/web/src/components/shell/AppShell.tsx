@@ -65,24 +65,69 @@ export function useShell() {
 
 export const DESKTOP_QUERY = "(min-width: 1024px)";
 
+const SELECTED_ORG_STORAGE_KEY = "state-db-selected-org";
+
+function readStoredOrg(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    return localStorage.getItem(SELECTED_ORG_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredOrg(org: string | null) {
+  try {
+    if (org) {
+      localStorage.setItem(SELECTED_ORG_STORAGE_KEY, org);
+    } else {
+      localStorage.removeItem(SELECTED_ORG_STORAGE_KEY);
+    }
+  } catch {
+    // Storage can be blocked in private browsing.
+  }
+}
+
 export function AppShell() {
   const { data: user, isLoading, error, refetch } = useCurrentUser();
   const desktop = useMediaQuery(DESKTOP_QUERY);
-  const [selectedOrg, setSelectedOrgState] = useState<string | null>(() => {
-    if (typeof window === "undefined") {
-      return null;
-    }
-    return localStorage.getItem("state-db-selected-org");
-  });
+  const [selectedOrg, setSelectedOrgState] = useState<string | null>(readStoredOrg);
 
   const setSelectedOrg = useCallback((org: string | null) => {
     setSelectedOrgState(org);
-    if (org) {
-      localStorage.setItem("state-db-selected-org", org);
-    } else {
-      localStorage.removeItem("state-db-selected-org");
-    }
+    writeStoredOrg(org);
   }, []);
+
+  const allOrgs = useQuery({
+    queryKey: ["admin", "orgs"],
+    queryFn: api.admin.orgs.list,
+    enabled: Boolean(user?.siteAdmin),
+  });
+
+  const effectiveSelectedOrg = useMemo(() => {
+    if (!user) {
+      return selectedOrg;
+    }
+    if (!user.siteAdmin) {
+      const valid = selectedOrg !== null && user.organizations.some((org) => org.name === selectedOrg);
+      if (valid) {
+        return selectedOrg;
+      }
+      return user.organizations.length === 1 ? user.organizations[0].name : null;
+    }
+    if (allOrgs.isSuccess && selectedOrg !== null && !allOrgs.data.some((org) => org.name === selectedOrg)) {
+      return null;
+    }
+    return selectedOrg;
+  }, [user, selectedOrg, allOrgs.isSuccess, allOrgs.data]);
+
+  useEffect(() => {
+    if (user && effectiveSelectedOrg !== selectedOrg) {
+      writeStoredOrg(effectiveSelectedOrg);
+    }
+  }, [user, effectiveSelectedOrg, selectedOrg]);
 
   if (isLoading) {
     return (
@@ -105,7 +150,7 @@ export function AppShell() {
   }
 
   return (
-    <ShellContext.Provider value={{ user, selectedOrg, setSelectedOrg }}>
+    <ShellContext.Provider value={{ user, selectedOrg: effectiveSelectedOrg, setSelectedOrg }}>
       <div className="flex min-h-full w-full bg-background text-foreground">
         {desktop && (
           <aside className="flex min-h-full w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
@@ -117,7 +162,7 @@ export function AppShell() {
             {!desktop && <NavigationDrawer user={user} />}
             <ConsoleBreadcrumb />
             <div className="ml-auto flex items-center gap-1">
-              <CliHelpDrawer org={selectedOrg} />
+              <CliHelpDrawer org={effectiveSelectedOrg} />
               <UserMenu user={user} />
             </div>
           </header>
@@ -268,14 +313,6 @@ function OrgSwitcher({ user }: { user: CurrentUser }) {
     ? (allOrgs.data ?? []).map((org) => ({ name: org.name, displayName: org.displayName, role: "admin" }))
     : user.organizations;
   const selected = organizations.find((org) => org.name === selectedOrg);
-
-  useEffect(() => {
-    // Default a single-org member into their org. Admins are excluded so
-    // auto-select can't fight their "All organizations" choice.
-    if (!user.siteAdmin && organizations.length === 1 && selectedOrg === null) {
-      setSelectedOrg(organizations[0].name);
-    }
-  }, [user.siteAdmin, organizations, selectedOrg, setSelectedOrg]);
 
   if (user.siteAdmin && allOrgs.isPending) {
     return <SdkSkeleton className="h-9 w-full" />;
@@ -451,7 +488,7 @@ function UserMenu({ user }: { user: CurrentUser }) {
           <MenuItem
             value="sign-out"
             onSelect={() => {
-              localStorage.removeItem("state-db-selected-org");
+              writeStoredOrg(null);
               window.location.href = "/api/auth/logout";
             }}
             className={sdkMenuItemClass}

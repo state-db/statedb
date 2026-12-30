@@ -1,5 +1,5 @@
 import { Terminal } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { CliSetupSteps, CliToolTabs, type CliTool } from "@/components/console/CliSetupGuide";
 import { WorkspaceExplorer } from "@/components/console/WorkspaceExplorer";
@@ -21,8 +21,15 @@ export {
 } from "@/components/console/StacksTable";
 
 export function HomePage() {
-  const { selectedOrg } = useShell();
-  return <WorkspaceExplorer org={selectedOrg} emptyState={<FirstRunOnboarding org={selectedOrg} />} />;
+  const { selectedOrg, setSelectedOrg } = useShell();
+  const clearMissingOrg = useCallback(() => setSelectedOrg(null), [setSelectedOrg]);
+  return (
+    <WorkspaceExplorer
+      org={selectedOrg}
+      onOrgNotFound={clearMissingOrg}
+      emptyState={<FirstRunOnboarding org={selectedOrg} />}
+    />
+  );
 }
 
 export function FirstRunOnboarding({ org = null }: { org?: string | null }) {
