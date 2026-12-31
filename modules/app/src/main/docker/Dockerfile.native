@@ -108,7 +108,7 @@ mv "${zstd_so}" "/project/jni/$(basename "${zstd_so}")"
 EOF
 
 # ---- runtime --------------------------------------------------------------------------------
-FROM quay.io/quarkus/ubi9-quarkus-micro-image:2.0@sha256:869f5029fcf355676ac511e1c60003b43aa23d69e33e1dd4b4ffddd3ae3a69a1
+FROM quay.io/quarkus/ubi9-quarkus-micro-image:2.0@sha256:a21dbd38a9c170c8f1e9d07b171415734bc2710f5d47590889d040186ce956a4
 
 ARG BUILD_VERSION=unknown
 ARG BUILD_COMMIT=unknown
