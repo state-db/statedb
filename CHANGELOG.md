@@ -16,10 +16,10 @@ body.
 - Recent updates link to GitHub pull requests. Stack and workspace headers, **Runs** and run
   details link to pull requests and commits. Run details also link to the repository.
 
-- Terraform and OpenTofu store state in statedb through the `cloud` block or the `remote`
-  backend. Workspaces belong to statedb organizations, authenticate with statedb API tokens, follow
-  stack roles and grants, and appear in the console with their resources, outputs, lock, and
-  history. Plans and applies run locally.
+- Terraform and OpenTofu support is in beta. Both store state in statedb through the `cloud` block
+  or the `remote` backend. Workspaces belong to statedb organizations, authenticate with statedb API
+  tokens, follow stack roles and grants, and appear in the console with their resources, outputs,
+  lock, and history. Plans and applies run locally.
 
 - A **State history** tab on every stack and workspace lists its state versions. Anyone who can read the
   stack can download a version with secrets masked, and organization owners can restore an earlier
@@ -50,10 +50,17 @@ body.
   GitHub Action's `lock: false` input plans pull requests with such a token. Existing tokens keep
   deploy access to every stack.
 
+- A **CLI setup** button in the console header shows how to connect Pulumi, Terraform, or OpenTofu.
+  Its commands use `STATEDB_REPORTS_PUBLIC_BASE_URL` when it is set.
+
 ### Changed
 
 - The home page filters stacks and workspaces inside each project. Search opens the full result
   list in the table. Back restores the previous search, filters and expanded projects.
+
+- The home page places a Pulumi project under the repository in the `vcs:*` tags of its latest
+  applied update, or in the stack's own `vcs:*` tags. It uses the newest among the stacks you can
+  see.
 
 - **Runs** lists updates and previews. The drift badge opens check details, where selecting a
   resource opens its inspector. Checks with drift open automatically.
@@ -81,6 +88,60 @@ body.
 
 - The stack Activity tab and recent updates on the console home page count each replacement once,
   matching the run page, instead of showing "No changes" for a run that only replaced resources.
+
+- Console links to stacks and projects with a dot in their name open directly and survive a reload
+  instead of returning 404.
+
+- Opening a console URL for an unknown organization does not leave the home page empty on later
+  visits.
+
+- The console shows an error with a retry button when it cannot load your account, instead of a
+  blank page.
+
+- Run logs name the resource for diagnostics on resources without a step, instead of listing them
+  under the stack. Run changes show **Value not recorded** when the engine reported no values.
+
+- Ordinary properties named `secure` or `ciphertext` are masked only when they hold a string, the
+  form of an encrypted config value.
+
+- Signing in with one identity provider works while a session cookie from another is present.
+
+- Saving an identity provider with a name, or an issuer URL and client ID, that another one uses
+  returns 400 instead of 500. Invalid GitHub App setup input also returns 400.
+
+- Service accounts and deactivated users cannot be added as organization members.
+
+- The admin users list does not repeat or skip users between pages.
+
+- Creating a stack applies the same tag limits as setting its tags and returns 400 for invalid tags.
+
+- A pull request report that fails in a database transaction records its error and backs off
+  instead of retrying on every poll.
+
+- `deploy/aws/deploy.sh` waits for a continued rollback to finish and can deploy a stack whose first
+  change set was never executed.
+
+### Compatibility
+
+- Tested with Pulumi CLI `3.234.0` and `3.259.0`. Terraform and OpenTofu support is in beta, tested
+  with Terraform `1.10.5` and OpenTofu `1.9.0`.
+- Requires PostgreSQL 14 or newer with LZ4; migrations are tested on PostgreSQL 14, 16, and 18.
+- Upgrades from 0.1.0 and 0.2.0 run seven schema migrations at startup and need no configuration
+  changes. Creating and renaming stacks on a remaining 0.2.0 replica works during the rollout.
+- Back up the database before upgrading.
+- A Pulumi project and a Terraform project in one organization need different names.
+- The upgrade stops if a Pulumi project is named `-`, which is reserved. Rename it with
+  `pulumi stack rename` on the earlier release first.
+- A database first installed with this release cannot be used with 0.2.0.
+- Create Terraform workspaces and limited or preview-only service tokens only after every replica
+  runs this release.
+- Before a return to 0.2.0, revoke service tokens limited to some stacks. 0.2.0 ignores the limit,
+  so such a token can deploy to every stack in its organization.
+- After a return to 0.2.0:
+  - Terraform workspaces look like stacks, and anyone allowed to delete stacks can delete them with
+    their state.
+  - A preview-only token fails, and the service tokens page does not load for an organization that
+    has one, even a revoked one.
 
 ## 0.2.0 — 2026-11-29
 
