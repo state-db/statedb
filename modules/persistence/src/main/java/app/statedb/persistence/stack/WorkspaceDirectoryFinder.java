@@ -32,32 +32,6 @@ public class WorkspaceDirectoryFinder {
 
   @Inject DriftStatusFinder driftStatusFinder;
 
-  // A stack's repository from its vcs:* tags, or the gitHub:* tags the Pulumi CLI sets.
-  private static final String VCS_LATERAL_SQL =
-      """
-          LEFT JOIN LATERAL (
-            SELECT
-              NULLIF(BTRIM(s.tags->>'vcs:kind'), '') AS kind,
-              NULLIF(BTRIM(s.tags->>'vcs:owner'), '') AS owner,
-              NULLIF(BTRIM(s.tags->>'vcs:repo'), '') AS repo,
-              NULLIF(BTRIM(s.tags->>'vcs:root'), '') AS root,
-              NULLIF(BTRIM(s.tags->>'gitHub:owner'), '') AS gh_owner,
-              NULLIF(BTRIM(s.tags->>'gitHub:repo'), '') AS gh_repo
-          ) vcs ON TRUE
-      """;
-
-  private static final String VCS_COLUMNS_SQL =
-      """
-            CASE
-              WHEN vcs.owner IS NOT NULL AND vcs.repo IS NOT NULL THEN vcs.kind
-              WHEN vcs.gh_owner IS NOT NULL AND vcs.gh_repo IS NOT NULL THEN 'github.com'
-              ELSE NULL
-            END AS vcs_kind,
-            COALESCE(vcs.owner, vcs.gh_owner) AS vcs_owner,
-            COALESCE(vcs.repo, vcs.gh_repo) AS vcs_repo,
-            vcs.root AS vcs_root
-      """;
-
   public DirectoryResult find(UUID userId, String orgName) {
     String visibleStacks =
         """
@@ -79,9 +53,11 @@ public class WorkspaceDirectoryFinder {
             + """
             AS is_drifted,
             COALESCE(lu.started_at, s.updated_at) AS last_activity_at,
-        """
-            + VCS_COLUMNS_SQL
-            + """
+            vcs.repository_at,
+            NULLIF(BTRIM(vcs.tags->>'vcs:kind'), '') AS vcs_kind,
+            BTRIM(vcs.tags->>'vcs:owner') AS vcs_owner,
+            BTRIM(vcs.tags->>'vcs:repo') AS vcs_repo,
+            NULLIF(BTRIM(vcs.tags->>'vcs:root'), '') AS vcs_root
           FROM stacks s
           JOIN projects p ON p.id = s.project_id
           JOIN organizations o ON o.id = s.org_id
@@ -95,9 +71,6 @@ public class WorkspaceDirectoryFinder {
             ORDER BY v.version DESC
             LIMIT 1
           ) tsv ON TRUE
-        """
-            + VCS_LATERAL_SQL
-            + """
           LEFT JOIN LATERAL (
             SELECT u.status, u.started_at
             FROM stack_updates u
@@ -106,13 +79,36 @@ public class WorkspaceDirectoryFinder {
             LIMIT 1
           ) lu ON TRUE
           LEFT JOIN LATERAL (
-            SELECT u.status
+            SELECT u.status, u.version, u.tags, u.started_at, u.end_journal_seq
             FROM stack_updates u
             WHERE u.stack_id = s.id AND NOT u.dry_run
             ORDER BY u.version DESC
             LIMIT 1
           ) la ON TRUE
-          WHERE (CAST(:orgName AS text) IS NULL OR o.name = :orgName)
+          -- Reuse the indexed version lookup when it also wins the journal ordering.
+          LEFT JOIN LATERAL (
+            SELECT la.tags, la.started_at
+            WHERE p.kind = 'pulumi' AND la.end_journal_seq = ss.journal_seq
+            UNION ALL
+            (SELECT u.tags, u.started_at
+             FROM stack_updates u
+             WHERE p.kind = 'pulumi' AND la.version IS NOT NULL
+               AND (la.end_journal_seq = ss.journal_seq) IS NOT TRUE
+               AND u.stack_id = s.id AND NOT u.dry_run AND u.end_journal_seq IS NOT NULL
+             ORDER BY u.end_journal_seq DESC, u.version DESC
+             LIMIT 1)
+          ) state_version ON TRUE
+          -- Keep the host, folder and timestamp with the first complete repository pair.
+          LEFT JOIN LATERAL (
+            SELECT src.tags, src.repository_at
+            FROM (VALUES (1, state_version.tags, state_version.started_at),
+                         (2, s.tags, s.updated_at)) src(priority, tags, repository_at)
+            WHERE BTRIM(src.tags->>'vcs:owner') <> '' AND BTRIM(src.tags->>'vcs:repo') <> ''
+            ORDER BY src.priority
+            LIMIT 1
+          ) vcs ON TRUE
+          WHERE p.kind = :kind
+            AND (CAST(:orgName AS text) IS NULL OR o.name = :orgName)
             AND
         """
             + StackListFinder.READABLE_BY_USER_SQL
@@ -130,8 +126,8 @@ public class WorkspaceDirectoryFinder {
                 vcs_repo,
                 vcs_root
               FROM visible_stacks
-              WHERE project_kind = 'pulumi' AND vcs_owner IS NOT NULL AND vcs_repo IS NOT NULL
-              ORDER BY project_id, last_activity_at DESC, stack_id DESC
+              WHERE vcs_owner IS NOT NULL AND vcs_repo IS NOT NULL
+              ORDER BY project_id, repository_at DESC, stack_id DESC
             )
             SELECT
               vs.org_name,
@@ -150,7 +146,6 @@ public class WorkspaceDirectoryFinder {
               MAX(vs.last_activity_at) AS last_activity_at
             FROM visible_stacks vs
             LEFT JOIN project_vcs pv ON pv.project_id = vs.project_id
-            WHERE vs.project_kind = 'pulumi'
             GROUP BY
               vs.org_name,
               vs.project_id,
@@ -188,12 +183,11 @@ public class WorkspaceDirectoryFinder {
               is_drifted,
               last_activity_at
             FROM visible_stacks
-            WHERE project_kind = 'tofu'
             ORDER BY org_name, stack_name
             """;
 
     List<ProjectDirectoryEntry> entries = new ArrayList<>();
-    for (Tuple row : rows(pulumiProjects, userId, orgName)) {
+    for (Tuple row : rows(pulumiProjects, userId, orgName, Workspace.Kind.pulumi)) {
       entries.add(
           new ProjectDirectoryEntry(
               row.get("org_name", String.class),
@@ -214,7 +208,8 @@ public class WorkspaceDirectoryFinder {
               List.of(),
               List.of()));
     }
-    entries.addAll(terraformLeaves(rows(terraformWorkspaces, userId, orgName)));
+    entries.addAll(
+        terraformLeaves(rows(terraformWorkspaces, userId, orgName, Workspace.Kind.tofu)));
 
     long totalStacks = 0;
     long totalResources = 0;
@@ -236,10 +231,11 @@ public class WorkspaceDirectoryFinder {
   }
 
   @SuppressWarnings("unchecked")
-  private List<Tuple> rows(String sql, UUID userId, String orgName) {
+  private List<Tuple> rows(String sql, UUID userId, String orgName, Workspace.Kind kind) {
     Query query = em.createNativeQuery(sql, Tuple.class);
     query.setParameter("userId", userId);
     query.setParameter("orgName", orgName);
+    query.setParameter("kind", kind.name());
     query.setParameter("driftSince", driftStatusFinder.since(Instant.now()));
     return query.getResultList();
   }
@@ -386,28 +382,26 @@ public class WorkspaceDirectoryFinder {
               p.created_at AS project_created_at,
               s.name AS stack_name,
               s.version,
-            """
-                + VCS_COLUMNS_SQL
-                + """
+              NULLIF(BTRIM(s.tags->>'vcs:kind'), '') AS vcs_kind,
+              NULLIF(BTRIM(s.tags->>'vcs:owner'), '') AS vcs_owner,
+              NULLIF(BTRIM(s.tags->>'vcs:repo'), '') AS vcs_repo,
+              NULLIF(BTRIM(s.tags->>'vcs:root'), '') AS vcs_root
             FROM stacks s
             JOIN projects p ON p.id = s.project_id
             JOIN organizations o ON o.id = s.org_id
-            """
-                + VCS_LATERAL_SQL
-                + """
             WHERE o.name = :orgName AND p.kind = 'tofu'
             """
                 + (linked
                     ? """
-                      AND LOWER(COALESCE(vcs.repo, vcs.gh_repo) COLLATE "C")
+                      AND LOWER(BTRIM(s.tags->>'vcs:repo') COLLATE "C")
                         = LOWER(CAST(:narrow AS text) COLLATE "C")
-                      AND LOWER(COALESCE(vcs.owner, vcs.gh_owner) COLLATE "C")
+                      AND LOWER(BTRIM(s.tags->>'vcs:owner') COLLATE "C")
                         = LOWER(CAST(:owner AS text) COLLATE "C")
                       """
                     : """
                       AND p.name = :narrow
-                      AND (COALESCE(vcs.owner, vcs.gh_owner) IS NULL
-                        OR COALESCE(vcs.repo, vcs.gh_repo) IS NULL)
+                      AND (NULLIF(BTRIM(s.tags->>'vcs:owner'), '') IS NULL
+                           OR NULLIF(BTRIM(s.tags->>'vcs:repo'), '') IS NULL)
                       """)
                 + "AND "
                 + StackListFinder.READABLE_BY_USER_SQL

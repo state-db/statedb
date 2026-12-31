@@ -82,12 +82,20 @@ project and stays the same when it moves between projects.
 `components/stack/workspace-kind.tsx` builds every stack, run, and project link
 from the kind, and `WorkspaceRules` does the same for server-built links.
 
-The home tree runs repository, folder, then leaf. A Pulumi leaf is a project; a
-Terraform leaf is a root module (repository and directory) and may hold
+The home tree runs repository, folder, then leaf. A Pulumi project appears
+once under the newest repository information among visible stacks. Each stack
+uses `vcs:owner` and `vcs:repo` from its latest applied state version.
+If either is missing or blank, the directory looks for the pair on the stack.
+The Git host (`vcs:kind`) and folder (`vcs:root`) come from the same source.
+The directory compares update start times for state tags and stack modification
+times for stack tags. Previews count toward activity but cannot move a project.
+
+A Terraform leaf is a root module (repository and directory) and may hold
 workspaces from several Terraform projects, shown as chips. The sidebar links
 to **Terraform projects** when the selected organization has any, so an
-organization that only uses Pulumi never sees it. Stacks and workspaces with no repository sit under "Not linked to a
-repository". With no stacks, the home page asks whether the user runs Pulumi or
+organization that only uses Pulumi never sees it. Pulumi projects and Terraform
+workspaces without a repository appear under "Not linked to a repository".
+With no stacks, the home page asks whether the user runs Pulumi or
 Terraform/OpenTofu and shows that tool's setup.
 
 Only providers, organizations, users, and operations sit under the site-admin
