@@ -1,144 +1,194 @@
 ---
 title: Authentication and access
-description: How people and automation authenticate to statedb, and how access is decided.
+description: OpenID Connect sign-in, Cedar roles and grants, personal CLI tokens, and scoped service tokens for Pulumi, Terraform, and OpenTofu.
 ---
 
-statedb separates two kinds of identity. People sign in through your OpenID
-Connect provider and get a session; automation authenticates with a service
-account token and never touches a browser. Both end up at the same
-authorization check.
+People sign in to statedb through your OpenID Connect provider and receive an
+encrypted browser session or a 24-hour personal CLI token. Automation
+authenticates with an organization-scoped service token. Every request — across
+the web console, Pulumi stacks, and Terraform or OpenTofu workspaces — is
+authorized by the same [Cedar](https://www.cedarpolicy.com/) policy set.
 
-This page covers the model. For the console screens that carry it out, see
-[using the console](/docs/management/).
+For the console screens where you manage organizations, providers, users, and
+tokens, see [Use the console](/docs/management/).
 
 ## How access is decided
 
-Every identity belongs to one or more organizations, and its role there is the
-starting point:
+Every identity belongs to one or more organizations with a role:
 
 | Role | Intent |
 | --- | --- |
-| `owner` | Full control of the organization, including membership |
-| `member` | Day-to-day use of the organization's stacks |
-| `viewer` | Read-only access |
-| `guest` | Tenancy only; access comes entirely from explicit stack grants |
+| `owner` | Full control of the organization, its memberships, service tokens, and state restores |
+| `member` | Day-to-day read and write access to the organization's stacks and workspaces |
+| `viewer` | Read-only access (excluding secret decryption and raw workspace state downloads) |
+| `guest` | Organization membership only; all access comes from explicit per-stack or per-workspace grants |
 | `service` | Machine identity for CI, held by service accounts |
 
-The first four form a ladder, each inheriting the one below it. `guest` sits at
-the bottom and matches no policy on its own: a guest can sign in and belongs to
-the organization, but sees exactly the stacks they have been granted and nothing
-else. That makes it the right role for someone who should see one stack without
-seeing the estate around it.
+`owner`, `member`, `viewer`, and `guest` form a hierarchy. `guest` grants no
+stack or workspace permissions on its own, making it suited to collaborators who
+should access only specific granted targets without seeing the rest of the
+organization.
 
-`service` sits outside the ladder deliberately. Service accounts have their own
-policy set, so tightening what CI can do never reshapes what people can do.
+`service` uses a separate Cedar policy set so narrowing CI permissions never
+alters human roles. Per-stack and per-workspace grants layer read or write
+access on top of roles; policy files live in
+`modules/persistence/src/main/resources/policies/`. Unreadable stacks and
+workspaces return `404`.
 
-Per-stack grants layer read or write access on top of the role. Authorization
-itself runs on Cedar, and the policies are in the repository under
-`modules/persistence/src/main/resources/policies/` if you want to read the rules
-directly.
-
-Site administrators are separate again, and come from the
-`STATEDB_ADMIN_SUBJECTS` allow-list rather than from any organization role.
+Site administrators are configured separately through the
+`STATEDB_ADMIN_SUBJECTS` allow-list rather than organization roles.
 
 ## Sign in from the CLI
+
+### Pulumi
+
+Interactive login opens a browser approval screen, signs you in through OpenID
+Connect, and returns a 24-hour personal token to the CLI:
 
 ```sh
 pulumi login https://statedb.example.com/pulumi
 ```
 
-The CLI opens statedb in your browser, you authenticate with your identity
-provider, and the token comes back to the CLI automatically. Tokens minted this
-way last 24 hours and carry exactly the access of the person who signed in.
+Set `PULUMI_CONSOLE_DOMAIN=statedb.example.com` so the CLI prints direct console
+links after previews and updates.
 
-For CI, use a service account token instead and skip the browser entirely:
+In CI, export a service token as `PULUMI_ACCESS_TOKEN`:
 
 ```sh
 export PULUMI_ACCESS_TOKEN='<token>'
 pulumi login https://statedb.example.com/pulumi
 ```
 
-Setting `PULUMI_CONSOLE_DOMAIN` to your statedb host additionally lets the CLI
-print console links after previews and updates.
+### Terraform and OpenTofu
+
+Interactive login opens the console's **Tokens** page in your browser, where you
+choose **Create CLI token** and paste the 24-hour personal token at the terminal
+prompt:
+
+```sh
+terraform login statedb.example.com
+```
+
+or:
+
+```sh
+tofu login statedb.example.com
+```
+
+In CI, export a service token using `TF_TOKEN_<host>`, replacing each dot (`.`)
+in the hostname with a single underscore (`_`) and each hyphen (`-`) with a
+double underscore (`__`):
+
+```sh
+export TF_TOKEN_statedb_example_com='<token>'
+```
+
+For example, `state-db.example.com` becomes `TF_TOKEN_state__db_example_com`.
+
+#### Hosts with a custom port
+
+When your statedb hostname includes a port (such as
+`statedb.example.com:8443`), two CLI quirks apply:
+
+1. `terraform login` and `tofu login` omit the port from the browser URL they
+   open. Open `https://statedb.example.com:8443/console` → **Tokens** yourself,
+   mint a CLI token, and paste it into the waiting prompt.
+2. `TF_TOKEN_*` environment variables cannot encode a port. Configure a
+   `credentials` block in `~/.terraformrc` (or `~/.tofurc` for OpenTofu)
+   instead:
+
+   ```hcl
+   credentials "statedb.example.com:8443" {
+     token = "<token>"
+   }
+   ```
 
 ## OpenID Connect
 
-statedb works with any compliant OpenID Connect provider, such as Microsoft
-Entra ID, Okta, Keycloak, or Google. Scopes must include `openid`.
+statedb works with standard OpenID Connect issuers including Okta, Microsoft
+Entra ID, Keycloak, and Google. Configured scopes must include `openid`.
 
-Providers configured in the console are stored in PostgreSQL and can be added or
-rotated without restarting the service. A provider seeded from the environment
-during installation is the exception: it is re-applied at every start and shows
-as read-only in the console. See
-[configuring the first provider](/docs/deployment/#first-identity-provider).
+Providers added in **Manage → Providers** are stored in PostgreSQL and can be
+added or rotated without restarting statedb. An initial provider seeded via
+`STATEDB_OIDC_BOOTSTRAP_*` environment variables is re-applied at startup and
+appears read-only in the console; see
+[First identity provider](/docs/deployment/#first-identity-provider).
 
 ## Service accounts
 
-A service account is a machine identity independent of the person who created
-it. When that person leaves the organization, CI keeps working.
+A service account is an organization-pinned machine identity independent of any
+human user, so pipelines keep running when team membership changes.
 
-Each account is created together with exactly one token, valid for 30, 90, or
-365 days. There is no way to add a second token to an existing account, so
-rotation means creating the replacement account, moving CI to it, and revoking
-the old one. Give each workload its own account, so revoking one never
-interrupts another.
+Each service account is minted with one token valid for 30, 90, or 365 days
+(stored only as a SHA-256 hash). Give each pipeline or workload its own account;
+rotate by minting a replacement account, updating CI secrets, and revoking the
+old account. Revoking the account or removing its membership takes effect on the
+next request.
 
-Revocation is immediate, and it works in two directions: revoking the account
-stops the token, and removing the account's organization membership stops it
-from authenticating at all.
+### Token permissions and stack scope
 
-### What a token can do and where
-
-When you mint a token on the **Service tokens** page, choose:
+When minting a service token under **Manage → Service tokens**, select both what
+it can do and which stacks or workspaces it can reach:
 
 | Setting | Options |
 | --- | --- |
-| Can | **Preview and plan only**: `pulumi preview`, `terraform plan -lock=false`, reading outputs and stack references, and uploading plans for review. It cannot lock, apply, refresh, destroy, import, or create stacks. **Deploy**: everything a deployment pipeline runs; optionally also creating and deleting stacks. |
-| Stacks | **All stacks** in the organization, **All except** stacks matching your patterns, or **Only** those stacks. |
+| Can | **Preview and plan only**: `pulumi preview`, `pulumi refresh --preview-only`, `terraform plan -lock=false`, `tofu plan -lock=false`, reading outputs and stack references, and uploading workspace plans or drift checks. It leases only its own dry-run Pulumi preview or refresh, and cannot lease a state-changing Pulumi update, lock a Terraform or OpenTofu workspace, write state, verify a merge plan, import, destroy, or create stacks or workspaces. **Deploy**: full deployment operations, with an optional checkbox to create and delete stacks and workspaces. |
+| Stacks | **All stacks** in the organization, **All except** targets matching your patterns, or **Only** targets matching your patterns. |
 
-A pattern is a stack or workspace name such as `prod`, or `project/stack` such
-as `payments/*`. `*` matches any characters within a name, and matching is
-case-sensitive. A Terraform workspace matches `project/name` through its HCP
-project, and a pattern names no tool, so `network/*` covers both the Pulumi
-project `network` and the Terraform project `network`. Separate patterns with
-commas. Before you mint, the form shows
-how many existing stacks and workspaces the token reaches and names some it
-leaves out.
+A **Preview and plan only** token can read state and secrets for the stacks and
+workspaces within its scope (because planning and previewing evaluate current
+state). For Terraform and OpenTofu workspaces, pass `-lock=false` (or
+`lock: false` in the GitHub Action) when planning with a preview-only token,
+since locking requires **Deploy**.
 
-Common combinations:
+Patterns match a stack or workspace name (`prod`) or `project/name`
+(`payments/*`), using case-sensitive `*` wildcards separated by commas. A
+Terraform or OpenTofu workspace matches `project/name` through its Terraform
+project, and patterns are tool-agnostic: `net*/*` covers a Pulumi project
+`network` and a Terraform project `net-edge`. Before minting, the form previews
+how many existing stacks and workspaces the token reaches and lists examples it
+excludes; any new stack or workspace matching a pattern is covered as soon as it
+is created.
 
 | Goal | Can | Stacks |
 | --- | --- | --- |
-| Pull request previews and plans, kept off production | Preview and plan only | All except `prod, *-prod` |
-| Deploy anything except production | Deploy | All except `prod, *-prod` |
+| Pull request previews and plans kept off production | Preview and plan only | All except `prod, *-prod` |
+| Deploy non-production environments | Deploy | All except `prod, *-prod` |
 | Release pipeline for one workspace | Deploy | Only `network-prod` |
+| Pull request sandboxes for `acme/infra` | Deploy (with create and delete) | Only `sandboxes/pr-acme_infra-*` (or `Only pr-acme_infra-*`) |
 
-Stacks outside a token's scope do not exist as far as the token can tell: they
-are missing from lists and return not found, so a pull request job cannot read
-their state or secrets, and a stack reference to one fails. A new stack whose
-name matches a pattern is covered as soon as it exists. Both settings are fixed
-when the token is minted; mint a replacement to change them. A service token
-cannot rename or delete Terraform projects or move a workspace between them,
-and can create only projects its patterns cover. Tokens minted
-before these settings existed can deploy to every stack.
+Targets outside a token's scope are omitted from listings and return `404`, so
+an out-of-scope pull request job cannot read their state, secrets, or stack
+references. Scope and permission settings are fixed at creation time. Service
+tokens cannot move workspaces between Terraform projects (moving requires
+stack-rename permission, which service tokens do not hold). Scoped service
+tokens also cannot rename or delete Terraform projects, and can create a
+Terraform project only when a pattern can match a workspace in it.
+
+:::caution
+Service tokens minted before permissions and stack scopes existed keep **Deploy**
+access across **All stacks** in their organization, and replicas running an
+older statedb image ignore permission and stack-scope restrictions. Complete
+rolling upgrades across every replica before minting scoped or preview-only
+tokens, replace older CI tokens with scoped tokens, and revoke tokens that still
+carry organization-wide access.
+:::
 
 ## Recovery access
 
-The local recovery login is off unless you set
-`STATEDB_LOCAL_GLASS_PASSWORD_HASH` to a bcrypt hash. It exists for one case:
-your identity provider is unreachable and you need to get back in.
+Local recovery login is disabled unless `STATEDB_LOCAL_GLASS_PASSWORD_HASH` is
+configured. It is intended strictly for recovering console access during an
+identity provider outage:
 
-It is restricted:
-
-- Loopback connections only, and `X-Forwarded-For` is not trusted.
-- It disables itself whenever an enabled OIDC provider exists.
-- It reuses the existing bootstrap administrator identity rather than creating
-  a new one.
-
-That OIDC condition is checked at sign-in and on every session restore, so
-restoring your identity provider also ends any recovery session already open.
+- By default it accepts loopback TCP connections only and ignores
+  `X-Forwarded-For`.
+- It disables itself automatically whenever any enabled OIDC provider exists,
+  ending open recovery sessions on the next request.
+- It signs in as the reserved bootstrap administrator rather than creating a new
+  user.
 
 :::caution
-`STATEDB_LOCAL_GLASS_ALLOW_REMOTE=true` lifts the loopback restriction and
-exposes a password-authenticated admin login to the network. Use it only in an isolated evaluation environment.
+`STATEDB_LOCAL_GLASS_ALLOW_REMOTE=true` removes the loopback check and exposes
+password-based administrator sign-in over the network. Enable it only in an
+isolated local evaluation environment.
 :::

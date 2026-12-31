@@ -4,102 +4,34 @@ import "@fontsource-variable/jetbrains-mono";
 import "../styles/ocean.css";
 import logoDark from "../assets/statedb-logo-dark.svg";
 import mascot from "../assets/statedb-mascot.png";
-import testWall from "../data/test-wall.json";
+import BetaBadge from "../components/BetaBadge.astro";
 import HeroTerminal from "../components/HeroTerminal.astro";
 import ArchitectureDiagram from "../components/ArchitectureDiagram.astro";
 import ConsolePreview from "../components/ConsolePreview.astro";
 import TestWall from "../components/TestWall.astro";
 import CommandTabs from "../components/CommandTabs.astro";
+import {
+  FOOTER_TAGLINE,
+  SITE_DESCRIPTION,
+  SITE_TITLE,
+  SOCIAL_DESCRIPTION,
+} from "../site-meta.mjs";
 
 const github = "https://github.com/state-db/statedb";
 
 const boundaries = [
   {
-    title: "No deployment runner",
-    body: "statedb never executes Pulumi programs, clones git repositories, or receives cloud account credentials.",
+    title: "Pulumi stacks",
+    body: "The CLI sends journal entries and engine events. Each running update renews its stack lease.",
   },
   {
-    title: "Pulumi runs on your machines and CI",
-    body: "Your laptops and CI runners run Pulumi and talk to cloud providers directly. statedb has no built-in agent or server-side automation mutating stacks.",
+    title: "Terraform and OpenTofu workspaces",
+    beta: true,
+    body: "The CLI locks the workspace, reads state and uploads new state versions. The lock stays until released.",
   },
   {
-    title: "Active-active replicas",
-    body: "Run two or more stateless replicas behind a load balancer. Replicas share one session-encryption secret and coordinate leases, migrations, and background workers in PostgreSQL.",
-  },
-];
-
-const testLayers = [
-  {
-    layer: "Wire replay",
-    mechanism: `Replays ${testWall.sessions.length} recorded CLI command fixture directories individually and as chained lifecycle/metadata/cancel sessions against an in-process Quarkus server, plus versioned exports across build and destroy cycles. Covered HTTP statuses and JSON responses must match after normalizing dynamic IDs and timestamps (secrets exchanges run in SecretsFixtureReplayTest).`,
-    sourceLabel: "ContractReplayTest.java",
-    sourceHref: `${github}/blob/main/modules/app/src/test/java/app/statedb/app/contract/ContractReplayTest.java`,
-  },
-  {
-    layer: "Snapshot integrity",
-    mechanism:
-      "Passes checkpoints assembled from snapshots and journal entries to a Go verifier wrapping Pulumi's own snapshot.VerifyIntegrity. Invalid parent links, missing dependencies, or malformed pending operations fail the test.",
-    sourceLabel: "tools/pulumi/verify",
-    sourceHref: `${github}/blob/main/tools/pulumi/verify/main.go`,
-  },
-  {
-    layer: "CLI smoke",
-    mechanism:
-      "Drives unmodified pulumi/pulumi containers across 9 command-family suites: stack lifecycle, StackReference secret masking, tags/graph/history/rename, state edit and state move, resource import, config, watch, and 501 checks on unsupported cloud commands.",
-    sourceLabel: "pulumi-cli-smoke",
-    sourceHref: `${github}/blob/main/modules/pulumi-cli-smoke/README.md`,
-  },
-  {
-    layer: "Fault injection",
-    mechanism:
-      "Runs 7 fault scenarios against real CLI containers, asserting CLI exit codes, PostgreSQL lock and update rows, and snapshot.VerifyIntegrity on exported checkpoints. Writes target/state-safety-report.md on every run.",
-    sourceLabel: "faults/*FaultIT.java",
-    sourceHref: `${github}/tree/main/modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults`,
-  },
-];
-
-const faultScenarios = [
-  {
-    name: "CrashRecoveryFaultIT",
-    path: "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/CrashRecoveryFaultIT.java",
-    check:
-      "Sends SIGKILL to the CLI mid-up before it can flush. Asserts committed journal entries and the lease survive, exported state exposes the in-flight create as a pending operation, a second pulumi up exits non-zero while the lease is held, and after lease expiry the next up recovers and refresh --clear-pending-creates clears the pending operation.",
-  },
-  {
-    name: "ConcurrentUpdateFaultIT",
-    path: "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/ConcurrentUpdateFaultIT.java",
-    check:
-      "Starts two pulumi up runs against one stack simultaneously. Asserts one acquires the lease and completes while the second exits with a conflict without mutating state.",
-  },
-  {
-    name: "LeaseRenewalFaultIT",
-    path: "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/LeaseRenewalFaultIT.java",
-    check:
-      "Runs a pulumi up past 2.5 minutes so the CLI triggers its own lease renewal. Asserts in PostgreSQL that heartbeat_at advances, lock_token_hash rotates, and the update reaches SUCCEEDED.",
-  },
-  {
-    name: "ForcedCancelFaultIT",
-    path: "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/ForcedCancelFaultIT.java",
-    check:
-      "Runs pulumi cancel --yes from a second CLI container against a stuck update. Asserts the lease row is deleted, exit code is 0, and a follow-up preview succeeds.",
-  },
-  {
-    name: "FailedDeploymentFaultIT",
-    path: "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/FailedDeploymentFaultIT.java",
-    check:
-      "Triggers a provider failure mid-deploy. Asserts earlier resources remain in state, the failed resource does not, the update is marked failed, and a corrected up succeeds.",
-  },
-  {
-    name: "SecretsDurabilityFaultIT",
-    path: "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/SecretsDurabilityFaultIT.java",
-    check:
-      "Compacts journal entries into a snapshot on a stack with secret outputs. Asserts normalized exports before and after compaction match, pass VerifyIntegrity, and decrypt from a fresh PULUMI_HOME.",
-  },
-  {
-    name: "CorruptedImportFaultIT",
-    path: "modules/pulumi-cli-smoke/src/test/java/app/statedb/pulumiclismoke/faults/CorruptedImportFaultIT.java",
-    check:
-      "Tampers with an exported checkpoint (unsupported schema version 99) and runs pulumi stack import. Asserts non-zero exit before persistence and verifies the previous state is unchanged and Pulumi-valid.",
+    title: "Replicas",
+    body: "Replicas share one database and session secret. The load balancer can send requests to any healthy replica.",
   },
 ];
 ---
@@ -108,29 +40,22 @@ const faultScenarios = [
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>statedb · Self-hosted Pulumi state backend</title>
+    <title>{SITE_TITLE}</title>
     <link rel="canonical" href="https://statedb.app/" />
-    <meta
-      name="description"
-      content="Self-hosted Pulumi HTTP state backend and web console backed by your PostgreSQL database. Renewable update leases, run history, OIDC and Cedar RBAC, and GitHub PR reports on stateless HA replicas."
-    />
-    <meta property="og:title" content="statedb · Self-hosted Pulumi state backend" />
-    <meta
-      property="og:description"
-      content="Keep Pulumi state in your PostgreSQL database with a web console, update leases, run history, and OIDC access control."
-    />
+    <meta name="description" content={SITE_DESCRIPTION} />
+    <meta property="og:title" content={SITE_TITLE} />
+    <meta property="og:description" content={SOCIAL_DESCRIPTION} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://statedb.app/" />
     <meta property="og:image" content="https://statedb.app/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={SITE_TITLE} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="statedb · Self-hosted Pulumi state backend" />
-    <meta
-      name="twitter:description"
-      content="Keep Pulumi state in your PostgreSQL database with a web console, update leases, run history, and OIDC access control."
-    />
+    <meta name="twitter:title" content={SITE_TITLE} />
+    <meta name="twitter:description" content={SOCIAL_DESCRIPTION} />
     <meta name="twitter:image" content="https://statedb.app/og.png" />
+    <meta name="twitter:image:alt" content={SITE_TITLE} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
@@ -149,12 +74,7 @@ const faultScenarios = [
         </nav>
         <div class="nav-meta">
           <a class="nav-docs-mobile" href="/docs/">Docs</a>
-          <a class="nav-gh" href={github}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
-            </svg>
-            <span>GitHub</span>
-          </a>
+          <a class="nav-gh" href={github}>GitHub</a>
         </div>
       </div>
     </header>
@@ -165,31 +85,30 @@ const faultScenarios = [
         <div class="shell hero-grid">
           <div class="hero-copy">
             <h1>
-              The open-source, self-hosted Pulumi state backend
-              <span>with a web console</span>
+              Self-hosted state for
+              <span>Pulumi, Terraform and OpenTofu</span>
             </h1>
             <p class="hero-lead">
-              statedb stores Pulumi state in your PostgreSQL database and serves a web console from
-              the same binary. Point an unmodified Pulumi CLI at your URL for PostgreSQL-backed
-              update leases, browsable resource trees and run diffs, OIDC sign-in with Cedar
-              policies, and optional GitHub PR reports inside your network.
+              statedb keeps state in your PostgreSQL database. Browse stacks, workspaces and their
+              history in one web console. Your CLI runs on your machine or in CI. Terraform and
+              OpenTofu support is in beta.
             </p>
             <div class="cta-row">
-              <a class="btn btn-solid" href="/docs/quickstart/">Quickstart</a>
-              <a class="btn btn-hero-outline" href="/docs/">Read the docs</a>
+              <a class="btn btn-solid" href="/docs/quickstart/">Pulumi quickstart</a>
+              <a class="btn btn-solid" href="/docs/terraform/">Terraform and OpenTofu quickstart</a>
             </div>
             <dl class="hero-facts">
               <div>
-                <dt>CLI</dt>
-                <dd>Unmodified Pulumi CLI</dd>
+                <dt>Execution</dt>
+                <dd>Local or CI</dd>
               </div>
               <div>
                 <dt>Storage</dt>
-                <dd>PostgreSQL 14+ (LZ4)</dd>
+                <dd>PostgreSQL 14+ with LZ4</dd>
               </div>
               <div>
-                <dt>Topology</dt>
-                <dd>2+ stateless replicas</dd>
+                <dt>Service</dt>
+                <dd>One container image</dd>
               </div>
               <div>
                 <dt>License</dt>
@@ -202,15 +121,14 @@ const faultScenarios = [
         </div>
       </section>
 
-      <!-- ARCHITECTURE & BOUNDARIES -->
+      <!-- ARCHITECTURE -->
       <section class="band band-white" id="architecture">
         <div class="shell">
           <p class="kicker">Architecture</p>
-          <h2>Keep your CI and cloud credentials where they are</h2>
+          <h2>Where the CLI runs</h2>
           <p class="section-lead">
-            Your laptops and CI runners execute Pulumi programs and call cloud providers directly.
-            The Pulumi CLI sends state, leases, service-secret requests, and update events to
-            statedb over HTTPS, and statedb stores everything in PostgreSQL.
+            Your CLI calls providers directly. statedb never runs Pulumi, Terraform or OpenTofu and
+            never receives your cloud credentials.
           </p>
 
           <ArchitectureDiagram />
@@ -218,7 +136,7 @@ const faultScenarios = [
           <div class="boundary-grid">
             {boundaries.map((item) => (
               <div class="boundary-cell">
-                <h3>{item.title}</h3>
+                <h3>{item.title}{item.beta && <BetaBadge />}</h3>
                 <p>{item.body}</p>
               </div>
             ))}
@@ -226,233 +144,204 @@ const faultScenarios = [
         </div>
       </section>
 
-      <!-- INTERACTIVE CONSOLE -->
+      <!-- WEB CONSOLE -->
       <section class="band band-deep" id="console">
         <div class="shell">
           <p class="kicker kicker-lit">Web console</p>
-          <h2>Inspect stacks without unpacking checkpoint files</h2>
+          <h2>Inspect stacks and workspaces</h2>
           <p class="section-lead section-lead-lit">
-            Browse the organizations, projects, stacks, resources, outputs, and update history your
-            role allows, served from the same image as the Pulumi API. Secret values remain masked
-            in the browser.
+            Find a resource, compare changes and open the state version that a run wrote. The
+            console masks values marked secret or sensitive.
           </p>
 
           <ConsolePreview />
 
           <div class="console-notes">
             <div>
-              <h3>Direct links from the CLI</h3>
+              <h3>Pulumi activity</h3>
               <p>
-                Set <code>PULUMI_CONSOLE_DOMAIN</code> to your statedb host and the CLI prints a
-                browser URL on every preview and update, straight to that run's log and diff.
+                Open a preview or update to inspect engine events and resource changes. Set{" "}
+                <code>PULUMI_CONSOLE_DOMAIN</code> for links from the CLI.{" "}
+                <a href="/docs/management/">Use the console &rarr;</a>
               </p>
             </div>
             <div>
-              <h3>Optional GitHub PR reports</h3>
+              <h3>Workspace activity</h3>
               <p>
-                A deployment-owned GitHub App (<code>pull_requests: write</code> only) comments
-                completed plans on pull requests, listing changed resource types and property paths
-                without exposing values, and collapsing older comments as <code>OUTDATED</code>.
+                Compare consecutive state versions. Upload plans and drift checks from CI to see
+                them alongside state changes.{" "}
+                <a href="/docs/terraform/ci/">GitHub Actions guide &rarr;</a>
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- COMPATIBILITY & FAULT TESTING -->
+      <!-- COMPATIBILITY -->
       <section class="band band-foam" id="compatibility">
         <div class="shell">
-          <p class="kicker">Compatibility &amp; Testing</p>
-          <h2>How compatibility and crash safety are tested</h2>
+          <p class="kicker">Compatibility</p>
+          <h2>What the CLI tests cover</h2>
           <p class="section-lead">
-            Every release runs CLI smoke and fault suites against unmodified Pulumi CLI containers
-            and replays the Flyway migration chain on PostgreSQL{" "}<code>14</code>, <code>16</code>,
-            and <code>18</code>.
+            The suite runs unmodified Pulumi, Terraform and OpenTofu CLIs against statedb.
           </p>
 
-          <div class="spec-table" role="region" aria-label="Test layers">
-            <div class="spec-row spec-head">
-              <span>Layer</span>
-              <span>What runs</span>
-              <span>Source</span>
+          <dl class="coverage">
+            <div>
+              <dt>Pulumi <span>3.234.0 and 3.259.0</span></dt>
+              <dd>
+                Tests replay recorded CLI traffic and run Pulumi&rsquo;s own integrity checks on
+                assembled checkpoints.
+              </dd>
             </div>
-            {testLayers.map((item) => (
-              <div class="spec-row">
-                <span class="spec-layer">{item.layer}</span>
-                <span class="spec-mech">{item.mechanism}</span>
-                <a class="spec-src" href={item.sourceHref}>
-                  {item.sourceLabel}
-                </a>
-              </div>
-            ))}
-          </div>
-
-          <div class="fault-panel">
-            <div class="fault-head">
-              <div>
-                <h3>Fault-injection scenarios</h3>
-                <p>Each test runs real Pulumi CLI containers and appends its result to <code>target/state-safety-report.md</code>.</p>
-              </div>
-              <a href="/docs/compatibility/">Compatibility docs &rarr;</a>
+            <div>
+              <dt>Seven Pulumi fault scenarios</dt>
+              <dd>
+                Committed state survives a CLI crash. When two updates compete for a stack, only
+                one writes state. Long updates renew the lease and forced cancellation releases it.
+                Resources created before a provider failure stay in state. Secrets still decrypt
+                after compaction. Invalid imports leave the previous state intact.
+              </dd>
             </div>
-            <div class="fault-table">
-              {faultScenarios.map((row) => (
-                <div class="fault-row">
-                  <a class="fault-class" href={`${github}/blob/main/${row.path}`}>
-                    {row.name}
-                  </a>
-                  <span class="fault-check">{row.check}</span>
-                </div>
-              ))}
+            <div>
+              <dt>
+                Terraform <span>1.10.5</span><br />
+                OpenTofu <span>1.9.0</span>
+              </dt>
+              <dd>
+                Over HTTPS, both CLIs apply saved plans, reject stale plans and recover locked
+                workspaces after an interrupted <code>apply</code>. Terraform plans against
+                restored state and manages workspaces with the <code>tfe</code> provider.
+                OpenTofu encrypts state on the client and reads it back after a restore.
+              </dd>
             </div>
-          </div>
+            <div>
+              <dt>PostgreSQL <span>14, 16 and 18</span></dt>
+              <dd>Release builds replay the full Flyway migration chain on each version.</dd>
+            </div>
+          </dl>
         </div>
       </section>
 
       <TestWall github={github} />
 
-      <!-- ACCESS, SECURITY & TRADEOFFS -->
+      <!-- SECURITY -->
       <section class="band band-white" id="security">
         <div class="shell">
-          <p class="kicker">Access &amp; Security</p>
-          <h2>Authentication, secrets, and explicit limits</h2>
+          <p class="kicker">Security</p>
+          <h2>Sign-in and state access</h2>
           <p class="section-lead">
-            Browser sessions, CLI tokens, and update leases use separate credentials and never share
-            scope. Below is what the access and secrets model covers, including where its limits sit.
+            Organizations, roles and service accounts apply to both stacks and workspaces.
           </p>
 
           <div class="sec-grid">
             <article class="sec-item">
-              <span class="sec-tag">Identity</span>
-              <h3>OIDC for people, browser login for the CLI</h3>
+              <h3>Sign-in</h3>
               <p>
-                Connect Okta, Microsoft Entra ID, Keycloak, Google, or any standard OpenID Connect
-                issuer. Database-backed providers can be added or rotated in the console without
-                restarting; environment-seeded providers stay read-only. Interactive{" "}<code>pulumi login</code>{" "}opens a browser approval screen and issues a 24-hour
-                personal token.
+                Sign in through OpenID Connect. Approve Pulumi login in the browser. For Terraform
+                or OpenTofu, paste a personal CLI token at the prompt.
               </p>
             </article>
 
             <article class="sec-item">
-              <span class="sec-tag">Automation</span>
-              <h3>Org-scoped service accounts for CI</h3>
+              <h3>CI</h3>
               <p>
-                Machine identities sit apart from human users, so pipelines keep working when
-                someone leaves. Each service account is pinned to one organization with one token
-                (30, 90, or 365 days), shown once for <code>PULUMI_ACCESS_TOKEN</code> and stored as
-                a SHA-256 hash. Revoking the account or its membership takes effect on the next
-                request.
+                Use an organization service token. Set <code>PULUMI_ACCESS_TOKEN</code> for Pulumi
+                or <code>TF_TOKEN_statedb_example_com</code> for the example workspace host.
               </p>
             </article>
 
             <article class="sec-item">
-              <span class="sec-tag">Authorization</span>
-              <h3>Cedar policies and stack visibility</h3>
+              <h3>Access</h3>
               <p>
-                Organization roles (<code>owner</code>, <code>member</code>, <code>viewer</code>,{" "}<code>guest</code>, plus an isolated <code>service</code> policy set for CI) are
-                evaluated with Cedar. Unreadable stacks return <code>404</code> rather than{" "}<code>403</code>. Per-stack grants and private stacks are enforced in Cedar and
-                listed in the console; creating or editing grants in the UI is not built yet.
+                Cedar evaluates organization roles and grants for each stack or workspace.
               </p>
             </article>
 
             <article class="sec-item">
-              <span class="sec-tag">Secrets</span>
-              <h3>Client-side KMS or Tink service secrets</h3>
+              <h3>Pulumi secrets</h3>
               <p>
-                Passphrase and cloud KMS providers encrypt on the client and store only ciphertext.
-                The built-in <code>service</code> provider uses Google Tink AES-256-GCM bound to each
-                stack's UUID as associated data, so ciphertext cannot cross stacks. Because the
-                keyset lives in PostgreSQL, it protects leaked checkpoints and partial dumps, not a
-                full database compromise; use external KMS when that is in scope.
+                Use the service secrets provider, a passphrase or a cloud KMS. Back up the service
+                keyset with the database.
               </p>
             </article>
 
             <article class="sec-item">
-              <span class="sec-tag">Recovery</span>
-              <h3>Break-glass login defaults</h3>
+              <h3>Workspace state</h3>
               <p>
-                Emergency local login is off unless <code>STATEDB_LOCAL_GLASS_PASSWORD_HASH</code>{" "}is set. By default it accepts loopback TCP connections only (ignoring{" "}<code>X-Forwarded-For</code>), unless <code>STATEDB_LOCAL_GLASS_ALLOW_REMOTE=true</code>{" "}opts out as in the local Compose example. Enabling any OIDC provider disables it and
-                ends open recovery sessions.
+                Raw state can contain plaintext secrets. Downloads from the console mask marked
+                values. OpenTofu can encrypt state on the client.
               </p>
             </article>
 
             <article class="sec-item">
-              <span class="sec-tag">Auditability</span>
-              <h3>No outbound telemetry, one repository</h3>
+              <h3>Recovery sign-in</h3>
               <p>
-                State, history, memberships, and token hashes remain in your PostgreSQL database.
-                Health and Prometheus metrics run on a separate management listener on port{" "}<code>9000</code>, which your deployment keeps on a private network. The Quarkus
-                service, Flyway migrations, Cedar policies, React console, and fault suite all ship
-                in one <code>AGPL-3.0-only</code> repository.
+                Local recovery login is optional. Enabling an identity provider disables recovery
+                sign-in.
               </p>
             </article>
           </div>
 
           <p class="section-foot">
-            Read the design docs for <a href={`${github}/blob/main/design/auth.md`}>authentication
-            and Cedar policies</a>, <a href={`${github}/blob/main/design/secrets.md`}>service
-            secrets</a>, and <a href={`${github}/tree/main/modules/persistence/src/main/resources/policies`}>the
-            policy files</a>. Report vulnerabilities through{" "}<a href={`${github}/blob/main/SECURITY.md`}>SECURITY.md</a>.
+            See <a href="/docs/authentication/">Authentication and access</a> and{" "}
+            <a href="/docs/architecture/">Architecture</a>, or read the design docs for{" "}
+            <a href={`${github}/blob/main/design/auth.md`}>authentication and Cedar</a>,{" "}
+            <a href={`${github}/blob/main/design/secrets.md`}>service secrets</a>, and{" "}
+            <a href={`${github}/tree/main/modules/persistence/src/main/resources/policies`}>
+              the policy files
+            </a>
+            . Report vulnerabilities through{" "}
+            <a href={`${github}/blob/main/SECURITY.md`}>SECURITY.md</a>.
           </p>
         </div>
       </section>
 
-      <!-- OPERATIONS & PORTABILITY -->
+      <!-- OPERATE -->
       <section class="band band-foam" id="operate">
         <div class="shell">
-          <p class="kicker">Operations &amp; Portability</p>
-          <h2>Deployment, backups, and migration</h2>
+          <p class="kicker">Operate</p>
+          <h2>Install and back up statedb</h2>
           <p class="section-lead">
-            No Redis, message broker, or object bucket alongside PostgreSQL. State enters and leaves
-            as standard Pulumi checkpoint JSON, so testing statedb on one stack is reversible.
+            Run one service with PostgreSQL. Back up the database to keep state, history and access
+            rules together.
           </p>
 
           <div class="ops-grid">
-            <dl class="ops-specs">
-              <div class="ops-spec">
-                <dt>Footprint &amp; sizing</dt>
-                <dd>
-                  One container image (native Quarkus executable with the React console built in)
-                  and PostgreSQL 14+ built with LZ4. Run two or more replicas behind an HTTPS load
-                  balancer in production, starting at 1 vCPU and 2 GiB RAM per replica.
-                </dd>
-              </div>
-              <div class="ops-spec">
-                <dt>Rolling upgrades</dt>
-                <dd>
-                  Flyway migrations run on startup under a PostgreSQL lock before readiness passes.
-                  Share <code>STATEDB_SESSION_ENCRYPTION_SECRET</code> across replicas, and give
-                  stopping tasks 30s+ to finish in-flight journal and event writes.
-                </dd>
-              </div>
-              <div class="ops-spec">
-                <dt>Backups &amp; outages</dt>
-                <dd>
-                  Managed snapshots, WAL archiving, or <code>pg_dump</code> back up state, history,
-                  identities, grants, and the service keyset together. If all replicas are down past
-                  2.5 minutes, active updates fail lease renewal while committed state stays safe in
-                  Postgres.
-                </dd>
-              </div>
-              <div class="ops-spec">
-                <dt>Install paths</dt>
-                <dd>
-                  Docker Compose for local evaluation, a Kubernetes Helm chart, an AWS
-                  CloudFormation template (ECS + RDS), and a self-managed guide for VMs, Cloud Run,
-                  or Container Apps.
-                </dd>
-              </div>
-            </dl>
+            <div class="ops-left">
+              <dl class="ops-specs">
+                <div class="ops-spec">
+                  <dt>Runtime</dt>
+                  <dd>Use PostgreSQL 14+ with LZ4 and put HTTPS in front of port 8080.</dd>
+                </div>
+                <div class="ops-spec">
+                  <dt>Upgrades</dt>
+                  <dd>Replicas share a session secret. Migrations run at startup before readiness passes.</dd>
+                </div>
+                <div class="ops-spec">
+                  <dt>Recovery</dt>
+                  <dd>
+                    Test a restore in a separate database. Check a Pulumi export or read workspace
+                    state with the CLI.
+                  </dd>
+                </div>
+                <div class="ops-spec">
+                  <dt>Install</dt>
+                  <dd>Use Helm, AWS CloudFormation or your own container platform.</dd>
+                </div>
+              </dl>
+
+              <p class="ops-links">
+                <a href="/docs/install/">Install</a> &middot;{" "}
+                <a href="/docs/operations/">Operations</a> &middot;{" "}
+                <a href="/docs/migration/">Migrate Pulumi stacks</a> &middot;{" "}
+                <a href="/docs/migrate-from-pulumi-cloud/">Migrate from Pulumi Cloud</a> &middot;{" "}
+                <a href="/docs/terraform/workspaces/#move-local-state">Move local state</a>
+              </p>
+            </div>
 
             <div class="ops-commands">
               <CommandTabs />
-              <p class="ops-links">
-                Guides: <a href="/docs/install/">Install options</a> &middot;
-                <a href="/docs/operations/">Operations</a> &middot;
-                <a href="/docs/migration/">Migration</a> &middot;
-                <a href="/docs/migrate-from-pulumi-cloud/">From Pulumi Cloud</a> &middot;
-                <a href="/docs/architecture/">Architecture</a>
-              </p>
             </div>
           </div>
         </div>
@@ -462,16 +351,15 @@ const faultScenarios = [
       <section class="band band-close">
         <div class="shell close-card">
           <div class="close-copy">
-            <h2>Try it locally or on a single stack</h2>
+            <h2>Connect your CLI</h2>
             <p>
-              Start the local Compose setup in five minutes, or import one non-critical stack into
-              statedb while the rest of your team stays on your current backend.
+              Try a Pulumi stack locally or connect a Terraform or OpenTofu workspace over HTTPS.
             </p>
           </div>
           <div class="cta-row close-actions">
-            <a class="btn btn-solid" href="/docs/quickstart/">Quickstart</a>
-            <a class="btn btn-outline" href="/docs/install/">Choose an install</a>
-            <a class="btn btn-outline" href={github}>GitHub</a>
+            <a class="btn btn-solid" href="/docs/quickstart/">Pulumi quickstart</a>
+            <a class="btn btn-solid" href="/docs/terraform/">Terraform and OpenTofu quickstart</a>
+            <a class="btn btn-outline" href="/docs/install/">Choose an installation</a>
           </div>
         </div>
       </section>
@@ -481,27 +369,26 @@ const faultScenarios = [
       <div class="shell footer-grid">
         <div class="footer-brand">
           <img src={logoDark.src} alt="statedb" width="132" height="37" />
-          <p class="footer-tag">
-            Self-hosted Pulumi state backend and web console on PostgreSQL.
-          </p>
+          <p class="footer-tag">{FOOTER_TAGLINE}</p>
         </div>
 
         <nav class="footer-col" aria-label="Documentation">
           <span class="footer-head">Documentation</span>
-          <a href="/docs/quickstart/">Quickstart</a>
+          <a href="/docs/quickstart/">Pulumi quickstart</a>
+          <a href="/docs/terraform/">Terraform and OpenTofu quickstart</a>
+          <a href="/docs/migration/">Migrate Pulumi stacks</a>
+          <a href="/docs/migrate-from-pulumi-cloud/">Migrate from Pulumi Cloud</a>
           <a href="/docs/install/">Install</a>
           <a href="/docs/operations/">Operations</a>
-          <a href="/docs/authentication/">Authentication</a>
-          <a href="/docs/migration/">Migration</a>
-          <a href="/docs/migrate-from-pulumi-cloud/">From Pulumi Cloud</a>
         </nav>
 
         <nav class="footer-col" aria-label="Reference">
           <span class="footer-head">Reference</span>
+          <a href="/docs/management/">Use the console</a>
+          <a href="/docs/authentication/">Authentication and access</a>
           <a href="/docs/architecture/">Architecture</a>
-          <a href="/docs/compatibility/">Compatibility</a>
-          <a href="/docs/management/">Console guide</a>
-          <a href="/docs/license/">License &amp; Pulumi</a>
+          <a href="/docs/compatibility/">CLI compatibility</a>
+          <a href="/docs/license/">License and notices</a>
         </nav>
 
         <nav class="footer-col" aria-label="Project">
@@ -522,9 +409,7 @@ const faultScenarios = [
           Pulumi is a trademark of Pulumi Corporation. statedb is an independent project and is not
           affiliated with, endorsed by, or sponsored by Pulumi Corporation.
         </p>
-        <p class="footer-copy">
-          &copy; 2026 statedb &middot; AGPL-3.0-only
-        </p>
+        <p class="footer-copy">&copy; 2026 statedb &middot; AGPL-3.0-only</p>
       </div>
     </footer>
   </body>
@@ -619,9 +504,7 @@ const faultScenarios = [
     font-size: 0.86em;
   }
 
-  /* Inline code pills on light surfaces */
   .section-lead:not(.section-lead-lit) code,
-  .fault-head p code,
   .sec-item p code,
   .ops-spec dd code {
     color: var(--ink);
@@ -731,21 +614,18 @@ const faultScenarios = [
   .nav-gh {
     display: inline-flex;
     align-items: center;
-    gap: 0.42rem;
     color: var(--text-on-ink);
     text-decoration: none;
-    font-size: 0.84rem;
+    font-size: 0.88rem;
     font-weight: 500;
-    padding: 0.32rem 0.75rem;
+    padding: 0.34rem 0.65rem;
     border-radius: 6px;
-    background: rgba(219, 228, 242, 0.08);
-    border: 1px solid rgba(219, 228, 242, 0.16);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: color 120ms ease, background-color 120ms ease;
   }
 
   .nav-gh:hover {
     color: #ffffff;
-    background: rgba(219, 228, 242, 0.15);
+    background: rgba(219, 228, 242, 0.1);
   }
 
   /* ---------- hero ---------- */
@@ -760,15 +640,11 @@ const faultScenarios = [
     border-bottom: 1px solid rgba(219, 228, 242, 0.1);
   }
 
-  .hero .shell {
-    max-width: 78rem;
-  }
-
   .hero-grid {
     display: grid;
-    grid-template-columns: minmax(0, 0.94fr) minmax(30rem, 1.06fr);
-    gap: clamp(2rem, 4vw, 3.75rem);
-    align-items: center;
+    grid-template-columns: minmax(0, 0.98fr) minmax(27rem, 1.02fr);
+    gap: clamp(1.75rem, 3.2vw, 3rem);
+    align-items: start;
   }
 
   .hero-copy {
@@ -777,11 +653,11 @@ const faultScenarios = [
 
   .hero h1 {
     color: #ffffff;
-    font-size: clamp(2.1rem, 4.1vw, 3.35rem);
+    font-size: clamp(2.1rem, 4vw, 3.25rem);
     font-weight: 680;
     letter-spacing: -0.022em;
-    line-height: 1.06;
-    max-width: 24ch;
+    line-height: 1.08;
+    max-width: 22ch;
     margin-bottom: 1.25rem;
   }
 
@@ -809,11 +685,12 @@ const faultScenarios = [
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    text-align: center;
     font-family: var(--display);
     font-weight: 600;
-    font-size: 0.94rem;
+    font-size: 0.93rem;
     text-decoration: none;
-    padding: 0.68rem 1.35rem;
+    padding: 0.68rem 1.25rem;
     border-radius: 7px;
     transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   }
@@ -825,22 +702,11 @@ const faultScenarios = [
   .btn-solid {
     background: var(--blue);
     color: #ffffff;
-    box-shadow: 0 6px 20px rgba(37, 99, 235, 0.35);
+    box-shadow: 0 6px 20px rgba(37, 99, 235, 0.32);
   }
 
   .btn-solid:hover {
     background: var(--blue-deep);
-  }
-
-  .btn-hero-outline {
-    color: #ffffff;
-    border: 1px solid rgba(219, 228, 242, 0.24);
-    background: rgba(219, 228, 242, 0.06);
-  }
-
-  .btn-hero-outline:hover {
-    background: rgba(219, 228, 242, 0.13);
-    border-color: rgba(219, 228, 242, 0.36);
   }
 
   .btn-outline {
@@ -1010,188 +876,98 @@ const faultScenarios = [
     font-size: 0.82em;
   }
 
-  /* ---------- compatibility & testing ---------- */
+  .console-notes a {
+    color: var(--biolume);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
 
-  .spec-table {
-    margin-top: 2rem;
-    background: #ffffff;
+  .console-notes a:hover {
+    color: #ffffff;
+    text-decoration: underline;
+  }
+
+  /* ---------- compatibility ---------- */
+
+  .coverage {
+    margin: 2rem 0 0;
+    background: var(--card);
     border: 1px solid var(--edge);
     border-radius: 10px;
-    overflow: hidden;
   }
 
-  .spec-row {
+  .coverage > div {
     display: grid;
-    grid-template-columns: 11.5rem minmax(0, 1fr) 12.5rem;
+    grid-template-columns: 17rem minmax(0, 1fr);
     gap: 1.25rem;
-    padding: 0.95rem 1.25rem;
-    border-top: 1px solid var(--edge);
     align-items: baseline;
+    padding: 0.95rem 1.25rem;
   }
 
-  .spec-row:first-child {
-    border-top: 0;
+  .coverage > div + div {
+    border-top: 1px solid var(--edge);
   }
 
-  .spec-head {
-    background: var(--wash);
-    padding-block: 0.65rem;
-  }
-
-  .spec-head span {
-    font-family: var(--mono);
-    font-size: 0.68rem;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-
-  .spec-layer {
+  .coverage dt {
     font-family: var(--display);
     font-weight: 600;
     font-size: 0.96rem;
-    color: var(--ink);
   }
 
-  .spec-mech {
+  .coverage dt span {
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 0.77rem;
+    color: var(--muted);
+  }
+
+  .coverage dd {
+    margin: 0;
     font-size: 0.89rem;
     line-height: 1.58;
     color: var(--muted);
   }
 
-  .spec-src {
-    font-family: var(--mono);
-    font-size: 0.78rem;
-    text-decoration: none;
-    justify-self: end;
-    white-space: nowrap;
-  }
-
-  .spec-src:hover {
-    text-decoration: underline;
-  }
-
-  .fault-panel {
-    margin-top: 1.35rem;
-    background: #ffffff;
-    border: 1px solid var(--edge);
-    border-radius: 10px;
-    overflow: hidden;
-  }
-
-  .fault-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem 1rem;
-    padding: 0.95rem 1.25rem;
-    background: var(--wash);
-    border-bottom: 1px solid var(--edge);
-  }
-
-  .fault-head h3 {
-    margin: 0 0 0.2rem;
-    font-size: 0.98rem;
-  }
-
-  .fault-head p {
-    margin: 0;
-    font-size: 0.84rem;
-    color: var(--muted);
-  }
-
-  .fault-head a {
-    font-family: var(--mono);
-    font-size: 0.78rem;
-    font-weight: 600;
-    text-decoration: none;
-    flex-shrink: 0;
-  }
-
-  .fault-head a:hover {
-    text-decoration: underline;
-  }
-
-  .fault-row {
-    display: grid;
-    grid-template-columns: 15.5rem minmax(0, 1fr);
-    gap: 1.25rem;
-    padding: 0.85rem 1.25rem;
-    border-top: 1px solid var(--edge);
-    align-items: baseline;
-  }
-
-  .fault-row:first-child {
-    border-top: 0;
-  }
-
-  .fault-class {
-    font-family: var(--mono);
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-decoration: none;
-    overflow-wrap: anywhere;
-  }
-
-  .fault-class:hover {
-    text-decoration: underline;
-  }
-
-  .fault-check {
-    font-size: 0.88rem;
-    line-height: 1.56;
-    color: var(--muted);
-  }
-
-  /* ---------- security ledger ---------- */
+  /* ---------- security ---------- */
 
   .sec-grid {
     margin-top: 2.25rem;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 3rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 2.25rem;
   }
 
   .sec-item {
-    padding-block: 1.5rem;
+    padding-block: 1.35rem;
     border-top: 1px solid var(--edge);
     min-width: 0;
   }
 
-  /* Uses --kelp (#0b7a57) for 5.4:1 AA contrast on white */
-  .sec-tag {
-    display: inline-block;
-    font-family: var(--mono);
-    font-size: 0.68rem;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--kelp);
-    margin-bottom: 0.45rem;
-  }
-
   .sec-item h3 {
-    font-size: 1.06rem;
-    margin-bottom: 0.45rem;
+    font-size: 1.04rem;
+    margin-bottom: 0.4rem;
   }
 
   .sec-item p {
     margin: 0;
-    font-size: 0.92rem;
-    line-height: 1.62;
+    font-size: 0.9rem;
+    line-height: 1.6;
     color: var(--muted);
   }
 
-  /* ---------- operations & portability ---------- */
+  /* ---------- operate ---------- */
 
   .ops-grid {
     margin-top: 2.25rem;
     display: grid;
-    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-    gap: 2.75rem;
+    grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+    gap: 2.5rem;
     align-items: start;
+  }
+
+  .ops-left {
+    min-width: 0;
   }
 
   .ops-specs {
@@ -1200,7 +976,7 @@ const faultScenarios = [
   }
 
   .ops-spec {
-    padding-block: 1.15rem;
+    padding-block: 1.05rem;
     border-top: 1px solid var(--edge);
   }
 
@@ -1213,13 +989,13 @@ const faultScenarios = [
     font-weight: 600;
     font-size: 1rem;
     color: var(--ink);
-    margin-bottom: 0.3rem;
+    margin-bottom: 0.25rem;
   }
 
   .ops-spec dd {
     margin: 0;
     font-size: 0.9rem;
-    line-height: 1.6;
+    line-height: 1.58;
     color: var(--muted);
   }
 
@@ -1228,8 +1004,8 @@ const faultScenarios = [
   }
 
   .ops-links {
-    margin: 1rem 0 0;
-    font-size: 0.86rem;
+    margin: 1.1rem 0 0;
+    font-size: 0.87rem;
     color: var(--muted);
   }
 
@@ -1257,7 +1033,7 @@ const faultScenarios = [
   }
 
   .close-copy {
-    max-width: 40rem;
+    max-width: 36rem;
   }
 
   .close-copy h2 {
@@ -1394,6 +1170,10 @@ const faultScenarios = [
       grid-template-columns: minmax(0, 1fr);
       gap: 2rem;
     }
+
+    .sec-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   @media (max-width: 54rem) {
@@ -1421,18 +1201,9 @@ const faultScenarios = [
       border-bottom: 0;
     }
 
-    .spec-head {
-      display: none;
-    }
-
-    .spec-row,
-    .fault-row {
+    .coverage > div {
       grid-template-columns: minmax(0, 1fr);
       gap: 0.35rem;
-    }
-
-    .spec-src {
-      justify-self: start;
     }
   }
 
@@ -1474,12 +1245,18 @@ const faultScenarios = [
       font-size: 0.76rem;
     }
 
-    .matrix-strip {
-      grid-template-columns: minmax(0, 1fr);
+    .cta-row {
+      flex-direction: column;
+      align-items: stretch;
+      width: 100%;
     }
 
     .cta-row .btn {
-      flex: 1 1 auto;
+      width: 100%;
+    }
+
+    .coverage > div {
+      padding: 0.9rem 1rem;
     }
   }
 </style>

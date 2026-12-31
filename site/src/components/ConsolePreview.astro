@@ -1,8 +1,7 @@
 ---
-/* Interactive console preview modeled directly on modules/web (AppShell,
-   StacksTable, StackDetailPage, AdminOperationsPage, and MarkdownReportRenderer).
-   Preserves keyboard focus across panel transitions, includes the confirmation
-   step for force-unlock, and stacks rows cleanly on mobile without clipping. */
+/* Interactive console preview modeled on modules/web (AppShell, Inventory,
+   Pulumi stack resources + activity, Terraform/OpenTofu workspace history, and
+   Admin Operations for Pulumi leases, workspace locks, and Pulumi compaction). */
 
 const resources = [
   { type: "pulumi:pulumi:Stack", name: "payments-api-prod", provider: "pulumi", depth: 0 },
@@ -14,6 +13,21 @@ const resources = [
   { type: "aws:cloudwatch:LogGroup", name: "api-logs", provider: "aws", depth: 1 },
   { type: "random:index:RandomPassword", name: "db-password", provider: "random", depth: 1, secret: true },
 ];
+
+const workspaces = [
+  {
+    id: "network-dev",
+    writer: "Terraform 1.10.5",
+    changePath: "terraform_data.network.input",
+    lastAgo: "1h ago",
+  },
+  {
+    id: "platform-dev",
+    writer: "OpenTofu 1.9.0",
+    changePath: "terraform_data.platform.input",
+    lastAgo: "3h ago",
+  },
+] as const;
 ---
 
 <div class="console-explorer" data-console-explorer>
@@ -21,39 +35,39 @@ const resources = [
     <button
       type="button"
       role="tab"
-      id="console-tab-stacks"
-      aria-controls="console-panel-stacks"
+      id="console-tab-inventory"
+      aria-controls="console-panel-inventory"
       aria-selected="true"
       tabindex="0"
       class="is-active"
-      data-tab-btn="stacks"
+      data-tab-btn="inventory"
     >
-      <span class="tab-label">Stacks</span>
-      <span class="tab-hint">Inventory &amp; status</span>
+      <span class="tab-label">Inventory</span>
+      <span class="tab-hint">Stacks &amp; workspaces</span>
     </button>
     <button
       type="button"
       role="tab"
-      id="console-tab-resources"
-      aria-controls="console-panel-resources"
+      id="console-tab-pulumi"
+      aria-controls="console-panel-pulumi"
       aria-selected="false"
       tabindex="-1"
-      data-tab-btn="resources"
+      data-tab-btn="pulumi"
     >
-      <span class="tab-label">Resources</span>
-      <span class="tab-hint">Filter &amp; tree view</span>
+      <span class="tab-label">Pulumi</span>
+      <span class="tab-hint">Resources &amp; runs</span>
     </button>
     <button
       type="button"
       role="tab"
-      id="console-tab-activity"
-      aria-controls="console-panel-activity"
+      id="console-tab-workspaces"
+      aria-controls="console-panel-workspaces"
       aria-selected="false"
       tabindex="-1"
-      data-tab-btn="activity"
+      data-tab-btn="workspaces"
     >
-      <span class="tab-label">Activity &amp; PR</span>
-      <span class="tab-hint">Runs &amp; GitHub report</span>
+      <span class="tab-label">Workspaces</span>
+      <span class="tab-hint">State history &amp; changes</span>
     </button>
     <button
       type="button"
@@ -65,7 +79,7 @@ const resources = [
       data-tab-btn="operations"
     >
       <span class="tab-label">Operations</span>
-      <span class="tab-hint">Leases &amp; compaction</span>
+      <span class="tab-hint">Locks &amp; compaction</span>
     </button>
   </div>
 
@@ -75,7 +89,7 @@ const resources = [
         <span></span><span></span><span></span>
       </div>
       <div class="window-url">
-        <span class="url-lock" aria-hidden="true">https://</span>statedb.acme.internal<span data-url-path>/console</span>
+        <span class="url-lock" aria-hidden="true">https://</span>statedb.example.com<span data-url-path>/console</span>
       </div>
       <span class="window-badge">Interactive preview</span>
     </div>
@@ -88,9 +102,10 @@ const resources = [
         </div>
 
         <div class="sidebar-nav">
-          <button type="button" class="side-item is-active" data-side-nav="stacks" data-jump-tab="stacks">
+          <button type="button" class="side-item is-active" data-side-nav="stacks" data-jump-tab="inventory">
             Stacks
           </button>
+          <span class="side-item side-item-static" aria-hidden="true">Terraform projects</span>
           <span class="side-item side-item-static" aria-hidden="true">Tokens</span>
 
           <span class="side-heading" aria-hidden="true">Manage</span>
@@ -102,10 +117,11 @@ const resources = [
           <button type="button" class="side-item" data-side-nav="operations" data-jump-tab="operations">
             Operations
           </button>
+          <span class="side-item side-item-static" aria-hidden="true">Audit log</span>
         </div>
 
         <div class="sidebar-foot" aria-hidden="true">
-          <span class="org-pill">Acme</span>
+          <span class="org-pill">acme</span>
           <span class="org-caret">&darr;</span>
         </div>
       </aside>
@@ -113,255 +129,308 @@ const resources = [
       <div class="app-stage">
         <div class="stage-bar">
           <span class="stage-crumb" data-stage-crumb>console</span>
-          <div class="stage-user" aria-hidden="true">
-            <span class="avatar">PA</span>
-            <span class="user-email">platform@acme.internal</span>
-          </div>
         </div>
 
-        <!-- PANEL 1: STACKS -->
+        <!-- PANEL 1: INVENTORY -->
         <div
           class="stage-panel"
           role="tabpanel"
-          id="console-panel-stacks"
-          aria-labelledby="console-tab-stacks"
-          data-tab-panel="stacks"
+          id="console-panel-inventory"
+          aria-labelledby="console-tab-inventory"
+          data-tab-panel="inventory"
         >
           <div class="panel-head">
             <div>
               <h3>Stacks</h3>
-              <p class="panel-sub">3 projects &middot; 6 stacks in <code>acme</code></p>
-            </div>
-            <div class="stat-strip">
-              <div class="stat-cell"><span>Resources</span><strong>128</strong></div>
-              <div class="stat-cell"><span>Active updates</span><strong class="stat-warn">1</strong></div>
-              <div class="stat-cell"><span>Failed</span><strong>0</strong></div>
+              <p class="panel-sub">Pulumi stacks and Terraform or OpenTofu workspaces in <code>acme</code></p>
             </div>
           </div>
 
           <div class="data-table">
             <div class="d-row d-head d-stacks">
-              <span>Stack</span>
-              <span>Last update</span>
+              <span>Stack or workspace</span>
+              <span>Last activity</span>
               <span class="num">Resources</span>
-              <span>Status</span>
+              <span>Lock</span>
             </div>
 
-            <div class="d-row d-group d-stacks">
-              <span>acme / payments-api</span>
-              <span></span>
-              <span class="num">30</span>
-              <span>3 stacks</span>
-            </div>
-            <button type="button" class="d-row d-stacks d-clickable" data-jump-tab="resources">
-              <span class="stack-name">prod <em class="jump-hint">Inspect &rarr;</em></span>
-              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 2h ago &middot; <code>v41</code></span>
+            <button type="button" class="d-row d-stacks d-clickable" data-jump-tab="pulumi">
+              <span class="stack-name">
+                Pulumi &middot; payments-api / prod <em class="jump-hint">Inspect &rarr;</em>
+              </span>
+              <span class="stack-meta">
+                <span class="chip chip-ok">succeeded</span> 2h ago &middot; <code>Checkpoint v41</code>
+              </span>
               <span class="num stack-res-count">8 <em class="mobile-unit">resources</em></span>
-              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
-            </button>
-            <div class="d-row d-stacks">
-              <span class="stack-name">staging</span>
-              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 5h ago &middot; <code>v38</code></span>
-              <span class="num stack-res-count">12 <em class="mobile-unit">resources</em></span>
-              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
-            </div>
-            <button type="button" class="d-row d-stacks d-clickable" data-jump-tab="operations">
-              <span class="stack-name">dev <em class="jump-hint">View lease &rarr;</em></span>
-              <span class="stack-meta"><span class="chip chip-run">in-progress</span> now &middot; <code>v112</code></span>
-              <span class="num stack-res-count">10 <em class="mobile-unit">resources</em></span>
-              <span class="stack-status"><span class="chip chip-run">updating</span></span>
+              <span class="stack-status"><span class="chip chip-idle">Unlocked</span></span>
             </button>
 
-            <div class="d-row d-group d-stacks">
-              <span>acme / identity</span>
-              <span></span>
-              <span class="num">6</span>
-              <span>1 stack</span>
-            </div>
-            <div class="d-row d-stacks">
-              <span class="stack-name">prod</span>
-              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 3d ago &middot; <code>v17</code></span>
-              <span class="num stack-res-count">6 <em class="mobile-unit">resources</em></span>
-              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
-            </div>
+            <button
+              type="button"
+              class="d-row d-stacks d-clickable"
+              data-jump-tab="workspaces"
+              data-jump-workspace="network-dev"
+            >
+              <span class="stack-name">
+                Terraform &middot; network-dev <em class="jump-hint">State history &rarr;</em>
+              </span>
+              <span class="stack-meta">
+                <span class="chip chip-ok">State v2</span> 1h ago &middot; Terraform 1.10.5
+              </span>
+              <span class="num stack-res-count">1 <em class="mobile-unit">resource</em></span>
+              <span class="stack-status"><span class="chip chip-idle">Unlocked</span></span>
+            </button>
 
-            <div class="d-row d-group d-stacks">
-              <span>acme / data-platform</span>
-              <span></span>
-              <span class="num">92</span>
-              <span>2 stacks</span>
-            </div>
-            <div class="d-row d-stacks">
-              <span class="stack-name">prod</span>
-              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 1d ago &middot; <code>v26</code></span>
-              <span class="num stack-res-count">48 <em class="mobile-unit">resources</em></span>
-              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
-            </div>
-            <div class="d-row d-stacks">
-              <span class="stack-name">staging</span>
-              <span class="stack-meta"><span class="chip chip-ok">succeeded</span> 1d ago &middot; <code>v25</code></span>
-              <span class="num stack-res-count">44 <em class="mobile-unit">resources</em></span>
-              <span class="stack-status"><span class="chip chip-idle">idle</span></span>
-            </div>
+            <button
+              type="button"
+              class="d-row d-stacks d-clickable"
+              data-jump-tab="workspaces"
+              data-jump-workspace="platform-dev"
+            >
+              <span class="stack-name">
+                OpenTofu &middot; platform-dev <em class="jump-hint">State history &rarr;</em>
+              </span>
+              <span class="stack-meta">
+                <span class="chip chip-ok">State v2</span> 3h ago &middot; OpenTofu 1.9.0
+              </span>
+              <span class="num stack-res-count">1 <em class="mobile-unit">resource</em></span>
+              <span class="stack-status"><span class="chip chip-idle">Unlocked</span></span>
+            </button>
           </div>
         </div>
 
-        <!-- PANEL 2: RESOURCES -->
+        <!-- PANEL 2: PULUMI (RESOURCES + ACTIVITY VIEW WITHIN PANEL) -->
         <div
           class="stage-panel"
           role="tabpanel"
-          id="console-panel-resources"
-          aria-labelledby="console-tab-resources"
-          data-tab-panel="resources"
+          id="console-panel-pulumi"
+          aria-labelledby="console-tab-pulumi"
+          data-tab-panel="pulumi"
           hidden
         >
           <div class="panel-head">
             <div>
               <h3>acme / payments-api / prod</h3>
               <p class="panel-sub">
-                <code>v41</code> &middot; 8 resources &middot; <span class="chip chip-ok">succeeded</span> 2h ago &middot; Pulumi 3.259.0
+                <code>Checkpoint v41</code> &middot; 8 resources &middot; <span class="chip chip-ok">succeeded</span> 2h ago &middot; Pulumi 3.259.0
               </p>
             </div>
-            <div class="stack-subtabs" aria-label="Stack detail sections">
-              <span class="subtab is-active">Resources</span>
+            <div class="stack-subtabs" aria-label="Pulumi stack sections">
+              <button
+                type="button"
+                class="subtab subtab-btn is-active"
+                aria-pressed="true"
+                data-pulumi-view-btn="resources"
+              >
+                Resources
+              </button>
               <span class="subtab subtab-muted" aria-hidden="true">Outputs</span>
-              <button type="button" class="subtab subtab-btn" data-jump-tab="activity">Activity</button>
+              <button
+                type="button"
+                class="subtab subtab-btn"
+                aria-pressed="false"
+                data-pulumi-view-btn="activity"
+              >
+                Runs
+              </button>
+              <span class="subtab subtab-muted" aria-hidden="true">State history</span>
               <span class="subtab subtab-muted" aria-hidden="true">Settings</span>
             </div>
           </div>
 
-          <div class="res-toolbar">
-            <label class="sr-only" for="console-resource-filter">Filter resources by type or name</label>
-            <input
-              id="console-resource-filter"
-              class="res-search"
-              type="search"
-              placeholder="Filter by type or name (e.g. rds, sqs)…"
-              autocomplete="off"
-              data-res-filter
-            />
-            <div class="res-toolbar-right">
-              <span class="res-count" data-res-count>Showing 8 of 8 resources</span>
-              <div class="seg-toggle" role="group" aria-label="Resource view mode">
-                <button type="button" class="is-active" data-res-mode="flat">Flat</button>
-                <button type="button" data-res-mode="tree">Tree</button>
+          <!-- PULUMI SUB-VIEW: RESOURCES -->
+          <div data-pulumi-view="resources">
+            <div class="res-toolbar">
+              <label class="sr-only" for="console-resource-filter">Filter resources by type or name</label>
+              <input
+                id="console-resource-filter"
+                class="res-search"
+                type="search"
+                placeholder="Filter by type or name (e.g. rds, sqs)…"
+                autocomplete="off"
+                data-res-filter
+              />
+              <div class="res-toolbar-right">
+                <span class="res-count" data-res-count>Showing 8 of 8 resources</span>
+                <div class="seg-toggle" role="group" aria-label="Resource view mode">
+                  <button type="button" class="is-active" aria-pressed="true" data-res-mode="flat">Flat</button>
+                  <button type="button" aria-pressed="false" data-res-mode="tree">Tree</button>
+                </div>
+                <button type="button" class="inline-view-link" data-pulumi-view-jump="activity">
+                  Open Runs &rarr;
+                </button>
+              </div>
+            </div>
+
+            <div class="data-table" data-res-table data-mode="flat">
+              <div class="d-row d-head d-res">
+                <span>Type</span>
+                <span>Name</span>
+                <span>Provider</span>
+              </div>
+              {resources.map((r) => (
+                <div
+                  class="d-row d-res"
+                  data-res-row
+                  data-depth={r.depth}
+                  data-search={`${r.type} ${r.name} ${r.provider}`.toLowerCase()}
+                >
+                  <span class="res-type">
+                    <span class="tree-branch" aria-hidden="true">{r.depth === 1 ? "├─ " : r.depth === 2 ? "│  └─ " : ""}</span><code>{r.type}</code>
+                  </span>
+                  <span class="res-name">
+                    {r.name}
+                    {r.secret && <span class="chip chip-secret" title="Secret values stay masked in the console">secret</span>}
+                  </span>
+                  <span class="res-provider">{r.provider}</span>
+                </div>
+              ))}
+              <div class="res-empty" data-res-empty hidden>
+                No resources match that filter.
               </div>
             </div>
           </div>
 
-          <div class="data-table" data-res-table data-mode="flat">
-            <div class="d-row d-head d-res">
-              <span>Type</span>
-              <span>Name</span>
-              <span>Provider</span>
+          <!-- PULUMI SUB-VIEW: ACTIVITY & PR REPORT -->
+          <div data-pulumi-view="activity" hidden>
+            <div class="subview-bar">
+              <span class="subview-title">Pulumi update log &amp; engine events</span>
+              <button type="button" class="inline-view-link" data-pulumi-view-jump="resources">
+                &larr; Back to Resources
+              </button>
             </div>
-            {resources.map((r) => (
-              <div
-                class="d-row d-res"
-                data-res-row
-                data-depth={r.depth}
-                data-search={`${r.type} ${r.name} ${r.provider}`.toLowerCase()}
-              >
-                <span class="res-type">
-                  <span class="tree-branch" aria-hidden="true">{r.depth === 1 ? "├─ " : r.depth === 2 ? "│  └─ " : ""}</span><code>{r.type}</code>
-                </span>
-                <span class="res-name">
-                  {r.name}
-                  {r.secret && <span class="chip chip-secret" title="Secret outputs stay masked in the console">secret</span>}
-                </span>
-                <span class="res-provider">{r.provider}</span>
+
+            <div class="activity-split">
+              <div class="data-table">
+                <div class="d-row d-head d-act">
+                  <span>Version</span>
+                  <span>Kind</span>
+                  <span>Message</span>
+                  <span>Changes</span>
+                  <span class="num">Duration</span>
+                </div>
+                <div class="d-row d-act is-highlighted">
+                  <code class="act-ver">v41</code>
+                  <span class="act-status"><span class="chip chip-ok">Pulumi update</span></span>
+                  <span class="act-msg">Scale api service and add read replica</span>
+                  <span class="act-diff diff-pair"><span class="chip chip-ok">+1</span> <span class="chip chip-run">~1</span></span>
+                  <span class="num act-dur">34s</span>
+                </div>
+                <div class="d-row d-act">
+                  <code class="act-ver">v40</code>
+                  <span class="act-status"><span class="chip chip-ok">Pulumi update</span></span>
+                  <span class="act-msg">Rotate db-password</span>
+                  <span class="act-diff"><span class="chip chip-run">~1</span></span>
+                  <span class="num act-dur">12s</span>
+                </div>
+                <div class="d-row d-act">
+                  <code class="act-ver">&mdash;</code>
+                  <span class="act-status"><span class="chip chip-idle">Drift check</span></span>
+                  <span class="act-msg">Scheduled drift check</span>
+                  <span class="act-diff muted-cell">no changes</span>
+                  <span class="num act-dur">8s</span>
+                </div>
               </div>
-            ))}
-            <div class="res-empty" data-res-empty hidden>
-              No resources match that filter.
+
+              <div class="pr-card" aria-label="Example GitHub pull request report for a Pulumi update">
+                <div class="pr-head">
+                  <span class="pr-author"><strong>Pulumi update</strong> report on PR #418</span>
+                  <code>pull_requests: write</code>
+                </div>
+                <div class="pr-body">
+                  <p class="pr-title">
+                    <strong>Pulumi update <code>v41</code> &mdash; <code>acme/payments-api/prod</code></strong>
+                  </p>
+                  <p class="pr-summary">
+                    <strong>Succeeded</strong> &middot; Resources: <code>+1</code> created &middot; <code>~1</code> updated
+                  </p>
+                  <div class="pr-diff">
+                    <span class="diff-add">+  aws:rds:ClusterInstance payments-db-0</span>
+                    <span class="diff-mod">! ~  aws:ecs:Service api  [desiredCount, environment (secret)]</span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- PANEL 3: ACTIVITY & GITHUB PR REPORT -->
+        <!-- PANEL 3: WORKSPACES -->
         <div
           class="stage-panel"
           role="tabpanel"
-          id="console-panel-activity"
-          aria-labelledby="console-tab-activity"
-          data-tab-panel="activity"
+          id="console-panel-workspaces"
+          aria-labelledby="console-tab-workspaces"
+          data-tab-panel="workspaces"
           hidden
         >
-          <div class="panel-head">
-            <div>
-              <h3>acme / payments-api / prod</h3>
-              <p class="panel-sub">Engine events per run; finished runs compressed in PostgreSQL</p>
-            </div>
-            <div class="stack-subtabs" aria-label="Stack detail sections">
-              <button type="button" class="subtab subtab-btn" data-jump-tab="resources">Resources</button>
-              <span class="subtab subtab-muted" aria-hidden="true">Outputs</span>
-              <span class="subtab is-active">Activity</span>
-              <span class="subtab subtab-muted" aria-hidden="true">Settings</span>
-            </div>
+          <div class="ws-switcher" role="group" aria-label="Select example workspace">
+            <span class="ws-switcher-label">Workspace:</span>
+            {workspaces.map((ws, idx) => (
+              <button
+                type="button"
+                class={idx === 0 ? "ws-pill is-active" : "ws-pill"}
+                aria-pressed={idx === 0 ? "true" : "false"}
+                data-ws-select={ws.id}
+              >
+                {ws.id}
+              </button>
+            ))}
           </div>
 
-          <div class="activity-split">
-            <div class="data-table">
-              <div class="d-row d-head d-act">
-                <span>Version</span>
-                <span>Status</span>
-                <span>Message</span>
-                <span>Changes</span>
-                <span class="num">Duration</span>
-              </div>
-              <div class="d-row d-act is-highlighted">
-                <code class="act-ver">v41</code>
-                <span class="act-status"><span class="chip chip-ok">succeeded</span></span>
-                <span class="act-msg">Scale api service and add read replica</span>
-                <span class="act-diff diff-pair"><span class="chip chip-ok">+1</span> <span class="chip chip-run">~1</span></span>
-                <span class="num act-dur">34s</span>
-              </div>
-              <div class="d-row d-act">
-                <code class="act-ver">v40</code>
-                <span class="act-status"><span class="chip chip-ok">succeeded</span></span>
-                <span class="act-msg">Rotate db-password</span>
-                <span class="act-diff"><span class="chip chip-run">~1</span></span>
-                <span class="num act-dur">12s</span>
-              </div>
-              <div class="d-row d-act">
-                <code class="act-ver">v39</code>
-                <span class="act-status"><span class="chip chip-ok">succeeded</span></span>
-                <span class="act-msg">Scheduled drift check</span>
-                <span class="act-diff muted-cell">no changes</span>
-                <span class="num act-dur">8s</span>
-              </div>
-              <div class="d-row d-act">
-                <code class="act-ver">v38</code>
-                <span class="act-status"><span class="chip chip-ok">succeeded</span></span>
-                <span class="act-msg">Add billing-events DLQ</span>
-                <span class="act-diff"><span class="chip chip-ok">+1</span></span>
-                <span class="num act-dur">26s</span>
-              </div>
-            </div>
-
-            <div class="pr-card" aria-label="Example GitHub pull request comment posted by statedb">
-              <div class="pr-head">
-                <span class="pr-author"><strong>statedb[bot]</strong> commented on PR #418</span>
-                <code>pull_requests: write</code>
-              </div>
-              <div class="pr-body">
-                <p class="pr-title">
-                  <strong>Pulumi <code>update</code> v41 &mdash; <code>acme/payments-api/prod</code></strong>
-                </p>
-                <p class="pr-summary">
-                  <strong>Succeeded</strong> &middot; Resources: <code>+1</code> created &middot; <code>~1</code> updated
-                </p>
-                <div class="pr-diff">
-                  <span class="diff-add">+  aws:rds:ClusterInstance payments-db-0</span>
-                  <span class="diff-mod">! ~  aws:ecs:Service api  [desiredCount, environment (secret)]</span>
+          {workspaces.map((ws, idx) => (
+            <div data-ws-view={ws.id} hidden={idx !== 0}>
+              <div class="panel-head">
+                <div>
+                  <h3>
+                    {ws.id} &middot; <span class="chip chip-kind">Terraform</span>
+                  </h3>
+                  <p class="panel-sub">
+                    <code>State v2</code> &middot; <span class="chip chip-idle">Unlocked</span> &middot; {ws.writer} &middot; 1 resource
+                  </p>
                 </div>
-                <p class="pr-foot">
-                  <span>Property values are omitted from PR comments &middot; prior preview collapsed as <code>OUTDATED</code></span>
-                  <span class="pr-link" aria-hidden="true">View full run in state-db &rarr;</span>
-                </p>
+                <div class="stack-subtabs" aria-hidden="true">
+                  <span class="subtab subtab-muted">Resources</span>
+                  <span class="subtab subtab-muted">Outputs</span>
+                  <span class="subtab subtab-muted">Runs</span>
+                  <span class="subtab is-active">State history</span>
+                  <span class="subtab subtab-muted">Settings</span>
+                </div>
+              </div>
+
+              <div class="data-table">
+                <div class="d-row d-head d-ws-hist">
+                  <span>Version</span>
+                  <span class="num">Serial</span>
+                  <span>CLI</span>
+                  <span class="num">Resources</span>
+                </div>
+                <div class="d-row d-ws-hist is-highlighted">
+                  <code>v2</code>
+                  <span class="num">2 <em class="mobile-unit">serial</em></span>
+                  <span>{ws.writer}</span>
+                  <span class="num">1 <em class="mobile-unit">resource</em></span>
+                </div>
+                <div class="d-row d-ws-hist">
+                  <code>v1</code>
+                  <span class="num">1 <em class="mobile-unit">serial</em></span>
+                  <span>{ws.writer}</span>
+                  <span class="num">1 <em class="mobile-unit">resource</em></span>
+                </div>
+              </div>
+
+              <div class="pr-card ws-change-card">
+                <div class="pr-head">
+                  <span class="pr-author"><strong>State v2</strong> compared with v1</span>
+                  <code>1 changed</code>
+                </div>
+                <div class="pr-body">
+                  <div class="pr-diff">
+                    <span class="diff-mod">~ {ws.changePath}: &quot;dev&quot; =&gt; &quot;test&quot;</span>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          ))}
         </div>
 
         <!-- PANEL 4: OPERATIONS -->
@@ -376,7 +445,7 @@ const resources = [
           <div class="panel-head">
             <div>
               <h3>Operations</h3>
-              <p class="panel-sub">Diagnose active stack locks and compaction queue health</p>
+              <p class="panel-sub">Active Pulumi leases, workspace locks and Pulumi compaction</p>
             </div>
           </div>
 
@@ -384,26 +453,28 @@ const resources = [
             <div class="ops-box">
               <div class="ops-box-head">
                 <strong>Active locks</strong>
-                <span>Live Pulumi update leases (5m TTL; expired leases excluded)</span>
+                <span>Live Pulumi update leases and workspace locks</span>
               </div>
               <div class="data-table">
                 <div class="d-row d-head d-locks">
-                  <span>Stack</span>
+                  <span>Stack or workspace</span>
                   <span>Locked by</span>
                   <span>Expires</span>
                   <span>Update</span>
                   <span class="num">Action</span>
                 </div>
-                <div class="d-row d-locks" data-lock-row>
+
+                <!-- Lock 1: Pulumi lease -->
+                <div class="d-row d-locks" data-lock-row="pulumi">
                   <code class="lock-stack">acme/payments-api/dev</code>
                   <span class="lock-holder">ci-deploy <span class="chip chip-idle">service</span></span>
-                  <span class="mono-cell lock-exp"><em class="mobile-label">Expires in </em>4m 18s</span>
+                  <span class="mono-cell lock-exp"><em class="mobile-label">Expires in </em><span data-lease-countdown>4m 18s</span></span>
                   <span class="lock-upd">Update #112</span>
                   <span class="num lock-act">
-                    <button type="button" class="unlock-btn" data-unlock-btn>Force unlock</button>
+                    <button type="button" class="unlock-btn" data-unlock-btn="pulumi">Force unlock</button>
                   </span>
                 </div>
-                <div class="lock-confirm" data-lock-confirm hidden>
+                <div class="lock-confirm" data-lock-confirm="pulumi" hidden>
                   <div class="confirm-copy">
                     <strong>Force-unlock <code>acme/payments-api/dev</code>?</strong>
                     <p>
@@ -412,21 +483,48 @@ const resources = [
                     </p>
                   </div>
                   <div class="confirm-actions">
-                    <button type="button" class="cancel-btn" data-unlock-cancel>Cancel</button>
-                    <button type="button" class="unlock-btn" data-unlock-confirm>Force unlock</button>
+                    <button type="button" class="cancel-btn" data-unlock-cancel="pulumi">Cancel</button>
+                    <button type="button" class="unlock-btn" data-unlock-confirm="pulumi">Force unlock</button>
                   </div>
                 </div>
-                <div class="lock-cleared" data-lock-cleared hidden>
+                <div class="lock-cleared" data-lock-cleared="pulumi" hidden>
                   <span>Lease removed and Update #112 cancelled.</span>
-                  <button type="button" class="reset-btn" data-lock-reset>Reset demo</button>
+                  <button type="button" class="reset-btn" data-lock-reset="pulumi">Reset demo</button>
+                </div>
+
+                <!-- Lock 2: Workspace lock -->
+                <div class="d-row d-locks" data-lock-row="workspace">
+                  <code class="lock-stack">acme/network-prod</code>
+                  <span class="lock-holder">ci-network <span class="chip chip-idle">service</span></span>
+                  <span class="mono-cell lock-exp">When unlocked</span>
+                  <span class="lock-upd muted-cell">&mdash;</span>
+                  <span class="num lock-act">
+                    <button type="button" class="unlock-btn" data-unlock-btn="workspace">Force unlock</button>
+                  </span>
+                </div>
+                <div class="lock-confirm" data-lock-confirm="workspace" hidden>
+                  <div class="confirm-copy">
+                    <strong>Force-unlock <code>acme/network-prod</code>?</strong>
+                    <p>
+                      Release the workspace lock? A running CLI will fail on its next state write.
+                    </p>
+                  </div>
+                  <div class="confirm-actions">
+                    <button type="button" class="cancel-btn" data-unlock-cancel="workspace">Cancel</button>
+                    <button type="button" class="unlock-btn" data-unlock-confirm="workspace">Force unlock</button>
+                  </div>
+                </div>
+                <div class="lock-cleared" data-lock-cleared="workspace" hidden>
+                  <span>Workspace lock released on <code>acme/network-prod</code>.</span>
+                  <button type="button" class="reset-btn" data-lock-reset="workspace">Reset demo</button>
                 </div>
               </div>
             </div>
 
             <div class="ops-box">
               <div class="ops-box-head">
-                <strong>Compaction</strong>
-                <span>Folds journal entries into LZ4 snapshots under <code>stack_state</code> row lock</span>
+                <strong>Pulumi compaction</strong>
+                <span>Folds Pulumi journal entries into LZ4 snapshots</span>
               </div>
               <div class="data-table">
                 <div class="d-row d-head d-comp">
@@ -441,12 +539,6 @@ const resources = [
                   <span class="num comp-att">1 <em class="mobile-unit">attempt</em></span>
                   <span class="num comp-time">2m ago</span>
                 </div>
-                <div class="d-row d-comp">
-                  <code class="comp-stack">acme/data-platform/prod</code>
-                  <span class="comp-status"><span class="chip chip-ok">completed</span></span>
-                  <span class="num comp-att">1 <em class="mobile-unit">attempt</em></span>
-                  <span class="num comp-time">4m ago</span>
-                </div>
               </div>
             </div>
           </div>
@@ -457,79 +549,143 @@ const resources = [
 </div>
 
 <script>
+  import { initTablist } from "../scripts/tabs";
+
   const explorer = document.querySelector<HTMLElement>("[data-console-explorer]");
   if (explorer) {
-    const tabButtons = Array.from(explorer.querySelectorAll<HTMLButtonElement>("[data-tab-btn]"));
     const sideNavButtons = Array.from(explorer.querySelectorAll<HTMLButtonElement>("[data-side-nav]"));
-    const panels = Array.from(explorer.querySelectorAll<HTMLElement>("[data-tab-panel]"));
     const urlPath = explorer.querySelector<HTMLElement>("[data-url-path]");
     const crumb = explorer.querySelector<HTMLElement>("[data-stage-crumb]");
+    const pulumiLockRow = explorer.querySelector<HTMLElement>('[data-lock-row="pulumi"]');
+    const leaseCountdown = explorer.querySelector<HTMLElement>("[data-lease-countdown]");
 
-    const meta: Record<string, { url: string; crumb: string; side: string }> = {
-      stacks: {
-        url: "/console",
-        crumb: "console",
-        side: "stacks",
-      },
-      resources: {
-        url: "/console/acme/payments-api/prod",
-        crumb: "console › acme › payments-api › prod",
-        side: "stacks",
-      },
-      activity: {
-        url: "/console/acme/payments-api/prod?tab=activity",
-        crumb: "console › acme › payments-api › prod",
-        side: "stacks",
-      },
-      operations: {
-        url: "/console/admin/operations",
-        crumb: "console › admin › operations",
-        side: "operations",
-      },
+    const LEASE_DURATION_MS = (4 * 60 + 18) * 1000;
+    let leaseDeadline: number | null = null;
+    let leaseTimer: number | undefined;
+
+    let activeTab = "inventory";
+    let pulumiSubView = "resources";
+    let currentWorkspace = "network-dev";
+
+    const formatLease = (remainingMs: number): string => {
+      const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+      const minutes = Math.floor(totalSeconds / 60);
+      const seconds = totalSeconds % 60;
+      return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
     };
 
-    const activate = (id: string, focusTab = false) => {
-      tabButtons.forEach((btn) => {
-        const active = btn.dataset.tabBtn === id;
-        btn.classList.toggle("is-active", active);
-        btn.setAttribute("aria-selected", String(active));
-        btn.tabIndex = active ? 0 : -1;
-        if (active && focusTab) btn.focus();
-      });
-      panels.forEach((panel) => {
-        panel.hidden = panel.dataset.tabPanel !== id;
-      });
-      const m = meta[id];
-      if (m) {
-        if (urlPath) urlPath.textContent = m.url;
-        if (crumb) crumb.textContent = m.crumb;
-        sideNavButtons.forEach((btn) => {
-          btn.classList.toggle("is-active", btn.dataset.sideNav === m.side);
-        });
+    const renderLease = () => {
+      if (!leaseCountdown || leaseDeadline === null) return;
+      leaseCountdown.textContent = formatLease(leaseDeadline - Date.now());
+    };
+
+    const syncLeaseTimer = () => {
+      const visible =
+        activeTab === "operations" && Boolean(pulumiLockRow && !pulumiLockRow.hidden);
+      if (visible) {
+        if (leaseDeadline === null) {
+          leaseDeadline = Date.now() + LEASE_DURATION_MS;
+        }
+        renderLease();
+        if (leaseTimer === undefined) {
+          leaseTimer = window.setInterval(renderLease, 1000);
+        }
+      } else if (leaseTimer !== undefined) {
+        window.clearInterval(leaseTimer);
+        leaseTimer = undefined;
       }
     };
 
-    tabButtons.forEach((btn, idx) => {
-      btn.addEventListener("click", () => {
-        const id = btn.dataset.tabBtn;
-        if (id) activate(id);
+    const updateChrome = () => {
+      let url = "/console";
+      let crumbText = "console";
+      let side = "stacks";
+
+      if (activeTab === "pulumi") {
+        url =
+          pulumiSubView === "activity"
+            ? "/console/acme/payments-api/prod?tab=activity"
+            : "/console/acme/payments-api/prod";
+        crumbText = "console › acme › payments-api › prod";
+      } else if (activeTab === "workspaces") {
+        url = `/console/acme/-/workspaces/${currentWorkspace}?tab=history`;
+        crumbText = `console › acme › - › workspaces › ${currentWorkspace}`;
+      } else if (activeTab === "operations") {
+        url = "/console/admin/operations";
+        crumbText = "console › admin › operations";
+        side = "operations";
+      }
+
+      if (urlPath) urlPath.textContent = url;
+      if (crumb) crumb.textContent = crumbText;
+      sideNavButtons.forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.sideNav === side);
       });
-      btn.addEventListener("keydown", (event) => {
-        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-        event.preventDefault();
-        const delta = event.key === "ArrowRight" ? 1 : -1;
-        const next = tabButtons[(idx + delta + tabButtons.length) % tabButtons.length];
-        const nextId = next?.dataset.tabBtn;
-        if (nextId) activate(nextId, true);
+    };
+
+    const setWorkspace = (wsId: string) => {
+      currentWorkspace = wsId;
+      explorer.querySelectorAll<HTMLButtonElement>("[data-ws-select]").forEach((btn) => {
+        const active = btn.dataset.wsSelect === wsId;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
       });
+      explorer.querySelectorAll<HTMLElement>("[data-ws-view]").forEach((view) => {
+        view.hidden = view.dataset.wsView !== wsId;
+      });
+      updateChrome();
+    };
+
+    const setPulumiView = (view: string, focusSubtab = false) => {
+      pulumiSubView = view;
+      explorer.querySelectorAll<HTMLButtonElement>("[data-pulumi-view-btn]").forEach((btn) => {
+        const active = btn.dataset.pulumiViewBtn === view;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+        if (active && focusSubtab) btn.focus();
+      });
+      explorer.querySelectorAll<HTMLElement>("[data-pulumi-view]").forEach((el) => {
+        el.hidden = el.dataset.pulumiView !== view;
+      });
+      updateChrome();
+    };
+
+    const tablist = initTablist(explorer, {
+      tabAttr: "data-tab-btn",
+      panelAttr: "data-tab-panel",
+      onSelect: (id) => {
+        activeTab = id;
+        updateChrome();
+        syncLeaseTimer();
+      },
     });
 
     explorer.querySelectorAll<HTMLButtonElement>("[data-jump-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const target = btn.dataset.jumpTab;
+        const ws = btn.dataset.jumpWorkspace;
+        if (ws) setWorkspace(ws);
         if (!target) return;
         const insidePanel = Boolean(btn.closest("[data-tab-panel]"));
-        activate(target, insidePanel);
+        tablist.activate(target, insidePanel);
+      });
+    });
+
+    explorer.querySelectorAll<HTMLButtonElement>("[data-ws-select]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.wsSelect) setWorkspace(btn.dataset.wsSelect);
+      });
+    });
+
+    explorer.querySelectorAll<HTMLButtonElement>("[data-pulumi-view-btn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.pulumiViewBtn) setPulumiView(btn.dataset.pulumiViewBtn);
+      });
+    });
+
+    explorer.querySelectorAll<HTMLButtonElement>("[data-pulumi-view-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.pulumiViewJump) setPulumiView(btn.dataset.pulumiViewJump, true);
       });
     });
 
@@ -559,42 +715,55 @@ const resources = [
       btn.addEventListener("click", () => {
         const mode = btn.dataset.resMode ?? "flat";
         if (resTable) resTable.dataset.mode = mode;
-        modeButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
+        modeButtons.forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("is-active", active);
+          b.setAttribute("aria-pressed", String(active));
+        });
       });
     });
 
-    // Operations force-unlock confirmation & demo reset with focus preservation
-    const lockRow = explorer.querySelector<HTMLElement>("[data-lock-row]");
-    const lockConfirm = explorer.querySelector<HTMLElement>("[data-lock-confirm]");
-    const lockCleared = explorer.querySelector<HTMLElement>("[data-lock-cleared]");
-    const unlockBtn = explorer.querySelector<HTMLButtonElement>("[data-unlock-btn]");
-    const cancelBtn = explorer.querySelector<HTMLButtonElement>("[data-unlock-cancel]");
-    const confirmBtn = explorer.querySelector<HTMLButtonElement>("[data-unlock-confirm]");
-    const resetBtn = explorer.querySelector<HTMLButtonElement>("[data-lock-reset]");
+    // Operations force-unlock confirmation & demo reset for both lock kinds
+    for (const kind of ["pulumi", "workspace"]) {
+      const lockRow = explorer.querySelector<HTMLElement>(`[data-lock-row="${kind}"]`);
+      const lockConfirm = explorer.querySelector<HTMLElement>(`[data-lock-confirm="${kind}"]`);
+      const lockCleared = explorer.querySelector<HTMLElement>(`[data-lock-cleared="${kind}"]`);
+      const unlockBtn = explorer.querySelector<HTMLButtonElement>(`[data-unlock-btn="${kind}"]`);
+      const cancelBtn = explorer.querySelector<HTMLButtonElement>(`[data-unlock-cancel="${kind}"]`);
+      const confirmBtn = explorer.querySelector<HTMLButtonElement>(`[data-unlock-confirm="${kind}"]`);
+      const resetBtn = explorer.querySelector<HTMLButtonElement>(`[data-lock-reset="${kind}"]`);
 
-    unlockBtn?.addEventListener("click", () => {
-      if (lockRow) lockRow.hidden = true;
-      if (lockConfirm) lockConfirm.hidden = false;
-      confirmBtn?.focus();
-    });
+      unlockBtn?.addEventListener("click", () => {
+        if (lockRow) lockRow.hidden = true;
+        if (lockConfirm) lockConfirm.hidden = false;
+        syncLeaseTimer();
+        confirmBtn?.focus();
+      });
 
-    cancelBtn?.addEventListener("click", () => {
-      if (lockConfirm) lockConfirm.hidden = true;
-      if (lockRow) lockRow.hidden = false;
-      unlockBtn?.focus();
-    });
+      cancelBtn?.addEventListener("click", () => {
+        if (lockConfirm) lockConfirm.hidden = true;
+        if (lockRow) lockRow.hidden = false;
+        syncLeaseTimer();
+        unlockBtn?.focus();
+      });
 
-    confirmBtn?.addEventListener("click", () => {
-      if (lockConfirm) lockConfirm.hidden = true;
-      if (lockCleared) lockCleared.hidden = false;
-      resetBtn?.focus();
-    });
+      confirmBtn?.addEventListener("click", () => {
+        if (lockConfirm) lockConfirm.hidden = true;
+        if (lockCleared) lockCleared.hidden = false;
+        syncLeaseTimer();
+        resetBtn?.focus();
+      });
 
-    resetBtn?.addEventListener("click", () => {
-      if (lockCleared) lockCleared.hidden = true;
-      if (lockRow) lockRow.hidden = false;
-      unlockBtn?.focus();
-    });
+      resetBtn?.addEventListener("click", () => {
+        if (kind === "pulumi") {
+          leaseDeadline = Date.now() + LEASE_DURATION_MS;
+        }
+        if (lockCleared) lockCleared.hidden = true;
+        if (lockRow) lockRow.hidden = false;
+        syncLeaseTimer();
+        unlockBtn?.focus();
+      });
+    }
   }
 </script>
 
@@ -698,7 +867,7 @@ const resources = [
     padding: 0.25rem 0.75rem;
     min-width: 0;
     flex: 1 1 auto;
-    max-width: 32rem;
+    max-width: 36rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -726,7 +895,7 @@ const resources = [
   .app-shell {
     display: grid;
     grid-template-columns: 12rem minmax(0, 1fr);
-    min-height: 29.5rem;
+    min-height: 27rem;
   }
 
   .app-sidebar {
@@ -736,7 +905,6 @@ const resources = [
     border-right: 1px solid rgba(219, 228, 242, 0.1);
   }
 
-  /* Continuous top rule matching modules/web AppShell.tsx */
   .sidebar-brand {
     display: flex;
     align-items: center;
@@ -848,8 +1016,6 @@ const resources = [
   .stage-bar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
     height: 2.75rem;
     padding-inline: 1.35rem;
     border-bottom: 1px solid rgba(219, 228, 242, 0.09);
@@ -863,34 +1029,6 @@ const resources = [
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .stage-user {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    flex-shrink: 0;
-  }
-
-  .avatar {
-    width: 1.45rem;
-    height: 1.45rem;
-    border-radius: 50%;
-    background: rgba(37, 99, 235, 0.25);
-    border: 1px solid rgba(107, 166, 255, 0.35);
-    color: #ffffff;
-    font-family: var(--mono);
-    font-size: 0.6rem;
-    font-weight: 700;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-  }
-
-  .user-email {
-    font-family: var(--body);
-    font-size: 0.75rem;
-    color: var(--muted-on-ink);
   }
 
   .stage-panel {
@@ -972,35 +1110,77 @@ const resources = [
     opacity: 0.48;
   }
 
-  .stat-strip {
+  .subview-bar {
     display: flex;
-    gap: 0.6rem;
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.75rem;
   }
 
-  .stat-cell {
-    display: flex;
-    align-items: baseline;
-    gap: 0.55rem;
-    padding: 0.42rem 0.78rem;
-    border-radius: 7px;
-    background: rgba(23, 48, 74, 0.42);
-    border: 1px solid rgba(219, 228, 242, 0.1);
-  }
-
-  .stat-cell span {
-    font-size: 0.74rem;
+  .subview-title {
+    font-family: var(--mono);
+    font-size: 0.75rem;
     color: var(--muted-on-ink);
   }
 
-  .stat-cell strong {
+  .inline-view-link {
     font-family: var(--mono);
-    font-size: 0.92rem;
+    font-size: 0.73rem;
+    font-weight: 600;
+    color: var(--biolume);
+    background: rgba(63, 211, 232, 0.08);
+    border: 1px solid rgba(63, 211, 232, 0.24);
+    border-radius: 6px;
+    padding: 0.28rem 0.62rem;
+    cursor: pointer;
+  }
+
+  .inline-view-link:hover {
+    color: #ffffff;
+    background: rgba(63, 211, 232, 0.16);
+  }
+
+  .ws-switcher {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .ws-switcher-label {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--muted-on-ink);
+    margin-right: 0.15rem;
+  }
+
+  .ws-pill {
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    font-weight: 500;
+    color: var(--muted-on-ink);
+    background: rgba(18, 41, 63, 0.55);
+    border: 1px solid rgba(219, 228, 242, 0.14);
+    border-radius: 6px;
+    padding: 0.26rem 0.62rem;
+    cursor: pointer;
+  }
+
+  .ws-pill:hover {
     color: #ffffff;
   }
 
-  .stat-cell strong.stat-warn {
-    color: var(--gold-lit);
+  .ws-pill.is-active {
+    color: #ffffff;
+    background: rgba(37, 99, 235, 0.28);
+    border-color: rgba(107, 166, 255, 0.5);
+  }
+
+  .ws-change-card {
+    margin-top: 0.95rem;
   }
 
   /* Data tables inside console */
@@ -1015,7 +1195,7 @@ const resources = [
     display: grid;
     align-items: center;
     gap: 0.85rem;
-    padding: 0.55rem 0.95rem;
+    padding: 0.58rem 0.95rem;
     border-top: 1px solid rgba(219, 228, 242, 0.07);
     font-size: 0.82rem;
     width: 100%;
@@ -1059,18 +1239,6 @@ const resources = [
     color: rgba(147, 170, 198, 0.78);
   }
 
-  .d-group {
-    background: rgba(23, 48, 74, 0.34);
-    font-size: 0.78rem;
-    color: var(--muted-on-ink);
-  }
-
-  .d-group > span:first-child {
-    color: #ffffff;
-    font-weight: 600;
-    font-family: var(--mono);
-  }
-
   .d-clickable {
     background: transparent;
     border-left: 0;
@@ -1086,7 +1254,7 @@ const resources = [
   }
 
   .stack-name {
-    padding-left: 0.55rem;
+    font-weight: 500;
   }
 
   .jump-hint {
@@ -1094,8 +1262,8 @@ const resources = [
     font-family: var(--mono);
     font-size: 0.68rem;
     color: var(--tide-lit);
-    margin-left: 0.5rem;
-    opacity: 0.88;
+    margin-left: 0.45rem;
+    opacity: 0.9;
   }
 
   .num {
@@ -1109,7 +1277,7 @@ const resources = [
   }
 
   .d-stacks {
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) 5.5rem 5.6rem;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1.55fr) 5.5rem 5.8rem;
   }
 
   .d-res {
@@ -1117,11 +1285,15 @@ const resources = [
   }
 
   .d-act {
-    grid-template-columns: 3.8rem 6.2rem minmax(0, 1.35fr) 5.2rem 4.5rem;
+    grid-template-columns: 3.6rem 7.8rem minmax(0, 1.35fr) 5.2rem 4.5rem;
+  }
+
+  .d-ws-hist {
+    grid-template-columns: 5rem 5rem minmax(0, 1fr) 6rem;
   }
 
   .d-locks {
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.05fr) 4.8rem 5.6rem 6.6rem;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.05fr) 7.4rem 5.6rem 6.6rem;
   }
 
   .d-comp {
@@ -1147,6 +1319,14 @@ const resources = [
   .chip-idle {
     color: var(--haze-lit);
     background: rgba(147, 170, 198, 0.13);
+  }
+
+  .chip-kind {
+    color: var(--tide-lit);
+    background: rgba(37, 99, 235, 0.22);
+    border: 1px solid rgba(107, 166, 255, 0.35);
+    font-size: 0.69rem;
+    vertical-align: 0.12em;
   }
 
   .chip-run {
@@ -1178,7 +1358,7 @@ const resources = [
   .res-toolbar-right {
     display: flex;
     align-items: center;
-    gap: 0.65rem;
+    gap: 0.55rem;
     flex-wrap: wrap;
   }
 
@@ -1196,7 +1376,7 @@ const resources = [
     border: 1px solid rgba(219, 228, 242, 0.18);
     border-radius: 6px;
     padding: 0.4rem 0.7rem;
-    min-width: 17rem;
+    min-width: 15.5rem;
   }
 
   .res-search::placeholder {
@@ -1349,30 +1529,6 @@ const resources = [
     color: var(--gold-lit);
   }
 
-  .pr-foot {
-    margin: 0.55rem 0 0;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.35rem 1rem;
-    font-size: 0.74rem;
-    color: var(--muted-on-ink);
-  }
-
-  .pr-foot code {
-    font-family: var(--mono);
-    font-size: 0.7rem;
-    color: var(--text-on-ink);
-  }
-
-  .pr-link {
-    font-family: var(--mono);
-    font-size: 0.72rem;
-    font-weight: 600;
-    color: var(--tide-lit);
-  }
-
   /* Operations panel */
   .ops-stack {
     display: grid;
@@ -1402,12 +1558,6 @@ const resources = [
   .ops-box-head span {
     font-size: 0.76rem;
     color: var(--muted-on-ink);
-  }
-
-  .ops-box-head code {
-    font-family: var(--mono);
-    font-size: 0.72rem;
-    color: var(--text-on-ink);
   }
 
   .unlock-btn,
@@ -1455,6 +1605,7 @@ const resources = [
     justify-content: space-between;
     gap: 0.75rem 1.25rem;
     padding: 0.8rem 0.95rem;
+    border-top: 1px solid rgba(219, 228, 242, 0.07);
     background: rgba(196, 64, 47, 0.09);
   }
 
@@ -1494,14 +1645,9 @@ const resources = [
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.7rem 0.95rem;
+    border-top: 1px solid rgba(219, 228, 242, 0.07);
     font-size: 0.8rem;
     color: var(--kelp-lit);
-  }
-
-  .lock-confirm[hidden],
-  .lock-cleared[hidden],
-  .d-row[hidden] {
-    display: none;
   }
 
   .sr-only {
@@ -1535,7 +1681,6 @@ const resources = [
     }
   }
 
-  /* Stacked mobile rows: zero clipped resource types, messages, or lock fields */
   @media (max-width: 44rem) {
     .tab-hint {
       display: none;
@@ -1556,7 +1701,6 @@ const resources = [
       height: 2.4rem;
     }
 
-    .user-email,
     .stack-subtabs {
       display: none;
     }
@@ -1565,25 +1709,7 @@ const resources = [
       padding: 1rem 0.85rem 1.1rem;
     }
 
-    .stat-strip {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      width: 100%;
-      gap: 0.45rem;
-    }
-
-    .stat-cell {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.1rem;
-      padding: 0.45rem 0.6rem;
-    }
-
-    .stat-cell span {
-      font-size: 0.68rem;
-    }
-
-    .d-head {
+    .d-row.d-head {
       display: none;
     }
 
@@ -1610,49 +1736,37 @@ const resources = [
     }
 
     .stack-name {
-      padding-left: 0;
       font-weight: 600;
       color: #ffffff;
     }
 
-    /* Stacks: 2-line card per stack */
-    .d-stacks:not(.d-group) {
+    .d-stacks {
       grid-template-columns: minmax(0, 1fr) auto;
     }
 
-    .d-stacks:not(.d-group) .stack-name {
+    .d-stacks .stack-name {
       grid-column: 1;
       grid-row: 1;
     }
 
-    .d-stacks:not(.d-group) .stack-status {
+    .d-stacks .stack-status {
       grid-column: 2;
       grid-row: 1;
     }
 
-    .d-stacks:not(.d-group) .stack-meta {
+    .d-stacks .stack-meta {
       grid-column: 1;
       grid-row: 2;
       font-size: 0.75rem;
       color: var(--muted-on-ink);
     }
 
-    .d-stacks:not(.d-group) .stack-res-count {
+    .d-stacks .stack-res-count {
       grid-column: 2;
       grid-row: 2;
       font-size: 0.74rem;
     }
 
-    .d-group.d-stacks {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    .d-group.d-stacks > :nth-child(2),
-    .d-group.d-stacks > :nth-child(3) {
-      display: none;
-    }
-
-    /* Resources: name + provider on row 1, full type on row 2, indented in tree mode */
     .d-res {
       grid-template-columns: minmax(0, 1fr) auto;
     }
@@ -1683,12 +1797,13 @@ const resources = [
       color: var(--muted-on-ink);
     }
 
-    /* Activity: version + status + changes + duration on row 1, full message on row 2 */
-    .d-act {
+    .d-act:not(.d-head),
+    .d-ws-hist:not(.d-head),
+    .d-locks:not(.d-head) {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.32rem 0.55rem;
+      gap: 0.35rem 0.65rem;
     }
 
     .d-act .act-dur {
@@ -1701,14 +1816,6 @@ const resources = [
       flex: 1 0 100%;
       order: 2;
       color: var(--text-on-ink);
-    }
-
-    /* Operations locks: stack + action on row 1, holder + expiry + update on row 2 */
-    .d-locks {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.35rem 0.65rem;
     }
 
     .d-locks .lock-stack {
@@ -1729,7 +1836,6 @@ const resources = [
       color: var(--muted-on-ink);
     }
 
-    /* Compaction: stack + status on row 1, attempts + completed on row 2 */
     .d-comp {
       grid-template-columns: minmax(0, 1fr) auto;
     }
@@ -1769,7 +1875,6 @@ const resources = [
       justify-content: space-between;
     }
 
-    /* 16px prevents iOS Safari from zooming the viewport on focus */
     .res-search {
       min-width: 0;
       width: 100%;
@@ -1779,7 +1884,9 @@ const resources = [
 
   .lock-confirm[hidden],
   .lock-cleared[hidden],
-  .d-row[hidden] {
+  .d-row[hidden],
+  [data-pulumi-view][hidden],
+  [data-ws-view][hidden] {
     display: none;
   }
 </style>

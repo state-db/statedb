@@ -7,40 +7,55 @@
 
 <img src="assets/brand/statedb-mascot.png" alt="The statedb mascot" align="right" width="130">
 
-statedb is a self-hosted state backend for [Pulumi](https://www.pulumi.com/), with a web console. It implements the Pulumi HTTP state protocol and stores everything in your PostgreSQL database, so an unmodified Pulumi CLI works against it:
+statedb is a self-hosted state backend and web console for [Pulumi](https://www.pulumi.com/), [Terraform](https://www.terraform.io/), and [OpenTofu](https://opentofu.org/), backed by PostgreSQL.
+
+Point an unmodified Pulumi CLI at your statedb URL:
 
 ```sh
 pulumi login https://statedb.example.com/pulumi
 ```
 
-Pulumi still runs your program and calls providers on your machine or CI runner. statedb stores the resulting state, history, and events; it never runs deployments.
+Or connect unmodified Terraform or OpenTofu workspaces over HTTPS with the `cloud` block (beta, requires statedb 0.3.0 or later):
+
+```hcl
+terraform {
+  cloud {
+    hostname     = "statedb.example.com"
+    organization = "acme"
+
+    workspaces {
+      name = "network-dev"
+    }
+  }
+}
+```
+
+Your CLI runs on your machine or CI runner and calls cloud providers directly. statedb stores state, locks, history, and review reports in PostgreSQL; it never runs Pulumi, Terraform, or OpenTofu and never receives your cloud credentials.
 
 ## What you get
 
-- **State in PostgreSQL.** Stacks, checkpoints, update history, and engine events live in one database that you back up and restore with your usual tools.
-- **Locking and recovery.** Each update holds a renewable lease on its stack. An interrupted update releases the stack when the lease expires, or sooner with `pulumi cancel`.
-- **A web console.** Browse stacks, resources, update history, and per-update resource changes. Administrators manage organizations, users, identity providers, and service tokens.
-- **Sign-in through your identity provider.** OIDC for people, service account tokens for CI, and `pulumi login` through the browser. Organization roles are enforced with [Cedar](https://www.cedarpolicy.com/) policies.
-- **Service-managed secrets.** statedb implements Pulumi's `service` secrets provider with a keyset stored in the database. Passphrase and cloud KMS providers also work; they encrypt on the client and statedb stores only ciphertext.
-- **Pull request reports.** An optional GitHub App posts preview and update results on the pull request that triggered them.
-- **One container.** A native executable with the console built in. It needs PostgreSQL and nothing else.
-
-Terraform and OpenTofu store state in statedb through the `cloud` block. Their workspaces share organizations, tokens, access rules, and the console with Pulumi stacks; plans and applies run locally. See [Terraform and OpenTofu](site/src/content/docs/docs/terraform.md).
+- **State in PostgreSQL.** Pulumi checkpoints and journals, Terraform and OpenTofu workspace state versions, locks, run history, and access rules live in one PostgreSQL 14+ database (with LZ4) that you back up and restore with your existing database tooling.
+- **Per-backend locking and recovery.** Pulumi updates hold renewable 5-minute stack leases (`pulumi cancel` or lease expiry clears interrupted runs). Terraform and OpenTofu workspaces hold persistent locks until released (with CLI `force-unlock` for your own lock and administrator unlock in the console).
+- **One web console.** Browse stacks and workspaces, search resources and relationships, compare consecutive state versions or Pulumi engine events, mask secret and sensitive values, and restore prior versions.
+- **Shared identity and access.** Sign in through OpenID Connect, approve `pulumi login` in the browser, paste personal CLI tokens for `terraform login` or `tofu login`, and enforce organization roles, per-stack/workspace grants, and scoped CI service tokens (`PULUMI_ACCESS_TOKEN` or `TF_TOKEN_<host>`) with [Cedar](https://www.cedarpolicy.com/).
+- **Secrets and client-side encryption.** Pulumi stacks can use statedb's `service` secrets provider, a passphrase, or a cloud KMS. OpenTofu client-side encrypted state round-trips unchanged while sensitive values are stripped from the console's redacted view.
+- **Pull request reports and drift checks.** Post Pulumi preview/update reports via an optional GitHub App, verify and promote Terraform or OpenTofu plans with `actions/terraform`, manage projects and workspaces with the `tfe` provider, and track scheduled drift checks across all three CLIs.
+- **One container.** A single native executable with the web console built in. Run two or more stateless replicas behind HTTPS with PostgreSQL and nothing else.
 
 statedb is at version 0.x. A minor release can include breaking changes; the [changelog](CHANGELOG.md) states each one.
 
-<img src="site/public/screens/console-operations.jpg" alt="The statedb console showing active locks and compaction jobs" width="820">
-
 ## Try it
 
-You need Docker and the Pulumi CLI.
+### Local Pulumi evaluation (Docker Compose)
+
+You need Docker and the Pulumi CLI:
 
 ```sh
 curl -O https://raw.githubusercontent.com/state-db/statedb/main/examples/compose.yml
 docker compose -f compose.yml up
 ```
 
-Open `http://localhost:8080` and sign in with the password `statedb`. Then, from any Pulumi project:
+Sign in at `http://localhost:8080` with any username and password `statedb`, then connect from any Pulumi project:
 
 ```sh
 pulumi login http://localhost:8080/pulumi
@@ -48,33 +63,36 @@ pulumi stack init acme/dev
 pulumi preview
 ```
 
-This setup is for evaluation only: it hard-codes a password and a session secret. The [quickstart](site/src/content/docs/docs/quickstart.md) explains each step.
+This Compose file is for local Pulumi evaluation only (it uses loopback HTTP and a fixed password and session secret). See the [Pulumi quickstart](site/src/content/docs/docs/quickstart.md).
+
+### Terraform and OpenTofu
+
+Terraform and OpenTofu support is in beta. It requires statedb 0.3.0 or later and a statedb host with trusted HTTPS for service discovery. Follow the [Terraform and OpenTofu quickstart](site/src/content/docs/docs/terraform.md) to sign in, initialize a `cloud` workspace, and inspect your first state version.
 
 ## Documentation
 
 | To do this | Read |
 | --- | --- |
-| Install on Kubernetes, AWS, Azure, Google Cloud, or your own host | [Install](site/src/content/docs/docs/install/index.md) and [configuration](site/src/content/docs/docs/deployment.md) |
-| Set up sign-in, roles, and service tokens | [Authentication](site/src/content/docs/docs/authentication.md) |
-| Upgrade, back up, size, and monitor | [Operations](site/src/content/docs/docs/operations.md) |
-| Move a stack to or from another backend | [Migration](site/src/content/docs/docs/migration.md) |
-| See which CLI versions and commands are tested | [Compatibility](site/src/content/docs/docs/compatibility.md) |
-| Understand how it works | [Architecture](site/src/content/docs/docs/architecture.md) and the [design reference](design/README.md) |
+| Connect Pulumi or migrate existing Pulumi checkpoints | [Pulumi quickstart](site/src/content/docs/docs/quickstart.md), [Migrate Pulumi stacks](site/src/content/docs/docs/migration.md), and [Pulumi PR reports and drift checks](site/src/content/docs/docs/pulumi/ci.md) |
+| Connect Terraform or OpenTofu, migrate local state, or run CI plan verification | [Terraform and OpenTofu](site/src/content/docs/docs/terraform.md), [Projects and workspaces](site/src/content/docs/docs/terraform/workspaces.md), [State and recovery](site/src/content/docs/docs/terraform/state.md), and [GitHub Actions](site/src/content/docs/docs/terraform/ci.md) |
+| Install on Kubernetes, AWS, Azure, Google Cloud, or your own host | [Choose an installation](site/src/content/docs/docs/install/index.md) and [Self-managed installation](site/src/content/docs/docs/deployment.md) |
+| Set up OIDC sign-in, roles, and scoped service tokens | [Authentication and access](site/src/content/docs/docs/authentication.md) and [Use the console](site/src/content/docs/docs/management.md) |
+| Upgrade, back up, size, monitor, and recover locks | [Operate statedb](site/src/content/docs/docs/operations.md) |
+| Check tested CLI and PostgreSQL versions and supported operations | [CLI compatibility](site/src/content/docs/docs/compatibility.md) |
+| Understand request flows and storage internals | [Architecture](site/src/content/docs/docs/architecture.md) and the [design reference](design/README.md) |
 
 ## How it is tested
 
-A state backend is trusted for how it fails. statedb is tested in four tiers:
+- **Contract tests.** Recorded HTTP exchanges from real Pulumi CLI sessions (`ContractReplayTest`, `SecretsFixtureReplayTest`) check status codes and normalized JSON responses, while `TofuCloudBackendContractTest` exercises discovery, locking, state validation, retries, permissions, and `tfe` provider routes in CLI request order.
+- **Snapshot integrity.** Pulumi checkpoints assembled in tests are verified with Pulumi's own `snapshot.VerifyIntegrity` through [`tools/pulumi/verify`](tools/pulumi/verify).
+- **Real-CLI smoke suites.** Unmodified Pulumi, Terraform, and OpenTofu CLI containers run against statedb (`modules/pulumi-cli-smoke`), covering TLS login, `cloud` and `remote` backends, `actions/terraform` merge/promotion/before-merge/sandbox/drift workflows, state rollback, `hashicorp/tfe` provider management, OpenTofu client-side encrypted state, and scoped preview-only tokens.
+- **Pulumi fault injection.** Seven fault scenarios (`faults/*FaultIT.java`) test `SIGKILL` mid-update, concurrent update contention, lease renewal past 2.5 minutes, forced cancellation, mid-deploy provider failure, compaction with secrets, and corrupted checkpoint imports, writing a State Safety Report (`target/state-safety-report.md`) on every run.
 
-- **Contract replay.** HTTP exchanges recorded from real Pulumi CLI sessions are replayed against the server. Status codes and response bodies must match after volatile fields are normalized.
-- **Integrity verification.** Deployments the server assembles in tests are checked with Pulumi's own `snapshot.VerifyIntegrity`, through [`tools/pulumi/verify`](tools/pulumi/verify).
-- **CLI smoke.** The real Pulumi CLI, in Docker, drives the backend one command family at a time.
-- **Fault injection.** The CLI is killed mid-update, updates race, deployments fail partway, and imports are corrupted. Each run writes a State Safety Report that lists every scenario and its outcome.
-
-The release workflow repeats the CLI tiers across its pinned Pulumi CLI and PostgreSQL versions. The [CLI test guide](modules/pulumi-cli-smoke/README.md) covers the slower tiers.
+Release builds repeat the Pulumi CLI matrix and replay the Flyway migration chain across PostgreSQL 14, 16, and 18. See the [CLI test guide](modules/pulumi-cli-smoke/README.md) and [CLI compatibility](site/src/content/docs/docs/compatibility.md).
 
 ## Development
 
-The service is Java 21 on Quarkus, the console is React built with Bun, and the Pulumi tooling is Go. [mise](https://mise.jdx.dev/) pins all three.
+The service is Java 21 on Quarkus, the console is React built with Bun, and the Pulumi verification tooling is Go. [mise](https://mise.jdx.dev/) pins all three.
 
 ### Set up
 
@@ -93,7 +111,7 @@ Builds and tests run through `./dev`, which copies the workspace into a disposab
 | `./dev doctor` | Check local prerequisites |
 | `./dev quick` | Fast checks while you work |
 | `./dev check` | The full gate; run it before you open a pull request |
-| `./dev protocol` | Real Pulumi CLI smoke and fault tests |
+| `./dev protocol` | Real CLI smoke and Pulumi fault tests |
 | `./dev native-contract` | Native-image reachability checks |
 | `./dev schema` | Regenerate `design/schema.sql` after a migration |
 | `./dev vm-reset` | Delete the verification VM |
@@ -118,11 +136,12 @@ Open `http://localhost:5173` and sign in as `admin`, `developer`, or `viewer`. T
 | Path | Contents |
 | --- | --- |
 | `modules/app` | The Quarkus application |
-| `modules/pulumi-api`, `modules/console-api` | The Pulumi protocol and console HTTP APIs |
+| `modules/pulumi-api`, `modules/tofu-api`, `modules/console-api` | The Pulumi, HCP Terraform-compatible, and console HTTP APIs |
 | `modules/persistence` | Entities and Flyway migrations |
 | `modules/vcs` | GitHub integration |
-| `modules/web` | The console |
-| `modules/pulumi-cli-smoke` | Real-CLI smoke and fault tests |
+| `modules/web` | The web console |
+| `modules/pulumi-cli-smoke` | Real-CLI smoke and Pulumi fault tests |
+| `actions/terraform` | GitHub Action for Terraform and OpenTofu plans, applies, sandboxes, and drift checks |
 | `tools/pulumi` | Protocol extraction, the session recorder, and the integrity verifier |
 | `api-snapshots` | Captured Pulumi wire evidence |
 | `workbench` | The local application and soak environments |
@@ -134,9 +153,9 @@ Third-party attributions and trademark notices are in [NOTICE](NOTICE).
 
 ## License
 
-state-db is open-source software under the [GNU Affero General Public License v3.0 only](LICENSE), identified as `AGPL-3.0-only`.
+statedb is open-source software under the [GNU Affero General Public License v3.0 only](LICENSE), identified as `AGPL-3.0-only`.
 
-If you operate a modified version over a network, the AGPL requires you to offer its corresponding source to network users. The complete source for the official state-db service is available in the [state-db repository](https://github.com/state-db/statedb).
+If you operate a modified version over a network, the AGPL requires you to offer its corresponding source to network users. The complete source for the official statedb service is available in the [state-db/statedb repository](https://github.com/state-db/statedb).
 
 ## Contributing
 

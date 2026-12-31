@@ -1,110 +1,118 @@
 ---
-/* Tabbed command block for local evaluation and stack migration (in and out).
-   Each terminal/step group has its own Copy button so multi-terminal or
-   two-backend flows copy cleanly, and lines wrap on narrow screens without
-   horizontal scrolling. */
+/* Tabbed setup block for Pulumi, Terraform, and OpenTofu.
+   Synchronized with HeroTerminal through `../scripts/tabs`
+   without moving focus or scrolling. Each group copies raw shell commands
+   (without prompts) or raw HCL (without shell formatting). */
+import { TERRAFORM_AVAILABILITY_LINE } from "../site-meta.mjs";
+import BetaBadge from "./BetaBadge.astro";
 
-const tabs = [
+const mainTf = `terraform {
+  cloud {
+    hostname     = "statedb.example.com"
+    organization = "acme"
+
+    workspaces {
+      name = "network-dev"
+    }
+  }
+}
+
+resource "terraform_data" "network" {
+  input = "dev"
+}`;
+
+interface SetupGroup {
+  heading: string;
+  kind: "shell" | "hcl";
+  lines: string[];
+  copyText: string;
+  afterNote?: string;
+}
+
+interface SetupTab {
+  id: "pulumi" | "terraform" | "opentofu";
+  label: string;
+  beta?: boolean;
+  prereq: string;
+  groups: SetupGroup[];
+  footerLinkText: string;
+  footerLinkHref: string;
+}
+
+const makeWorkspaceTab = (
+  id: "terraform" | "opentofu",
+  label: string,
+  exe: "terraform" | "tofu",
+): SetupTab => ({
+  id,
+  label,
+  beta: true,
+  prereq: `${TERRAFORM_AVAILABILITY_LINE} Use a statedb host with trusted HTTPS and permission to create a workspace. Start in an empty directory. Replace the hostname and organization with yours.`,
+  groups: [
+    {
+      heading: "Sign in",
+      kind: "shell",
+      lines: [`${exe} login statedb.example.com`],
+      copyText: `${exe} login statedb.example.com`,
+      afterNote: "In Tokens, choose Create CLI token and paste the token into the terminal.",
+    },
+    {
+      heading: "Save as main.tf",
+      kind: "hcl",
+      lines: [mainTf],
+      copyText: mainTf,
+    },
+    {
+      heading: "Initialize and plan",
+      kind: "shell",
+      lines: [`${exe} init`, `${exe} plan`],
+      copyText: `${exe} init\n${exe} plan`,
+    },
+  ],
+  footerLinkText: "Write the first state version",
+  footerLinkHref: "/docs/terraform/#write-the-first-state-version",
+});
+
+const tabs: SetupTab[] = [
   {
-    id: "try",
-    label: "Try locally",
-    note: "Evaluation stack on localhost:8080 (sign in with password statedb). Hard-codes a local password and session secret, and sets STATEDB_LOCAL_GLASS_ALLOW_REMOTE=true for Docker port forwarding; use the install guides for shared deployments.",
+    id: "pulumi",
+    label: "Pulumi",
+    prereq: "For local evaluation, use Docker Compose and a Pulumi project.",
     groups: [
       {
-        heading: "Terminal 1 · Start statedb + PostgreSQL",
-        cmds: [
+        heading: "Start statedb and PostgreSQL",
+        kind: "shell",
+        lines: [
           "curl -O https://raw.githubusercontent.com/state-db/statedb/main/examples/compose.yml",
           "docker compose -f compose.yml up",
         ],
+        copyText:
+          "curl -O https://raw.githubusercontent.com/state-db/statedb/main/examples/compose.yml\ndocker compose -f compose.yml up",
+        afterNote:
+          "Sign in at http://localhost:8080 with any username and password statedb. The example uses a fixed password and session secret.",
       },
       {
-        heading: "Terminal 2 · Connect any Pulumi project",
-        cmds: [
+        heading: "In your project, in another terminal",
+        kind: "shell",
+        lines: [
           "pulumi login http://localhost:8080/pulumi",
           "pulumi stack init acme/dev",
           "pulumi preview",
         ],
+        copyText: "pulumi login http://localhost:8080/pulumi\npulumi stack init acme/dev\npulumi preview",
       },
     ],
+    footerLinkText: "Pulumi quickstart",
+    footerLinkHref: "/docs/quickstart/",
   },
-  {
-    id: "import",
-    label: "Move in",
-    note: "Passphrase and cloud KMS secrets travel with the checkpoint. If the source backend manages its own secret keys, run pulumi stack change-secrets-provider before exporting. Verify both preview and secret decryption before retiring the source.",
-    groups: [
-      {
-        heading: "1. Export from your current backend",
-        cmds: [
-          "pulumi stack select prod",
-          "pulumi stack export --file prod.checkpoint.json",
-        ],
-      },
-      {
-        heading: "2. Import into statedb and verify",
-        cmds: [
-          "export PULUMI_CONSOLE_DOMAIN=statedb.acme.internal",
-          "pulumi login https://statedb.acme.internal/pulumi",
-          "pulumi stack init acme/prod",
-          "pulumi stack import --file prod.checkpoint.json",
-          "pulumi preview",
-          "pulumi stack output --show-secrets",
-        ],
-      },
-    ],
-  },
-  {
-    id: "cloud",
-    label: "From Pulumi Cloud",
-    note: "Run from the repository that holds your Pulumi projects. The script only reads from Pulumi Cloud, re-encrypts state and Pulumi.<stack>.yaml secrets with statedb's keys, verifies each stack by round trip, and records progress so a re-run resumes. Commit the updated YAML files, then run pulumi preview on each stack.",
-    groups: [
-      {
-        heading: "1. Log in to both backends once",
-        cmds: [
-          "pulumi login",
-          "PULUMI_HOME=~/.pulumi-statedb pulumi login https://statedb.acme.internal/pulumi",
-        ],
-      },
-      {
-        heading: "2. Get the script, dry-run, then migrate",
-        cmds: [
-          "curl -fsSLO https://raw.githubusercontent.com/state-db/statedb/main/tools/pulumi/migrate/pulumi-cloud-to-statedb",
-          "chmod +x pulumi-cloud-to-statedb",
-          "./pulumi-cloud-to-statedb --dry-run",
-          "./pulumi-cloud-to-statedb",
-        ],
-      },
-    ],
-  },
-  {
-    id: "export",
-    label: "Move out",
-    note: "Standard Pulumi checkpoint JSON. If the stack uses statedb's service secrets provider, run pulumi stack change-secrets-provider before exporting, then confirm both preview and secret decryption on the destination.",
-    groups: [
-      {
-        heading: "1. Export from statedb",
-        cmds: [
-          "pulumi stack select acme/prod",
-          "pulumi stack export --file prod.checkpoint.json",
-        ],
-      },
-      {
-        heading: "2. Import into another backend and verify",
-        cmds: [
-          "pulumi login s3://your-bucket",
-          "pulumi stack init prod",
-          "pulumi stack import --file prod.checkpoint.json",
-          "pulumi preview",
-          "pulumi stack output --show-secrets",
-        ],
-      },
-    ],
-  },
+  makeWorkspaceTab("terraform", "Terraform", "terraform"),
+  makeWorkspaceTab("opentofu", "OpenTofu", "tofu"),
 ];
 ---
 
-<div class="cmd-box" data-cmd-tabs>
+<div class="cmd-box" id="setup" data-cmd-tabs>
   <div class="cmd-head">
-    <div class="cmd-tablist" role="tablist" aria-label="Pulumi CLI workflows">
+    <div class="cmd-tablist" role="tablist" aria-label="CLI setup examples">
       {tabs.map((tab, idx) => (
         <button
           type="button"
@@ -116,7 +124,7 @@ const tabs = [
           tabindex={idx === 0 ? 0 : -1}
           data-cmd-tab={tab.id}
         >
-          {tab.label}
+          {tab.label}{tab.beta && <BetaBadge />}
         </button>
       ))}
     </div>
@@ -131,6 +139,8 @@ const tabs = [
       data-cmd-panel={tab.id}
       hidden={idx !== 0}
     >
+      <p class="cmd-prereq">{tab.prereq}</p>
+
       <div class="cmd-groups">
         {tab.groups.map((group) => (
           <div class="cmd-group">
@@ -139,66 +149,56 @@ const tabs = [
               <button
                 type="button"
                 class="cmd-copy"
-                data-cmd-copy={group.cmds.join("\n")}
-                aria-label={`Copy commands for ${group.heading}`}
+                data-cmd-copy={group.copyText}
+                aria-label={`Copy ${group.heading}`}
               >
                 Copy
               </button>
             </div>
-            <div class="cmd-body">
-              {group.cmds.map((cmd) => (
-                <span class="c-line">
-                  <span class="c-prompt" aria-hidden="true">$</span>
-                  <span class="c-text">{cmd}</span>
-                </span>
-              ))}
-            </div>
+            {group.kind === "hcl" ? (
+              <pre class="cmd-hcl"><code>{group.lines[0]}</code></pre>
+            ) : (
+              <div class="cmd-body">
+                {group.lines.map((cmd) => (
+                  <span class="c-line">
+                    <span class="c-prompt" aria-hidden="true">$</span>
+                    <span class="c-text">{cmd}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {group.afterNote && <p class="cmd-step-note">{group.afterNote}</p>}
           </div>
         ))}
       </div>
-      <p class="cmd-note">{tab.note}</p>
+
+      <p class="cmd-foot">
+        <a href={tab.footerLinkHref}>{tab.footerLinkText} &rarr;</a>
+      </p>
     </div>
   ))}
 </div>
 
 <script>
+  import { initTablist, onCliSelect, selectCli } from "../scripts/tabs";
+
   const box = document.querySelector<HTMLElement>("[data-cmd-tabs]");
   if (box) {
-    const buttons = Array.from(box.querySelectorAll<HTMLButtonElement>("[data-cmd-tab]"));
-    const panels = Array.from(box.querySelectorAll<HTMLElement>("[data-cmd-panel]"));
     const copyButtons = Array.from(box.querySelectorAll<HTMLButtonElement>("[data-cmd-copy]"));
     const timers = new WeakMap<HTMLButtonElement, number>();
 
-    const activate = (id: string, focusTab = false) => {
-      buttons.forEach((b) => {
-        const active = b.dataset.cmdTab === id;
-        b.classList.toggle("is-active", active);
-        b.setAttribute("aria-selected", String(active));
-        b.tabIndex = active ? 0 : -1;
-        if (active && focusTab) b.focus();
-      });
-      panels.forEach((p) => {
-        p.hidden = p.dataset.cmdPanel !== id;
-      });
-      copyButtons.forEach((b) => {
-        b.textContent = "Copy";
-      });
-    };
-
-    buttons.forEach((btn, idx) => {
-      btn.addEventListener("click", () => {
-        const id = btn.dataset.cmdTab;
-        if (id) activate(id);
-      });
-      btn.addEventListener("keydown", (event) => {
-        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-        event.preventDefault();
-        const delta = event.key === "ArrowRight" ? 1 : -1;
-        const next = buttons[(idx + delta + buttons.length) % buttons.length];
-        const nextId = next?.dataset.cmdTab;
-        if (nextId) activate(nextId, true);
-      });
+    const tablist = initTablist(box, {
+      tabAttr: "data-cmd-tab",
+      panelAttr: "data-cmd-panel",
+      onSelect: () => {
+        copyButtons.forEach((b) => {
+          b.textContent = "Copy";
+        });
+      },
+      onUserSelect: selectCli,
     });
+
+    onCliSelect((id) => tablist.activate(id, false));
 
     copyButtons.forEach((copyBtn) => {
       copyBtn.addEventListener("click", async () => {
@@ -225,6 +225,7 @@ const tabs = [
 
 <style>
   .cmd-box {
+    --focus: var(--biolume);
     border-radius: 12px;
     border: 1px solid rgba(219, 228, 242, 0.16);
     background: var(--abyss);
@@ -275,6 +276,16 @@ const tabs = [
     display: none;
   }
 
+  .cmd-prereq {
+    margin: 0;
+    padding: 0.78rem 1.15rem;
+    border-bottom: 1px solid rgba(219, 228, 242, 0.1);
+    background: rgba(12, 29, 49, 0.48);
+    font-size: 0.81rem;
+    line-height: 1.54;
+    color: var(--muted-on-ink);
+  }
+
   .cmd-groups {
     display: flex;
     flex-direction: column;
@@ -289,12 +300,12 @@ const tabs = [
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.55rem 1.15rem 0;
+    padding: 0.6rem 1.15rem 0;
   }
 
   .cmd-group-title {
     font-family: var(--mono);
-    font-size: 0.7rem;
+    font-size: 0.71rem;
     font-weight: 600;
     color: var(--haze-lit);
   }
@@ -319,13 +330,24 @@ const tabs = [
   }
 
   .cmd-body {
-    padding: 0.5rem 1.15rem 0.9rem;
+    padding: 0.5rem 1.15rem 0.85rem;
     font-family: var(--mono);
     font-size: 0.79rem;
     line-height: 1.66;
     display: flex;
     flex-direction: column;
     gap: 0.18rem;
+  }
+
+  .cmd-hcl {
+    margin: 0;
+    padding: 0.5rem 1.15rem 0.85rem;
+    font-family: var(--mono);
+    font-size: 0.77rem;
+    line-height: 1.56;
+    color: var(--text-on-ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .c-line {
@@ -346,14 +368,32 @@ const tabs = [
     overflow-wrap: anywhere;
   }
 
-  .cmd-note {
+  .cmd-step-note {
     margin: 0;
-    padding: 0.75rem 1.15rem;
+    padding: 0 1.15rem 0.85rem;
+    font-size: 0.79rem;
+    line-height: 1.52;
+    color: var(--muted-on-ink);
+  }
+
+  .cmd-foot {
+    margin: 0;
+    padding: 0.72rem 1.15rem;
     border-top: 1px solid rgba(219, 228, 242, 0.09);
     background: rgba(12, 29, 49, 0.48);
-    font-size: 0.8rem;
-    line-height: 1.54;
-    color: var(--muted-on-ink);
+    font-family: var(--mono);
+    font-size: 0.76rem;
+  }
+
+  .cmd-foot a {
+    color: var(--biolume);
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .cmd-foot a:hover {
+    color: #ffffff;
+    text-decoration: underline;
   }
 
   @media (max-width: 36rem) {
@@ -366,17 +406,23 @@ const tabs = [
       padding: 0.36rem 0.52rem;
     }
 
+    .cmd-prereq,
+    .cmd-foot {
+      padding: 0.7rem 0.9rem;
+    }
+
     .cmd-group-head {
       padding: 0.55rem 0.9rem 0;
     }
 
-    .cmd-body {
+    .cmd-body,
+    .cmd-hcl {
       padding: 0.45rem 0.9rem 0.8rem;
       font-size: 0.74rem;
     }
 
-    .cmd-note {
-      padding: 0.7rem 0.9rem;
+    .cmd-step-note {
+      padding: 0 0.9rem 0.8rem;
     }
   }
 </style>
