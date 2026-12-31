@@ -6,6 +6,8 @@ body.
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-31
+
 ### Added
 
 - `tools/pulumi/migrate/pulumi-cloud-to-statedb` moves a repository's stacks from Pulumi Cloud to
