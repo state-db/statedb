@@ -1,12 +1,17 @@
 // @ts-check
+import { readFileSync } from "node:fs";
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import remarkReleaseVersion from "./src/remark-release-version.mjs";
 import { SITE_DESCRIPTION, SITE_TITLE } from "./src/site-meta.mjs";
 
+// bin/release writes this file in the release commit, which also triggers the site deploy.
+const version = readFileSync(new URL("./release-version", import.meta.url), "utf8").trim();
+
 export default defineConfig({
   site: "https://statedb.app",
-  markdown: { remarkPlugins: [remarkReleaseVersion] },
+  // Astro caches rendered pages by config digest, which sees plugin options but not plugin code.
+  markdown: { remarkPlugins: [[remarkReleaseVersion, { version }]] },
   integrations: [
     starlight({
       title: "statedb",
