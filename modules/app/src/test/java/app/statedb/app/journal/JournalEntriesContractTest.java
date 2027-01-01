@@ -196,6 +196,42 @@ class JournalEntriesContractTest extends DatabaseTest {
   }
 
   @Test
+  void malformedBatchReturns400WithNoWrites() throws Exception {
+    String updateId = startUpdate();
+    String token = acquireLock(updateId);
+
+    byte[] body =
+        gzip(
+            MAPPER.writeValueAsBytes(
+                Map.of(
+                    "entries",
+                    List.of(
+                        Map.of("kind", 6, "operationID", 0, "sequenceID", 1, "version", 1),
+                        Map.of("kind", 65536, "operationID", 0, "sequenceID", 2, "version", 1),
+                        Map.of(
+                            "kind",
+                            1,
+                            "operationID",
+                            1,
+                            "sequenceID",
+                            3,
+                            "state",
+                            "not-object")))));
+
+    given()
+        .header("Authorization", "update-token " + token)
+        .header("Content-Encoding", "gzip")
+        .contentType("application/json")
+        .body(body)
+        .when()
+        .patch(journalPath(updateId))
+        .then()
+        .statusCode(400);
+
+    assertEquals(0L, JournalEntry.count("updateId", UUID.fromString(updateId)));
+  }
+
+  @Test
   void checkpointEndpointsReturn501() {
     String updateId = startPreview();
     String token = acquireLock(updateId);
