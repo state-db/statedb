@@ -8,6 +8,8 @@ OpenTofu, backed by PostgreSQL.
 
 Terraform and OpenTofu support is in beta and requires statedb 0.3.0 or later.
 
+- [Live demo](https://demo.statedb.app/) — browse a read-only console with sample
+  projects. Sign in as a guest, no account needed.
 - [Pulumi quickstart](/docs/quickstart/) — evaluate locally with Docker Compose
   or connect an existing statedb host.
 - [Terraform and OpenTofu quickstart](/docs/terraform/) — connect a workspace

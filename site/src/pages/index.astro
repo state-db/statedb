@@ -18,6 +18,7 @@ import {
 } from "../site-meta.mjs";
 
 const github = "https://github.com/state-db/statedb";
+const demo = "https://demo.statedb.app/";
 
 const boundaries = [
   {
@@ -75,6 +76,7 @@ const boundaries = [
         <div class="nav-meta">
           <a class="nav-docs-mobile" href="/docs/">Docs</a>
           <a class="nav-gh" href={github}>GitHub</a>
+          <a class="nav-demo" href={demo}>Live demo</a>
         </div>
       </div>
     </header>
@@ -155,6 +157,15 @@ const boundaries = [
           </p>
 
           <ConsolePreview />
+
+          <div class="demo-row">
+            <p>
+              <strong>Browse a running console.</strong> The live demo is a read-only statedb with
+              sample Pulumi, Terraform and OpenTofu projects. Sign in as a guest, no account
+              needed.
+            </p>
+            <a class="btn btn-solid" href={demo}>Open the live demo</a>
+          </div>
 
           <div class="console-notes">
             <div>
@@ -374,6 +385,7 @@ const boundaries = [
 
         <nav class="footer-col" aria-label="Documentation">
           <span class="footer-head">Documentation</span>
+          <a href={demo}>Live demo</a>
           <a href="/docs/quickstart/">Pulumi quickstart</a>
           <a href="/docs/terraform/">Terraform and OpenTofu quickstart</a>
           <a href="/docs/migration/">Migrate Pulumi stacks</a>
@@ -628,6 +640,23 @@ const boundaries = [
     background: rgba(219, 228, 242, 0.1);
   }
 
+  .nav-demo {
+    color: #ffffff;
+    text-decoration: none;
+    white-space: nowrap;
+    font-size: 0.88rem;
+    font-weight: 600;
+    padding: 0.34rem 0.8rem;
+    border: 1px solid rgba(107, 166, 255, 0.58);
+    border-radius: 6px;
+    background: rgba(37, 99, 235, 0.28);
+    transition: background-color 120ms ease;
+  }
+
+  .nav-demo:hover {
+    background: var(--blue);
+  }
+
   /* ---------- hero ---------- */
 
   .hero {
@@ -842,6 +871,28 @@ const boundaries = [
   }
 
   /* ---------- console notes ---------- */
+
+  .demo-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 2rem;
+    margin-top: 1.5rem;
+  }
+
+  .demo-row p {
+    margin: 0;
+    max-width: 62ch;
+    color: var(--muted-on-ink);
+  }
+
+  .demo-row strong {
+    color: #ffffff;
+  }
+
+  .demo-row .btn {
+    flex-shrink: 0;
+  }
 
   .console-notes {
     margin-top: 2rem;
@@ -1186,6 +1237,11 @@ const boundaries = [
       align-items: center;
     }
 
+    .demo-row {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
     .boundary-grid,
     .console-notes,
     .sec-grid {
@@ -1214,6 +1270,10 @@ const boundaries = [
 
     .nav-row {
       gap: 0.75rem;
+    }
+
+    .nav-gh {
+      display: none;
     }
 
     .nav-logo img {
