@@ -1,5 +1,6 @@
 package app.statedb.app.tofu;
 
+import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -8,17 +9,30 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import app.statedb.app.DatabaseTest;
+import app.statedb.app.Races;
+import app.statedb.persistence.auth.AuthenticatedPrincipal;
+import app.statedb.persistence.authz.AuthorizationDecision;
+import app.statedb.persistence.authz.Authorizer;
+import app.statedb.persistence.authz.CedarResource;
 import app.statedb.persistence.identity.OrgMember;
+import app.statedb.persistence.tofu.TofuStateUpload;
+import app.statedb.persistence.tofu.TofuStateUploads;
+import app.statedb.persistence.tofu.TofuStateVersion;
+import io.quarkus.arc.ClientProxy;
+import io.quarkus.test.junit.QuarkusMock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
+import jakarta.inject.Inject;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +44,10 @@ class TofuCloudBackendContractTest extends DatabaseTest {
   private static final String TOKEN = "tf-token";
   private static final String API = "/tfe/api/v2/";
   private static final String LINEAGE = "6f1c2c1e-1d8a-4a3b-9f3e-0c7d1f2a3b4c";
+
+  @Inject TofuStateUploads uploads;
+
+  @Inject Authorizer authorizer;
 
   @BeforeEach
   void seed() {
@@ -586,12 +604,132 @@ class TofuCloudBackendContractTest extends DatabaseTest {
             .longValue());
   }
 
+  @Test
+  void concurrentStateAndJsonUploadsMergeWithoutLosingRedactedState() throws Exception {
+    String id = createWorkspace("parallel");
+    api().post(API + "workspaces/" + id + "/actions/lock").then().statusCode(200);
+
+    // State holds the stack_state lock while PUT /json contends on it; after state commits,
+    // PUT /json refreshes the upload row, sees finalizedAt, and attaches the redacted rendering.
+    byte[] first = encrypted("AAAA");
+    JsonPath pendingFirst = json(upload(id, announce(1, first)), 201);
+    String firstStatePath = path(pendingFirst.getString("data.attributes.hosted-state-upload-url"));
+    String firstJsonPath =
+        path(pendingFirst.getString("data.attributes.hosted-json-state-upload-url"));
+    UploadRef firstRef = parseUploadRef(firstStatePath);
+
+    int lateJsonStatus =
+        Races.holdThenContend(
+            em,
+            () ->
+                assertTrue(
+                    uploads.receiveState(firstRef.uploadId(), firstRef.token(), first).isPresent()),
+            "%stack_state%",
+            () -> given().body(jsonState("10.0.0.0/16")).put(firstJsonPath).statusCode());
+
+    assertEquals(200, lateJsonStatus);
+    assertEquals(1, redactedCount(1));
+    assertEquals(
+        1, json(api().get(API + "workspaces/" + id), 200).getInt("data.attributes.resource-count"));
+    JsonPath firstOutputs =
+        json(api().get(API + "workspaces/" + id + "/current-state-version-outputs"), 200);
+    assertEquals(List.of("cidr", "password"), firstOutputs.getList("data.attributes.name"));
+    assertEquals("10.0.0.0/16", firstOutputs.getString("data[0].attributes.value"));
+    assertNull(firstOutputs.get("data[1].attributes.value"));
+    String firstRedacted = redactedState(1);
+    assertTrue(firstRedacted.contains("10.0.0.0/16"), firstRedacted);
+    assertTrue(firstRedacted.contains("terraform_data"), firstRedacted);
+    assertFalse(firstRedacted.contains("hunter2"), firstRedacted);
+    assertFalse(firstRedacted.contains("attr-secret"), firstRedacted);
+
+    // JSON holds the stack_state lock while PUT /state contends on it; after JSON commits,
+    // PUT /state refreshes the upload row and writes the version with the merged redacted copy.
+    byte[] second = encrypted("BBBB");
+    JsonPath pendingSecond = json(upload(id, announce(2, second)), 201);
+    String secondStatePath =
+        path(pendingSecond.getString("data.attributes.hosted-state-upload-url"));
+    UploadRef secondRef = parseUploadRef(secondStatePath);
+
+    int lateStateStatus =
+        Races.holdThenContend(
+            em,
+            () ->
+                assertTrue(
+                    uploads.receiveJsonState(
+                        secondRef.uploadId(), secondRef.token(), jsonState("10.1.0.0/16"))),
+            "%stack_state%",
+            () -> given().body(second).put(secondStatePath).statusCode());
+
+    assertEquals(200, lateStateStatus);
+    assertEquals(1, redactedCount(2));
+    assertEquals(
+        1, json(api().get(API + "workspaces/" + id), 200).getInt("data.attributes.resource-count"));
+    JsonPath secondOutputs =
+        json(api().get(API + "workspaces/" + id + "/current-state-version-outputs"), 200);
+    assertEquals(List.of("cidr", "password"), secondOutputs.getList("data.attributes.name"));
+    assertEquals("10.1.0.0/16", secondOutputs.getString("data[0].attributes.value"));
+    assertNull(secondOutputs.get("data[1].attributes.value"));
+    String secondRedacted = redactedState(2);
+    assertTrue(secondRedacted.contains("10.1.0.0/16"), secondRedacted);
+    assertTrue(secondRedacted.contains("terraform_data"), secondRedacted);
+    assertFalse(secondRedacted.contains("hunter2"), secondRedacted);
+    assertFalse(secondRedacted.contains("attr-secret"), secondRedacted);
+
+    JsonPath current = json(api().get(API + "workspaces/" + id + "/current-state-version"), 200);
+    byte[] downloaded =
+        api()
+            .get(current.getString("data.attributes.hosted-state-download-url"))
+            .then()
+            .statusCode(200)
+            .extract()
+            .asByteArray();
+    assertArrayEquals(second, downloaded);
+    assertEquals(0L, TofuStateUpload.count("redactedState is not null"));
+  }
+
+  @Test
+  void unlockingBetweenAnnounceAndUploadRejectsStaleStateWithConflict() {
+    String id = createWorkspace("stale-upload");
+    api().post(API + "workspaces/" + id + "/actions/lock").then().statusCode(200);
+    JsonPath pending = json(upload(id, stateVersion(1, null)), 201);
+    String stateUrl = path(pending.getString("data.attributes.hosted-state-upload-url"));
+
+    api().post(API + "workspaces/" + id + "/actions/unlock").then().statusCode(200);
+    assertEquals(
+        "409", json(given().body(state(1)).put(stateUrl), 409).getString("errors[0].status"));
+
+    // Another caller locking the workspace afterwards still leaves the original upload rejected.
+    db.seedMember(ORG, "tf-member", OrgMember.Role.member, "member-token");
+    as("member-token").post(API + "workspaces/" + id + "/actions/lock").then().statusCode(200);
+    assertEquals(
+        "409", json(given().body(state(1)).put(stateUrl), 409).getString("errors[0].status"));
+
+    api().get(API + "workspaces/" + id + "/current-state-version").then().statusCode(404);
+    assertEquals(0L, TofuStateVersion.count());
+  }
+
   private Integer redactedCount(int serial) {
-    Object count =
-        em.createNativeQuery("SELECT resource_count FROM tofu_state_versions WHERE serial = ?1")
-            .setParameter(1, serial)
-            .getSingleResult();
-    return count == null ? null : ((Number) count).intValue();
+    return stateVersionBySerial(serial).resourceCount;
+  }
+
+  private String redactedState(int serial) {
+    return stateVersionBySerial(serial).redactedState.toString();
+  }
+
+  private TofuStateVersion stateVersionBySerial(int serial) {
+    return requiringNew()
+        .call(
+            () ->
+                TofuStateVersion.<TofuStateVersion>find("serial", (long) serial)
+                    .firstResultOptional()
+                    .orElseThrow());
+  }
+
+  private record UploadRef(UUID uploadId, String token) {}
+
+  private static UploadRef parseUploadRef(String uploadPath) {
+    String[] parts = uploadPath.split("/");
+    return new UploadRef(UUID.fromString(parts[3]), parts[4]);
   }
 
   private static byte[] encrypted(String data) {
@@ -895,6 +1033,85 @@ class TofuCloudBackendContractTest extends DatabaseTest {
     assertTrue(page.getMap("data[0].attributes").containsKey("value"));
     assertNull(page.get("data[0].attributes.value"));
     assertEquals(2, page.getInt("meta.pagination.total-count"));
+  }
+
+  @Test
+  void tfeOutputsReadsEncryptedWorkspaceAndEnforcesDecryptSecretsAccess() {
+    String api = "/api/v2/";
+    String id = createWorkspace("encrypted-producer");
+    api().post(api + "workspaces/" + id + "/actions/lock").then().statusCode(200);
+    byte[] ciphertext = encrypted("CCCC");
+    JsonPath pending = json(upload(id, announce(1, ciphertext)), 201);
+    given()
+        .body(jsonState("10.0.0.0/16"))
+        .put(path(pending.getString("data.attributes.hosted-json-state-upload-url")))
+        .then()
+        .statusCode(200);
+    given()
+        .body(ciphertext)
+        .put(path(pending.getString("data.attributes.hosted-state-upload-url")))
+        .then()
+        .statusCode(200);
+    api().post(api + "workspaces/" + id + "/actions/unlock").then().statusCode(200);
+
+    // Authorized path: tfe_outputs loads redacted outputs, then reads each sensitive output by id.
+    String workspacePath = api + "organizations/" + ORG + "/workspaces/encrypted-producer";
+    JsonPath withOutputs = json(api().queryParam("include", "outputs").get(workspacePath), 200);
+    assertEquals(
+        List.of("workspace-outputs", "workspace-outputs"),
+        withOutputs.getList("data.relationships.outputs.data.type"));
+    assertEquals(List.of("cidr", "password"), withOutputs.getList("included.attributes.name"));
+    assertEquals("10.0.0.0/16", withOutputs.getString("included[0].attributes.value"));
+    assertFalse(withOutputs.getBoolean("included[0].attributes.sensitive"));
+    assertEquals("string", withOutputs.getString("included[0].attributes.output-type"));
+    assertTrue(withOutputs.getBoolean("included[1].attributes.sensitive"));
+    Map<String, Object> masked = withOutputs.getMap("included[1].attributes");
+    assertTrue(masked.containsKey("value") && masked.get("value") == null, masked::toString);
+
+    String cidrPath = api + "state-version-outputs/" + withOutputs.getString("included[0].id");
+    String secretPath = api + "state-version-outputs/" + withOutputs.getString("included[1].id");
+    String downloadPath = api + "state-versions/" + pending.getString("data.id") + "/download";
+    assertEquals("10.0.0.0/16", json(api().get(cidrPath), 200).getString("data.attributes.value"));
+    JsonPath secret = json(api().get(secretPath), 200);
+    assertEquals("password", secret.getString("data.attributes.name"));
+    assertTrue(secret.getBoolean("data.attributes.sensitive"));
+    Map<String, Object> secretAttrs = secret.getMap("data.attributes");
+    assertTrue(
+        secretAttrs.containsKey("value") && secretAttrs.get("value") == null,
+        secretAttrs::toString);
+    assertNull(secret.get("data.attributes.detailed-type"));
+
+    // A caller who passes workspace visibility (stack:Read) can still read masked outputs from
+    // ?include=outputs, while sensitive-output reads and raw state downloads require
+    // stack:DecryptSecrets and return 403 when that action is denied.
+    UUID viewerId = db.seedMember(ORG, "tf-viewer", OrgMember.Role.viewer, "viewer-token");
+    Authorizer realAuthorizer = ClientProxy.unwrap(authorizer);
+    QuarkusMock.installMockForType(
+        new Authorizer() {
+          @Override
+          public AuthorizationDecision authorize(
+              AuthenticatedPrincipal principal,
+              OrgMember.Role role,
+              String action,
+              CedarResource resource) {
+            if (viewerId.equals(principal.userId()) && "stack:DecryptSecrets".equals(action)) {
+              return new AuthorizationDecision(false, Set.of());
+            }
+            return realAuthorizer.authorize(principal, role, action, resource);
+          }
+        },
+        Authorizer.class);
+    try {
+      JsonPath viewerOutputs =
+          json(as("viewer-token").queryParam("include", "outputs").get(workspacePath), 200);
+      assertEquals("10.0.0.0/16", viewerOutputs.getString("included[0].attributes.value"));
+      assertNull(viewerOutputs.get("included[1].attributes.value"));
+      as("viewer-token").get(secretPath).then().statusCode(403);
+      as("viewer-token").get(downloadPath).then().statusCode(403);
+      api().get(secretPath).then().statusCode(200);
+    } finally {
+      QuarkusMock.installMockForType(realAuthorizer, Authorizer.class);
+    }
   }
 
   private String createWorkspace(String name) {
