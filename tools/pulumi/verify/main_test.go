@@ -67,10 +67,30 @@ func TestMagicMismatchFails(t *testing.T) {
 }
 
 func TestVersion4EnvelopeIsUnwrapped(t *testing.T) {
-	envelope := fmt.Sprintf(`{"version": 4, "features": ["views"], "deployment": %s}`, deploymentJSON(stackResource))
+	envelope := fmt.Sprintf(
+		`{"version": 4, "features": ["refreshBeforeUpdate", "views", "hooks", "taint", "replaceWith", "snippets-prototype", "extensionParameterization", "byteString"], "deployment": %s}`,
+		deploymentJSON(stackResource),
+	)
 	message, code := check([]byte(envelope))
 	if code != 0 {
 		t.Fatalf("want exit 0, got %d: %s", code, message)
+	}
+}
+
+func TestVersion4EnvelopeRejectsUnknownFeatures(t *testing.T) {
+	for _, feature := range []string{"refresh-before-update", "replace-with", "unknown-feature"} {
+		envelope := fmt.Sprintf(
+			`{"version": 4, "features": [%q], "deployment": %s}`,
+			feature,
+			deploymentJSON(stackResource),
+		)
+		message, code := check([]byte(envelope))
+		if code != 2 {
+			t.Fatalf("feature %q: want exit 2, got %d: %s", feature, code, message)
+		}
+		if !strings.Contains(message, feature) {
+			t.Fatalf("feature %q: want feature name in message, got: %s", feature, message)
+		}
 	}
 }
 

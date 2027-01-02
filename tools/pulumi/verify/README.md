@@ -12,7 +12,7 @@ Exit codes:
 
 - `0` — integrity ok
 - `1` — integrity violation; the failing rule is printed on stdout
-- `2` — input unusable (not JSON, wrong envelope version)
+- `2` — input unusable (not JSON, wrong envelope version, unsupported v4 feature)
 
 ```bash
 ./verify deployment.json
