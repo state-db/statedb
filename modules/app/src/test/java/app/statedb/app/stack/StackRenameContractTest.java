@@ -91,6 +91,9 @@ class StackRenameContractTest extends DatabaseTest {
     String root =
         "urn:pulumi:staging::" + PROJECT + "::pulumi:pulumi:Stack::" + PROJECT + "-staging";
     String provider = "urn:pulumi:staging::" + PROJECT + "::pulumi:providers:random::default";
+    String word =
+        "urn:pulumi:staging::" + PROJECT + "::random:index/randomString:RandomString::word";
+    String view = "urn:pulumi:staging::" + PROJECT + "::pkg:index:View::word-view";
     given()
         .header("Authorization", "token " + RAW_TOKEN)
         .when()
@@ -101,15 +104,12 @@ class StackRenameContractTest extends DatabaseTest {
         .body("deployment.secrets_providers.state.project", equalTo(PROJECT))
         .body("deployment.resources[0].urn", equalTo(root))
         .body("deployment.resources[1].urn", equalTo(provider))
-        .body(
-            "deployment.resources[2].urn",
-            equalTo(
-                "urn:pulumi:staging::"
-                    + PROJECT
-                    + "::random:index/randomString:RandomString::word"))
+        .body("deployment.resources[2].urn", equalTo(word))
         .body("deployment.resources[2].parent", equalTo(root))
         .body("deployment.resources[2].provider", equalTo(provider + "::prov-id"))
-        .body("deployment.resources[2].dependencies[0]", equalTo(root));
+        .body("deployment.resources[2].dependencies[0]", equalTo(root))
+        .body("deployment.resources[3].urn", equalTo(view))
+        .body("deployment.resources[3].viewOf", equalTo(word));
   }
 
   @Test
@@ -132,6 +132,9 @@ class StackRenameContractTest extends DatabaseTest {
             equalTo("urn:pulumi:staging::moved::pulumi:pulumi:Stack::moved-staging"))
         .body(
             "deployment.resources[2].urn",
+            equalTo("urn:pulumi:staging::moved::random:index/randomString:RandomString::word"))
+        .body(
+            "deployment.resources[3].viewOf",
             equalTo("urn:pulumi:staging::moved::random:index/randomString:RandomString::word"));
   }
 
@@ -215,8 +218,8 @@ class StackRenameContractTest extends DatabaseTest {
   }
 
   // Seed real state via the import endpoint: a service secrets provider plus a small resource graph
-  // (root stack, default provider, a resource with parent/provider/dependency URNs) all naming the
-  // current stack/project, so a rename has something to rewrite.
+  // (root stack, default provider, a resource with parent/provider/dependency URNs, and a view
+  // resource) all naming the current stack/project, so a rename has something to rewrite.
   private void importDeployment(String stack, String urnStack, String urnProject) {
     String root =
         "urn:pulumi:"
@@ -235,6 +238,7 @@ class StackRenameContractTest extends DatabaseTest {
             + "::"
             + urnProject
             + "::random:index/randomString:RandomString::word";
+    String view = "urn:pulumi:" + urnStack + "::" + urnProject + "::pkg:index:View::word-view";
     String deployment =
         """
         {
@@ -249,13 +253,26 @@ class StackRenameContractTest extends DatabaseTest {
               {"urn": "%s", "type": "pulumi:pulumi:Stack", "custom": false},
               {"urn": "%s", "type": "pulumi:providers:random", "custom": true, "id": "prov-id", "parent": "%s"},
               {"urn": "%s", "type": "random:index/randomString:RandomString", "custom": true, "id": "abc",
-               "parent": "%s", "provider": "%s::prov-id", "dependencies": ["%s"]}
+               "parent": "%s", "provider": "%s::prov-id", "dependencies": ["%s"]},
+              {"urn": "%s", "type": "pkg:index:View", "custom": false, "parent": "%s", "viewOf": "%s"}
             ]
           }
         }
         """
             .formatted(
-                ORG_NAME, urnProject, urnStack, root, provider, root, word, root, provider, root);
+                ORG_NAME,
+                urnProject,
+                urnStack,
+                root,
+                provider,
+                root,
+                word,
+                root,
+                provider,
+                root,
+                view,
+                root,
+                word);
 
     given()
         .header("Authorization", "token " + RAW_TOKEN)
