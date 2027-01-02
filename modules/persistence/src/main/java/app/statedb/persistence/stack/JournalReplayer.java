@@ -461,14 +461,14 @@ final class JournalReplayer {
   }
 
   private void applyFeatures(JsonNode resource, Set<String> features) {
-    if (bool(resource.get("refreshBeforeUpdate"))) features.add("refresh-before-update");
+    if (bool(resource.get("refreshBeforeUpdate"))) features.add("refreshBeforeUpdate");
     if (!text(resource.get("viewOf")).isEmpty()) features.add("views");
     JsonNode hooks = resource.get("resourceHooks");
     if (hooks != null && hooks.isObject() && hooks.size() > 0) features.add("hooks");
     if (bool(resource.get("taint"))) features.add("taint");
     JsonNode replaceWith = resource.get("replaceWith");
     if (replaceWith != null && replaceWith.isArray() && !replaceWith.isEmpty())
-      features.add("replace-with");
+      features.add("replaceWith");
   }
 
   private static JsonNode nullable(JsonNode node) {

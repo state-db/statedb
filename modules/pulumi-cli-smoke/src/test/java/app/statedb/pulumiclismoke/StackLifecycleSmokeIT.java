@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import app.statedb.testsupport.pulumi.PulumiDeploymentAssert;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkus.test.junit.QuarkusTest;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -18,6 +21,7 @@ import org.junit.jupiter.api.Test;
  *   stack rm (--force)        removesAStackWithResourcesOnlyWithForce
  *   stack export / import     importsAndExportsAStackCheckpoint
  *   stack export --version    exportsAPriorVersionAfterTheStackIsEmptied
+ *   v4 replaceWith export     loadsV4ReplaceWithExportOnSubsequentPreview
  * </pre>
  */
 @QuarkusTest
@@ -25,6 +29,8 @@ class StackLifecycleSmokeIT extends PulumiSmokeBase {
 
   private static final String PET_TYPE = "random:index/randomPet:RandomPet";
   private static final String QUALIFIED_STACK = ORG + "/recorder-test/" + STACK;
+  private static final String V4_PROJECT = "v4-features";
+  private static final String V4_STACK = ORG + "/" + V4_PROJECT + "/" + STACK;
 
   @Override
   protected boolean useServiceAccountLifecycleCredential() {
@@ -159,6 +165,55 @@ class StackLifecycleSmokeIT extends PulumiSmokeBase {
     assertFalse(
         execAllowingFailure("pulumi stack export --version 3").getExitCode() == 0,
         "there is no version 3 to export");
+  }
+
+  /**
+   * {@code replaceWith} promotes the assembled checkpoint to deployment schema v4. A follow-up
+   * {@code pulumi preview} loads that v4 export back into the CLI and fails if the feature name
+   * does not match Pulumi's wire spelling.
+   */
+  @Test
+  void loadsV4ReplaceWithExportOnSubsequentPreview() throws Exception {
+    String backendUrl = exposeBackend();
+    pulumi = singleProjectContainer(replaceWithProject());
+    pulumi.start();
+
+    execResult("pulumi login " + backendUrl);
+    execResult("pulumi stack init " + V4_STACK);
+    execResult("pulumi up --yes --non-interactive --skip-preview");
+
+    JsonNode exported = execJson("pulumi stack export");
+    assertEquals(4, exported.required("version").asInt(), () -> "expected v4 export:\n" + exported);
+    List<String> features = new ArrayList<>();
+    exported.required("features").forEach(feature -> features.add(feature.asText()));
+    assertEquals(List.of("replaceWith"), features, () -> "unexpected v4 features:\n" + exported);
+    String triggerUrn = requireResource(exported, PET_TYPE, "trigger").required("urn").asText();
+    JsonNode dependent = requireResource(exported, PET_TYPE, "dependent");
+    assertEquals(triggerUrn, dependent.required("replaceWith").get(0).asText());
+    PulumiDeploymentAssert.assertIntegrityPasses(exported);
+
+    execResult("pulumi preview --expect-no-changes --non-interactive");
+  }
+
+  private static String replaceWithProject() {
+    return """
+        name: %s
+        runtime: yaml
+        description: Smoke project exercising deployment v4 replaceWith feature export.
+        resources:
+          trigger:
+            type: random:RandomPet
+            properties:
+              length: 2
+          dependent:
+            type: random:RandomPet
+            properties:
+              length: 2
+            options:
+              replaceWith:
+                - ${trigger}
+        """
+        .formatted(V4_PROJECT);
   }
 
   private static JsonNode normalizeExport(JsonNode exported) {

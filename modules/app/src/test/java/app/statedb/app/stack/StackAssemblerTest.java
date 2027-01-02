@@ -1,6 +1,7 @@
 package app.statedb.app.stack;
 
 import static io.quarkus.narayana.jta.QuarkusTransaction.requiringNew;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -24,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -73,7 +75,7 @@ class StackAssemblerTest extends DatabaseTest {
   // through this wrapper makes each reducer test double as an integrity regression test.
   private AssembledDeployment assemble() {
     AssembledDeployment assembled = assembler.assemble(stackId);
-    PulumiDeploymentAssert.assertIntegrityPasses(assembled.deployment());
+    PulumiDeploymentAssert.assertIntegrityPasses(envelope(assembled));
     return assembled;
   }
 
@@ -664,6 +666,58 @@ class StackAssemblerTest extends DatabaseTest {
     assertFalse(find(resources, "a").has("aliases"));
   }
 
+  @Test
+  void eachV4ResourceFeatureEmitsPulumiWireName() {
+    assertAll(
+        () -> assertSingleV4Feature("refreshBeforeUpdate", "\"refreshBeforeUpdate\":true"),
+        () -> assertSingleV4Feature("views", "\"viewOf\":\"" + urn("target") + "\""),
+        () -> assertSingleV4Feature("hooks", "\"resourceHooks\":{\"BeforeCreate\":[\"notify\"]}"),
+        () -> assertSingleV4Feature("taint", "\"taint\":true"),
+        () -> assertSingleV4Feature("replaceWith", "\"replaceWith\":[\"" + urn("target") + "\"]"));
+  }
+
+  private void assertSingleV4Feature(String expectedFeature, String fieldJson) throws Exception {
+    stackId = db.seedStack(ORG_NAME + "-" + expectedFeature).stackId();
+    updateVersion = 0;
+    snapshotVersion = 0;
+    sequence = 0;
+
+    UUID update = update();
+    success(update, 1L, res("target"));
+    success(update, 2L, resource("featured", fieldJson));
+
+    AssembledDeployment assembled = assemble();
+
+    assertEquals(4, assembled.version());
+    assertEquals(List.of(expectedFeature), assembled.features());
+  }
+
+  @Test
+  void allV4ResourceFeaturesAreSortedAndUsePulumiWireNames() throws Exception {
+    UUID update = update();
+    success(update, 1L, res("target"));
+    success(
+        update,
+        2L,
+        resource(
+            "featured",
+            "\"refreshBeforeUpdate\":true"
+                + ",\"viewOf\":\""
+                + urn("target")
+                + "\",\"resourceHooks\":{\"BeforeCreate\":[\"notify\"]}"
+                + ",\"taint\":true"
+                + ",\"replaceWith\":[\""
+                + urn("target")
+                + "\"]"));
+
+    AssembledDeployment assembled = assemble();
+
+    assertEquals(4, assembled.version());
+    assertEquals(
+        List.of("hooks", "refreshBeforeUpdate", "replaceWith", "taint", "views"),
+        assembled.features());
+  }
+
   // Same-step and replacement behavior captured from Pulumi journal shape
 
   // A same-step success can carry updated checkpoint metadata; remove_old must make that state
@@ -998,8 +1052,19 @@ class StackAssemblerTest extends DatabaseTest {
 
   private AssembledDeployment assembleAt(long endJournalSeq, int version) {
     AssembledDeployment assembled = assembler.assembleAt(stackId, endJournalSeq, version);
-    PulumiDeploymentAssert.assertIntegrityPasses(assembled.deployment());
+    PulumiDeploymentAssert.assertIntegrityPasses(envelope(assembled));
     return assembled;
+  }
+
+  private static ObjectNode envelope(AssembledDeployment assembled) {
+    ObjectNode envelope = MAPPER.createObjectNode();
+    envelope.put("version", assembled.version());
+    if (!assembled.features().isEmpty()) {
+      var features = envelope.putArray("features");
+      assembled.features().forEach(features::add);
+    }
+    envelope.set("deployment", assembled.deployment());
+    return envelope;
   }
 
   // Mirrors production sequencing: JournalAppender advances journal_seq to last-entry+1, so a
