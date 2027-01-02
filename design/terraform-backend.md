@@ -586,4 +586,6 @@ from creation to deletion, and the
 `tfe` provider creating a project and a workspace, reading another workspace's
 outputs with `tfe_outputs`, planning no changes, and destroying them.
 `GitHubStub` stands in for the GitHub REST calls the script makes; they are
-not exercised against GitHub itself.
+not exercised against GitHub itself. `bin/release-gate` runs an OpenTofu
+`init`, `apply`, `output`, and `destroy` lifecycle with `terraform_data`, plus
+the `/api/v2/ping` alias, against the native image over TLS.
