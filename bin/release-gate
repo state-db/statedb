@@ -16,12 +16,14 @@ readonly APP=state-db-gate-app-$GATE_ID
 readonly FOLLOWER=state-db-gate-app-follower-$GATE_ID
 readonly PREVIOUS_TASK=state-db-gate-app-previous-$GATE_ID
 readonly CLI=state-db-gate-pulumi-$GATE_ID
+readonly TOFU=state-db-gate-tofu-$GATE_ID
 readonly IDP=state-db-gate-idp-$GATE_ID
 readonly IDP_IMAGE=state-db-gate-idp:$GATE_ID
 
 readonly PG_IMAGE=$STATEDB_POSTGRES_17_IMAGE
 readonly CURL_IMAGE=curlimages/curl@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6
 readonly PULUMI_IMAGE=${PULUMI_IMAGE:-pulumi/pulumi:3.234.0@sha256:5fab0c70cd50a19d0fa7c59cfbc9751d946e27418b2f3e1e4b3735ce1252818b}
+readonly TOFU_IMAGE=${TOFU_IMAGE:-ghcr.io/opentofu/opentofu:1.9.0@sha256:319a00ffec7ffdc5bf90c8edfc9d80aa8e73b893a056e390fcdf97526b0f162c}
 
 readonly DB_ADMIN=gate_admin
 readonly DB_USER=gate
@@ -29,6 +31,9 @@ readonly DB_PASSWORD=gate
 readonly DB_NAME=gate
 readonly ORG=gate
 readonly STACK=gate
+readonly TOFU_WORKSPACE=gate-tofu
+readonly TLS_HOST=statedb.gate.test
+readonly TLS_PORT=8443
 readonly PROJECT_FILE=tools/pulumi/recorder/testproject/Pulumi.yaml
 readonly RECORDER_DOCKERFILE=tools/pulumi/recorder/Dockerfile
 
@@ -86,7 +91,7 @@ fail() {
 }
 
 cleanup() {
-  docker rm -f "$APP" "$FOLLOWER" "$PREVIOUS_TASK" "$PG" "$CLI" "$IDP" >/dev/null 2>&1 || true
+  docker rm -f "$APP" "$FOLLOWER" "$PREVIOUS_TASK" "$PG" "$CLI" "$TOFU" "$IDP" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker image rm -f "$IDP_IMAGE" >/dev/null 2>&1 || true
 }
@@ -102,6 +107,70 @@ history_table() {
                                 THEN 'statedb_schema_history' ELSE 'flyway_schema_history' END"
 }
 history_snapshot() { psql_gate -tA -c "SELECT * FROM $1 ORDER BY installed_rank"; }
+
+# Minimal TLS reverse proxy that preserves Host so tofu-api builds HTTPS upload URLs pointing back at it.
+tls_proxy() {
+  docker exec -i "$CLI" sh -c 'cat >/tmp/tls-proxy.py' <<'PY'
+import http.client, http.server, ssl, sys
+
+target_host, target_port = sys.argv[1], int(sys.argv[2])
+listen_host, listen_port = sys.argv[3], int(sys.argv[4])
+cert, key = sys.argv[5], sys.argv[6]
+hop_by_hop = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"}
+
+class Proxy(http.server.BaseHTTPRequestHandler):
+    def read_body(self):
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            chunks = []
+            while True:
+                line = self.rfile.readline().strip()
+                size = int(line.split(b";", 1)[0], 16)
+                if size == 0:
+                    while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                        pass
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.read(2)
+            return b"".join(chunks)
+        length = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def forward(self):
+        body = self.read_body()
+        # Preserve Host so tofu-api's uploadOrigin points back at this TLS proxy.
+        headers = {
+            k: v for k, v in self.headers.items()
+            if k.lower() not in hop_by_hop and k.lower() != "content-length"
+        }
+        send_body = body if body or self.command in ("POST", "PUT", "PATCH") else None
+        if send_body is not None:
+            headers["Content-Length"] = str(len(send_body))
+        upstream = http.client.HTTPConnection(target_host, target_port, timeout=60)
+        try:
+            upstream.request(self.command, self.path, send_body, headers)
+            reply = upstream.getresponse()
+            data = reply.read()
+        finally:
+            upstream.close()
+        self.send_response(reply.status)
+        for k, v in reply.getheaders():
+            if k.lower() not in hop_by_hop and k.lower() != "content-length":
+                self.send_header(k, v)
+        if reply.status not in (204, 304):
+            self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if data and reply.status not in (204, 304) and self.command != "HEAD":
+            self.wfile.write(data)
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = forward
+
+server = http.server.ThreadingHTTPServer((listen_host, listen_port), Proxy)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(cert, key)
+server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+server.serve_forever()
+PY
+}
 
 # Forwards each request to the release named first, then to the second after `after` successful
 # journal or checkpoint writes. One request per connection, so a switch reaches a CLI mid-update.
@@ -287,7 +356,7 @@ for _ in $(seq 1 60); do
 done
 gate_curl -sf "http://$IDP:8080/default/.well-known/openid-configuration" >/dev/null || fail "OIDC provider never became ready"
 
-docker run -d --name "$CLI" --network "$NET" \
+docker run -d --name "$CLI" --network "$NET" --network-alias "$TLS_HOST" \
   -e PULUMI_CONFIG_PASSPHRASE="$CONFIG_PASSPHRASE" \
   -e PULUMI_SKIP_UPDATE_CHECK=true \
   --entrypoint sh "$PULUMI_IMAGE" -c 'sleep infinity' >/dev/null
@@ -298,7 +367,7 @@ random_version=$(sed -n 's/^ARG RANDOM_PROVIDER_VERSION=//p' "$RECORDER_DOCKERFI
 echo "pinning random provider $random_version"
 docker exec -w /project "$CLI" pulumi plugin install resource random "$random_version"
 
-step "1/8 Upgrade from the previous release"
+step "1/9 Upgrade from the previous release"
 if [[ -n $previous ]]; then
   run_app "$PREVIOUS_TASK" "$previous"
   wait_ready "$PREVIOUS_TASK" "previous release ($previous)"
@@ -311,7 +380,7 @@ else
   echo "         that has never been exercised is the failure self-hosters feel first."
 fi
 
-step "2/8 Concurrent candidate cold start"
+step "2/9 Concurrent candidate cold start"
 run_app "$APP" "$image"
 run_app "$FOLLOWER" "$image"
 wait_ready "$APP" "candidate ($image)"
@@ -395,7 +464,7 @@ else
 fi
 docker rm -f "$FOLLOWER" >/dev/null 2>&1
 
-step "3/8 Image contract"
+step "3/9 Image contract"
 # The containerd image store returns no config for a multi-arch index, so read the running container.
 image_user=$(docker inspect "$APP" --format '{{.Config.User}}')
 case "$image_user" in
@@ -423,7 +492,7 @@ rm -rf "$license_dir"
 trap 'rc=$?; cleanup; exit "$rc"' EXIT
 echo "license label and distribution notices present"
 
-step "4/8 Native authorization contract"
+step "4/9 Native authorization contract"
 anonymous_status=$(gate_curl -s -o /dev/null -w '%{http_code}' "http://$APP:8080/api/user")
 [[ $anonymous_status == 401 ]] || fail "anonymous /api/user returned $anonymous_status, expected 401"
 
@@ -468,7 +537,7 @@ owner_status=$(gate_curl -s -o /dev/null -w '%{http_code}' \
 [[ $owner_status == 200 ]] || fail "owner stack creation returned $owner_status, expected Cedar allow (200)"
 echo "anonymous rejected; Cedar viewer deny and owner allow passed"
 
-step "5/8 OIDC, authenticated console, projections, SPA, compaction, and break-glass"
+step "5/9 OIDC, authenticated console, projections, SPA, compaction, and break-glass"
 console_results=$(
   docker run --rm -i --network "$NET" -e GATE_APP="$APP" -e GATE_ORG="$ORG" "$CURL_IMAGE" sh -eu -s <<'EOF'
   echo 'OIDC: starting authorization flow' >&2
@@ -525,7 +594,7 @@ docker run --rm --network "$NET" "$CURL_IMAGE" sh -eu -c "
 " || fail "native break-glass login or authenticated read failed"
 echo "break-glass bcrypt login and encrypted session passed"
 
-step "6/8 Pulumi up / refresh / destroy against the running image"
+step "6/9 Pulumi up / refresh / destroy against the running image"
 docker exec -e PULUMI_ACCESS_TOKEN="$RAW_TOKEN" -w /project "$CLI" sh -eu -c "
   pulumi login 'http://$APP:8080/pulumi' >/dev/null
   pulumi stack init '$ORG/$STACK' >/dev/null
@@ -536,7 +605,102 @@ docker exec -e PULUMI_ACCESS_TOKEN="$RAW_TOKEN" -w /project "$CLI" sh -eu -c "
   pulumi stack rm --yes
 " || fail "the Pulumi CLI could not complete a lifecycle against this image"
 
-step "7/8 Database outage and readiness recovery"
+step "7/9 OpenTofu init / apply / output / destroy over TLS"
+tls_proxy
+docker exec "$CLI" sh -eu -c "
+  rm -f /tmp/tls-proxy.pid /tmp/tls-proxy.log /tmp/tls-cert.pem /tmp/tls-key.pem /tmp/ping-headers
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -nodes -days 1 -subj '/CN=$TLS_HOST' \
+    -addext 'subjectAltName=DNS:$TLS_HOST' \
+    -addext 'basicConstraints=critical,CA:TRUE' \
+    -addext 'keyUsage=critical,digitalSignature,keyCertSign' \
+    -addext 'extendedKeyUsage=serverAuth' \
+    -keyout /tmp/tls-key.pem -out /tmp/tls-cert.pem 2>/dev/null
+" || fail "could not generate a TLS certificate for the OpenTofu proxy"
+docker exec -d "$CLI" sh -c \
+  "echo \$\$ >/tmp/tls-proxy.pid; exec python3 /tmp/tls-proxy.py '$APP' 8080 0.0.0.0 '$TLS_PORT' /tmp/tls-cert.pem /tmp/tls-key.pem >/tmp/tls-proxy.log 2>&1"
+ping_status=
+for _ in $(seq 1 20); do
+  if ping_status=$(docker exec "$CLI" curl -sS --cacert /tmp/tls-cert.pem \
+    -D /tmp/ping-headers -o /dev/null -w '%{http_code}' \
+    "https://$TLS_HOST:$TLS_PORT/api/v2/ping" 2>/dev/null); then
+    [[ $ping_status == 204 ]] && break
+  fi
+  sleep 0.5
+done
+if [[ $ping_status != 204 ]]; then
+  docker exec "$CLI" tail -40 /tmp/tls-proxy.log >&2 || true
+  fail "/api/v2/ping over TLS returned ${ping_status:-no response}, expected 204"
+fi
+docker exec "$CLI" sh -c "tr -d '\r' </tmp/ping-headers | grep -iEq '^TFP-API-Version:[[:space:]]*2\.6$'" || {
+  docker exec "$CLI" cat /tmp/ping-headers >&2 || true
+  fail "/api/v2/ping omitted the expected TFP-API-Version: 2.6 header"
+}
+echo "/api/v2/ping alias returned 204 with TFP-API-Version: 2.6 over TLS"
+
+docker run -d --name "$TOFU" --network "$NET" \
+  -e SSL_CERT_FILE=/certs/ca.pem \
+  -e TF_CLI_CONFIG_FILE=/certs/cli.tfrc \
+  -e CHECKPOINT_DISABLE=1 \
+  -e TF_IN_AUTOMATION=1 \
+  --entrypoint sh "$TOFU_IMAGE" -c 'sleep infinity' >/dev/null
+docker exec "$TOFU" mkdir -p /certs /work
+docker exec "$CLI" cat /tmp/tls-cert.pem | docker exec -i "$TOFU" sh -c 'cat >/certs/ca.pem'
+docker exec -i "$TOFU" sh -c 'cat >/certs/cli.tfrc' <<EOF
+credentials "$TLS_HOST:$TLS_PORT" {
+  token = "$RAW_TOKEN"
+}
+EOF
+docker exec -i "$TOFU" sh -c 'cat >/work/main.tf' <<EOF
+terraform {
+  cloud {
+    hostname     = "$TLS_HOST:$TLS_PORT"
+    organization = "$ORG"
+
+    workspaces {
+      name = "$TOFU_WORKSPACE"
+    }
+  }
+}
+
+resource "terraform_data" "gate" {
+  input = "release-gate-ok"
+}
+
+output "result" {
+  value = terraform_data.gate.output
+}
+EOF
+docker exec -w /work "$TOFU" sh -eu -c '
+  tofu init -input=false
+  tofu apply -auto-approve -input=false
+' || {
+  docker exec "$CLI" tail -40 /tmp/tls-proxy.log >&2 || true
+  fail "the OpenTofu CLI could not initialize or apply against this image"
+}
+tofu_output=$(docker exec -w /work "$TOFU" tofu output -raw result) || {
+  docker exec "$CLI" tail -40 /tmp/tls-proxy.log >&2 || true
+  fail "the OpenTofu CLI could not read workspace outputs"
+}
+[[ $tofu_output == release-gate-ok ]] ||
+  fail "OpenTofu output returned '$tofu_output', expected 'release-gate-ok'"
+docker exec -w /work "$TOFU" tofu destroy -auto-approve -input=false || {
+  docker exec "$CLI" tail -40 /tmp/tls-proxy.log >&2 || true
+  fail "the OpenTofu CLI could not destroy workspace resources"
+}
+remaining_resources=$(docker exec -w /work "$TOFU" tofu state list) ||
+  fail "the OpenTofu CLI could not read state after destroy"
+[[ -z $remaining_resources ]] ||
+  fail "OpenTofu state still tracked resources after destroy: $remaining_resources"
+echo "OpenTofu init, apply, output, and destroy passed over TLS"
+
+docker rm -f "$TOFU" >/dev/null 2>&1 || true
+docker exec "$CLI" sh -c '
+  [ ! -f /tmp/tls-proxy.pid ] || kill $(cat /tmp/tls-proxy.pid) 2>/dev/null || true
+  rm -f /tmp/tls-proxy.py /tmp/tls-proxy.pid /tmp/tls-proxy.log /tmp/tls-cert.pem /tmp/tls-key.pem /tmp/ping-headers
+'
+
+step "8/9 Database outage and readiness recovery"
 docker stop "$PG" >/dev/null
 outage_status=$(gate_curl --max-time 10 -s -o /dev/null -w '%{http_code}' \
   "http://$APP:9000/q/health/ready" || true)
@@ -554,7 +718,7 @@ done
 gate_curl -sf "http://$APP:9000/q/health/ready" >/dev/null || fail "readiness did not recover after Postgres restarted"
 echo "readiness went down with Postgres and recovered without restarting the app"
 
-step "8/8 Graceful shutdown"
+step "9/9 Graceful shutdown"
 docker stop --time 10 "$APP" >/dev/null
 app_exit=$(docker inspect -f '{{.State.ExitCode}}' "$APP")
 case "$app_exit" in

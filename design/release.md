@@ -78,7 +78,8 @@ satisfy the workflow requirement for a release.
 ## Image gate
 
 `bin/release-gate <image>` runs a candidate against PostgreSQL, a mock OIDC
-provider, and a real Pulumi CLI. Its steps run in this order:
+provider, a real Pulumi CLI, and a real OpenTofu CLI. Its steps run in this
+order:
 
 1. Upgrade: with `--previous`, the previous release starts first, stays live
    while the candidate migrates, and must still complete an authenticated Pulumi
@@ -99,9 +100,12 @@ provider, and a real Pulumi CLI. Its steps run in this order:
    expected commit and, when requested, the expected release version.
 6. Pulumi lifecycle: `up`, `refresh`, `stack export`, `destroy`, and `stack rm`
    against the [recorder test project](../tools/pulumi/recorder/testproject/Pulumi.yaml).
-7. Database outage: readiness returns 503 while PostgreSQL is down, the process
+7. OpenTofu lifecycle: checks the `/api/v2/ping` alias over TLS through a
+   `Host`-preserving proxy, then runs `init`, `apply`, `output`, and `destroy`
+   against `terraform_data`.
+8. Database outage: readiness returns 503 while PostgreSQL is down, the process
    keeps running, and readiness recovers without a restart.
-8. Shutdown: the process exits cleanly within a 10-second SIGTERM grace period.
+9. Shutdown: the process exits cleanly within a 10-second SIGTERM grace period.
 
 ## Release command
 
