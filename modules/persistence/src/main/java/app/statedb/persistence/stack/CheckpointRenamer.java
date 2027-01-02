@@ -57,6 +57,7 @@ public class CheckpointRenamer {
     rewriteUrnField(resource, "urn", newStack, newProject);
     rewriteUrnField(resource, "parent", newStack, newProject);
     rewriteUrnField(resource, "deletedWith", newStack, newProject);
+    rewriteUrnField(resource, "viewOf", newStack, newProject);
     rewriteUrnArray(resource, "dependencies", newStack, newProject);
     rewriteUrnArray(resource, "replaceWith", newStack, newProject);
     rewritePropertyDependencies(resource, newStack, newProject);

@@ -80,7 +80,8 @@ class StackMetadataSmokeIT extends PulumiSmokeBase {
     execResult("pulumi stack init " + STACK);
     execResult("pulumi up --yes --non-interactive");
 
-    // rename moves the stack server-side (metadata + checkpoint rewrite); ls must reflect the move.
+    // rename moves the stack server-side (metadata + checkpoint rewrite); ls must reflect the move,
+    // and the renamed stack must preview cleanly and decrypt secrets under its new identity.
     execResult("pulumi stack rename " + STAGING_STACK);
     JsonNode stacks = execJson("pulumi stack ls --json");
     assertTrue(
@@ -89,6 +90,11 @@ class StackMetadataSmokeIT extends PulumiSmokeBase {
     assertFalse(
         stackNames(stacks).contains(STACK),
         () -> "stack ls should no longer show the old name:\n" + stacks);
+
+    execResult("pulumi preview --expect-no-changes --non-interactive");
+    JsonNode outputs = execJson("pulumi stack output --json --show-secrets");
+    assertEquals(PLAIN_VALUE, outputs.required("plain").asText());
+    assertEquals(SECRET_VALUE, outputs.required("secret").asText());
   }
 
   @Test
